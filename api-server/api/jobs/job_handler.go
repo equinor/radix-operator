@@ -21,7 +21,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/git"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	crdUtils "github.com/equinor/radix-operator/pkg/apis/utils"
 	pipelinev1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -319,13 +318,13 @@ func (jh JobHandler) getJobs(ctx context.Context, appName string) ([]*jobModels.
 		return nil, err
 	}
 
-	return slice.Map(jobs, func(j v1.RadixJob) *jobModels.JobSummary {
+	return slice.Map(jobs, func(j radixv1.RadixJob) *jobModels.JobSummary {
 		// Pass nil for RadixApplication - will fetch if needed by individual job handlers
 		return jobModels.GetSummaryFromRadixJob(&j)
 	}), nil
 }
 
-func (jh JobHandler) getJobFromRadixJob(ctx context.Context, job *v1.RadixJob, jobDeployments []*deploymentModels.DeploymentSummary, appName, jobName string) (*jobModels.Job, error) {
+func (jh JobHandler) getJobFromRadixJob(ctx context.Context, job *radixv1.RadixJob, jobDeployments []*deploymentModels.DeploymentSummary, appName, jobName string) (*jobModels.Job, error) {
 	steps, err := jh.getJobStepsFromRadixJob(ctx, job, appName, jobName)
 	if err != nil {
 		return nil, err
@@ -358,7 +357,7 @@ func (jh JobHandler) getJobFromRadixJob(ctx context.Context, job *v1.RadixJob, j
 		RerunFromJob:         job.Annotations[jobModels.RadixPipelineJobRerunAnnotation],
 	}
 	switch job.Spec.PipeLineType {
-	case v1.Build, v1.BuildDeploy:
+	case radixv1.Build, radixv1.BuildDeploy:
 		jobModel.Branch = job.Spec.Build.Branch //nolint:staticcheck
 		jobModel.GitRef = job.Spec.Build.GitRef
 		jobModel.GitRefType = string(job.Spec.Build.GitRefType)
@@ -367,22 +366,22 @@ func (jh JobHandler) getJobFromRadixJob(ctx context.Context, job *v1.RadixJob, j
 		jobModel.UseBuildCache = jobModels.IsUsingBuildCache(job)
 		jobModel.OverrideUseBuildCache = job.Spec.Build.OverrideUseBuildCache
 		jobModel.RefreshBuildCache = job.Spec.Build.RefreshBuildCache
-	case v1.Deploy:
+	case radixv1.Deploy:
 		jobModel.ImageTagNames = job.Spec.Deploy.ImageTagNames
 		jobModel.DeployedToEnvironment = job.Spec.Deploy.ToEnvironment
 		jobModel.CommitID = job.Spec.Deploy.CommitID
-	case v1.Promote:
+	case radixv1.Promote:
 		jobModel.PromotedFromDeployment = job.Spec.Promote.DeploymentName
 		jobModel.PromotedFromEnvironment = job.Spec.Promote.FromEnvironment
 		jobModel.PromotedToEnvironment = job.Spec.Promote.ToEnvironment
 		jobModel.CommitID = job.Spec.Promote.CommitID
-	case v1.ApplyConfig:
+	case radixv1.ApplyConfig:
 		jobModel.DeployExternalDNS = new(job.Spec.ApplyConfig.DeployExternalDNS)
 	}
 	return &jobModel, nil
 }
 
-func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *v1.RadixJob, appName, jobName string) ([]jobModels.Step, error) {
+func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *radixv1.RadixJob, appName, jobName string) ([]jobModels.Step, error) {
 	var steps []jobModels.Step
 	var buildSteps []jobModels.Step
 
@@ -402,7 +401,7 @@ func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *v1.RadixJ
 		if jobStep.Ended != nil {
 			step.Ended = &jobStep.Ended.Time
 		}
-		if jobStep.Type == v1.RadixJobStepTypeBuild || strings.HasPrefix(step.Name, operatorDefaults.RadixPipelineJobBuildContainerName) {
+		if jobStep.Type == radixv1.RadixJobStepTypeBuild || strings.HasPrefix(step.Name, operatorDefaults.RadixPipelineJobBuildContainerName) {
 			buildSteps = append(buildSteps, step)
 		} else {
 			steps = append(steps, step)
@@ -419,7 +418,7 @@ func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *v1.RadixJ
 	return append(steps, buildSteps...), nil
 }
 
-func parseJobStepStatusFromRadixJobStep(jobStep v1.RadixJobStep) jobModels.StepStatus {
+func parseJobStepStatusFromRadixJobStep(jobStep radixv1.RadixJobStep) jobModels.StepStatus {
 	switch jobStep.Condition {
 	case radixv1.JobQueued:
 		return jobModels.StepStatusQueued
@@ -440,16 +439,16 @@ func parseJobStepStatusFromRadixJobStep(jobStep v1.RadixJobStep) jobModels.StepS
 	}
 }
 
-func resolveStepTypeFromJobStep(jobStep v1.RadixJobStep) jobModels.StepType {
+func resolveStepTypeFromJobStep(jobStep radixv1.RadixJobStep) jobModels.StepType {
 	if len(jobStep.Type) > 0 {
 		switch jobStep.Type {
-		case v1.RadixJobStepTypeCloneConfig:
+		case radixv1.RadixJobStepTypeCloneConfig:
 			return jobModels.StepTypeCloneConfig
-		case v1.RadixJobStepTypePipelineRunner:
+		case radixv1.RadixJobStepTypePipelineRunner:
 			return jobModels.StepTypePipelineRunner
-		case v1.RadixJobStepTypeClone:
+		case radixv1.RadixJobStepTypeClone:
 			return jobModels.StepTypeClone
-		case v1.RadixJobStepTypeBuild:
+		case radixv1.RadixJobStepTypeBuild:
 			return jobModels.StepTypeBuild
 		default:
 			return jobModels.StepTypeUnknown
