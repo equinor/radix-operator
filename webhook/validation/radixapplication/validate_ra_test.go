@@ -651,6 +651,15 @@ func Test_invalid_ra(t *testing.T) {
 		{"oauth SkipAuthRoutes failed because has comma", radixapplication.ErrOAuthSkipAuthRoutesInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SkipAuthRoutes = []string{"POST=^/api/public,entity/?$", "GET=^/skip/auth/routes/get", "!=^/api"}
 		}},
+		{"oauth AllowedGroups are correct", nil, func(rr *radixv1.RadixApplication) {
+			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.AllowedGroups = []string{"group-a", "00000000-0000-0000-0000-000000000000"}
+		}},
+		{"oauth AllowedGroups failed because has comma", radixapplication.ErrOAuthAllowedGroupsInvalid, func(rr *radixv1.RadixApplication) {
+			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.AllowedGroups = []string{"group-a,group-b"}
+		}},
+		{"oauth AllowedGroups failed because has empty group", radixapplication.ErrOAuthAllowedGroupsInvalid, func(rr *radixv1.RadixApplication) {
+			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.AllowedGroups = []string{"group-a", " "}
+		}},
 		{"invalid healthchecks are invalid", radixapplication.ErrInvalidHealthCheckProbe, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].HealthChecks = &radixv1.RadixHealthChecks{
 				LivenessProbe: &radixv1.RadixProbe{
@@ -1335,10 +1344,9 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 	setComponentAndJobsVolumeMounts := []setVolumeMountsFunc{setRaComponentVolumeMounts, setRaJobsVolumeMounts}
 
 	var testScenarios = map[string]struct {
-		volumeMounts    volumeMountsFunc
-		updateRA        []setVolumeMountsFunc
-		expectedError   error
-		expectedWarning string
+		volumeMounts  volumeMountsFunc
+		updateRA      []setVolumeMountsFunc
+		expectedError error
 	}{
 		"name not set": {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
@@ -1416,60 +1424,11 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			updateRA:      setComponentAndJobsVolumeMounts,
 			expectedError: radixapplication.ErrVolumeMountMissingType,
 		},
-		"deprecated azure-blob: valid": {
-			volumeMounts: func() []radixv1.RadixVolumeMount {
-				volumeMounts := []radixv1.RadixVolumeMount{
-					{
-						Type:    "azure-blob",
-						Name:    "some_name",
-						Path:    "some_path",
-						Storage: "any-storage",
-					},
-				}
-
-				return volumeMounts
-			},
-			updateRA:        setComponentAndJobsVolumeMounts,
-			expectedError:   nil,
-			expectedWarning: radixapplication.WarnDeprecatedFieldVolumeMountTypeUsed,
-		},
-		"deprecated azure-blob: missing container": {
-			volumeMounts: func() []radixv1.RadixVolumeMount {
-				volumeMounts := []radixv1.RadixVolumeMount{
-					{
-						Type: "azure-blob",
-						Name: "some_name",
-						Path: "some_path",
-					},
-				}
-
-				return volumeMounts
-			},
-			updateRA:        setComponentAndJobsVolumeMounts,
-			expectedError:   radixapplication.ErrVolumeMountMissingStorage,
-			expectedWarning: radixapplication.WarnDeprecatedFieldVolumeMountTypeUsed,
-		},
-		"deprecated common: invalid type": {
-			volumeMounts: func() []radixv1.RadixVolumeMount {
-				volumeMounts := []radixv1.RadixVolumeMount{
-					{
-						Type: "invalid",
-						Name: "some_name",
-						Path: "some_path",
-					},
-				}
-
-				return volumeMounts
-			},
-			updateRA:        setComponentAndJobsVolumeMounts,
-			expectedError:   radixapplication.ErrVolumeMountInvalidType,
-			expectedWarning: radixapplication.WarnDeprecatedFieldVolumeMountTypeUsed,
-		},
 		"blobfuse2: valid": {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container: "any-container",
@@ -1486,7 +1445,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Protocol:  radixv1.BlobFuse2ProtocolFuse2,
@@ -1504,7 +1463,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Protocol:  "invalid",
@@ -1522,7 +1481,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name:      "some_name",
+						Name:      "some-name",
 						Path:      "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{},
 					},
@@ -1537,7 +1496,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:      "any-container",
@@ -1554,7 +1513,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:      "any-container",
@@ -1571,7 +1530,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:      "any-container",
@@ -1588,7 +1547,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:      "any-container",
@@ -1605,7 +1564,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:        "any-container",
@@ -1626,7 +1585,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:        "any-container",
@@ -1647,7 +1606,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:        "any-container",
@@ -1668,7 +1627,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:        "any-container",
@@ -1689,7 +1648,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{
 							Container:        "any-container",
@@ -1785,7 +1744,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name: "some_name",
+						Name: "some-name",
 						Path: "some_path",
 						EmptyDir: &radixv1.RadixEmptyDirVolumeMount{
 							SizeLimit: resource.MustParse("50M"),
@@ -1802,7 +1761,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 			volumeMounts: func() []radixv1.RadixVolumeMount {
 				volumeMounts := []radixv1.RadixVolumeMount{
 					{
-						Name:     "some_name",
+						Name:     "some-name",
 						Path:     "some_path",
 						EmptyDir: &radixv1.RadixEmptyDirVolumeMount{},
 					},
@@ -1835,20 +1794,7 @@ func Test_ValidationOfVolumeMounts_Errors(t *testing.T) {
 					assert.ErrorIs(t, err, scenario.expectedError)
 				}
 
-				if scenario.expectedWarning == "" {
-					assert.Empty(t, wnrs)
-				} else {
-					found := false
-					for _, wrn := range wnrs {
-						if strings.Contains(wrn, scenario.expectedWarning) {
-							found = true
-							break
-						}
-					}
-					if !found {
-						assert.Failf(t, "expected warning '%s' not found in '%s'", scenario.expectedWarning, strings.Join(wnrs, ", "))
-					}
-				}
+				assert.Empty(t, wnrs)
 			}
 		})
 	}
@@ -2823,6 +2769,103 @@ func Test_validateNotificationsRA(t *testing.T) {
 			}
 			assert.Nil(t, testcase.expectedError)
 			assert.Nil(t, err)
+		})
+	}
+}
+
+func Test_ValidateApplicationCanBeAppliedWithCertificateAutomation(t *testing.T) {
+	validIssuers := map[string]config.CertificateIssuerConfig{
+		"digicert":    {ClusterIssuerName: "digicert-http01-gateway"},
+		"letsencrypt": {ClusterIssuerName: "letsencrypt-http01"},
+	}
+	externalAlias := func(useAutomation bool, certAutomation *radixv1.CertificateAutomation) updateRAFunc {
+		return func(ra *radixv1.RadixApplication) {
+			ra.Spec.DNSExternalAlias = []radixv1.ExternalAlias{
+				{
+					Alias:                    "some.alias.com",
+					Component:                ra.Spec.Components[0].Name,
+					Environment:              ra.Spec.Environments[0].Name,
+					UseCertificateAutomation: useAutomation,
+					CertificateAutomation:    certAutomation,
+				},
+			}
+		}
+	}
+
+	var testScenarios = []struct {
+		name                  string
+		certificateAutomation config.CertificateAutomationConfig
+		updateRA              updateRAFunc
+		expectedError         error
+	}{
+		{
+			name:                  "no external alias, no error even without configured issuers",
+			certificateAutomation: config.CertificateAutomationConfig{},
+			updateRA:              func(ra *radixv1.RadixApplication) {},
+			expectedError:         nil,
+		},
+		{
+			name:                  "no issuers configured for the cluster",
+			certificateAutomation: config.CertificateAutomationConfig{},
+			updateRA:              externalAlias(true, &radixv1.CertificateAutomation{Issuer: "digicert"}),
+			expectedError:         radixapplication.ErrMissingConfiguredCertificateAutomationIssuers,
+		},
+		{
+			name:                  "no issuers configured for the cluster, automation disabled",
+			certificateAutomation: config.CertificateAutomationConfig{},
+			updateRA:              externalAlias(false, nil),
+			expectedError:         nil,
+		},
+		{
+			name:                  "automation disabled, issuer not required",
+			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
+			updateRA:              externalAlias(false, nil),
+			expectedError:         nil,
+		},
+		{
+			name:                  "automation enabled with an explicit valid issuer",
+			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
+			updateRA:              externalAlias(true, &radixv1.CertificateAutomation{Issuer: "letsencrypt"}),
+			expectedError:         nil,
+		},
+		{
+			name:                  "automation enabled, no issuer specified, falls back to default issuer",
+			certificateAutomation: config.CertificateAutomationConfig{DefaultIssuer: "digicert", Issuers: validIssuers},
+			updateRA:              externalAlias(true, nil),
+			expectedError:         nil,
+		},
+		{
+			name:                  "automation enabled, no issuer specified and no default issuer configured",
+			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
+			updateRA:              externalAlias(true, nil),
+			expectedError:         radixapplication.ErrMissingCertificateAutomationIssuer,
+		},
+		{
+			name:                  "automation enabled with an unknown issuer",
+			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
+			updateRA:              externalAlias(true, &radixv1.CertificateAutomation{Issuer: "unknown-issuer"}),
+			expectedError:         radixapplication.ErrInvalidCertificateAutomationIssuer,
+		},
+	}
+
+	client := test.CreateClient("testdata/radixregistration.yaml")
+	for _, testcase := range testScenarios {
+		t.Run(testcase.name, func(t *testing.T) {
+			ra := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
+			testcase.updateRA(ra)
+
+			testCfg := cfg
+			testCfg.Common.CertificateAutomation = testcase.certificateAutomation
+
+			validator := radixapplication.CreateOnlineValidator(client, testCfg)
+			_, err := validator.Validate(context.Background(), ra)
+
+			if testcase.expectedError == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.Error(t, err)
+			assert.True(t, errors.Is(err, testcase.expectedError), "Expected error is not contained in list of errors: %v", err)
 		})
 	}
 }

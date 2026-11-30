@@ -47,6 +47,7 @@ var (
 	ErrOAuthCookieStoreMinimalIncorrectSetXAuthRequestHeaders        = errors.New("oauth2 setXAuthRequestHeaders must be false when cookieStore minimal is true")
 	ErrOAuthCookieStoreMinimalIncorrectSetAuthorizationHeader        = errors.New("oauth2 setAuthorizationHeader must be false when cookieStore minimal is true")
 	ErrOAuthSkipAuthRoutesInvalid                                    = errors.New("oauth2 skipAuthRoutes contains invalid route")
+	ErrOAuthAllowedGroupsInvalid                                     = errors.New("oauth2 allowedGroups contains invalid group")
 	ErrInvalidVerificationType                                       = errors.New("invalid verification type")
 	ErrRuntimeArchitectureWithNodeType                               = errors.New("runtime architecture cannot be set when nodeType is set")
 	ErrInvalidHealthCheckProbe                                       = errors.New("healthcheck probe configuration error, only one action allowed")
@@ -103,13 +104,11 @@ var (
 	ErrMinReplicasGreaterThanMaxReplicas                           = errors.New("min replicas greater than max replicas")
 
 	ErrVolumeMountMissingType                               = errors.New("no types defined")
-	ErrVolumeMountInvalidType                               = errors.New("invalid type")
 	ErrVolumeMountMultipleTypes                             = errors.New("multiple types defined")
 	ErrVolumeMountMissingName                               = errors.New("name not set")
 	ErrVolumeMountDuplicateName                             = errors.New("duplicate name")
 	ErrVolumeMountMissingPath                               = errors.New("path not set")
 	ErrVolumeMountDuplicatePath                             = errors.New("duplicate path")
-	ErrVolumeMountMissingStorage                            = errors.New("storage not set")
 	ErrVolumeMountMissingContainer                          = errors.New("container not set")
 	ErrVolumeMountInvalidProtocol                           = errors.New("invalid protocol")
 	ErrVolumeMountInvalidStorageAccount                     = errors.New("storage account is invalid")
@@ -119,10 +118,14 @@ var (
 	ErrVolumeMountWithUseAzureIdentityMissingStorageAccount = errors.New("missing storage account")
 	ErrVolumeMountWithUseAzureIdentityMissingResourceGroup  = errors.New("missing resource group")
 	ErrInvalidBlobFuse2BlockCachePrefetchCount              = errors.New("prefetchCount must be 0 or greater than 10")
-	WarnDeprecatedFieldVolumeMountTypeUsed                  = "deprecated: field 'type' in volumeMount is deprecated. Use BlobFuse2 volume mount type instead."
 
 	ErrCronScheduleInvalid    = errors.New("cron schedule format is invalid")
 	ErrCronScheduleEmpty      = errors.New("cron schedule must contain at least one entry")
 	ErrCronTimeZoneInvalid    = errors.New("cron time zone is invalid")
 	ErrCronConcurrencyInvalid = errors.New("cron concurrency policy is invalid")
+
+	ErrMissingConfiguredCertificateAutomationIssuers = errors.New("missing configured certificate automation issuers")
+	ErrMissingCertificateAutomationIssuer            = errors.New("certificateAutomation.issuer must be set when useCertificateAutomation is true, as no default issuer is configured for this cluster")
+	ErrInvalidCertificateAutomationIssuer            = errors.New("invalid selected certificate automation issuer")
+	WarnUnusedCertificateAutomation                  = "unused certificate automation configuration"
 )

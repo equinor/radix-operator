@@ -202,7 +202,7 @@ type BuildSpec struct {
 
 	// SubPipeline common configuration for all environments.
 	// +optional
-	SubPipeline *SubPipeline `json:"subPipeline"`
+	SubPipeline *SubPipeline `json:"subPipeline,omitempty"`
 }
 
 // Environment contains environment specific configuration.
@@ -226,7 +226,7 @@ type Environment struct {
 
 	// SubPipeline configuration.
 	// +optional
-	SubPipeline *SubPipeline `json:"subPipeline"`
+	SubPipeline *SubPipeline `json:"subPipeline,omitempty"`
 }
 
 // EnvBuild contains configuration used to determine how to build an environment.
@@ -349,6 +349,18 @@ type ExternalAlias struct {
 	// +kubebuilder:default:=false
 	// +optional
 	UseCertificateAutomation bool `json:"useCertificateAutomation,omitempty"`
+
+	// Certificate issuer properties
+	// +optional
+	CertificateAutomation *CertificateAutomation `json:"certificateAutomation,omitempty"`
+}
+
+type CertificateAutomation struct {
+
+	// Certificate issuer
+	// +kubebuilder:validation:MinLength=1
+	// +required
+	Issuer string `json:"issuer,omitempty"`
 }
 
 // DNSAlias defines mapping between an DNS alias and a component and environment.
@@ -457,12 +469,12 @@ type RadixComponent struct {
 	// environmentConfig.monitoring must be set to true to enable collection of metrics for an environment.
 	// More info: https://www.radix.equinor.com/radix-config#monitoringconfig
 	// +optional
-	MonitoringConfig MonitoringConfig `json:"monitoringConfig,omitempty"`
+	MonitoringConfig MonitoringConfig `json:"monitoringConfig,omitzero"`
 
 	// Enabled or disables collection of custom Prometheus metrics.
 	// More info: https://www.radix.equinor.com/radix-config#monitoring
 	// +optional
-	Monitoring *bool `json:"monitoring"`
+	Monitoring *bool `json:"monitoring,omitempty"`
 
 	// Deprecated: For backwards compatibility Public is still supported, new code should use PublicPort instead
 	// +optional
@@ -1166,52 +1178,16 @@ const (
 
 // RadixVolumeMount defines an external storage resource.
 type RadixVolumeMount struct {
-	// Deprecated: use BlobFuse2 instead.
-	// Type defines the storage type.
-	// +kubebuilder:validation:Enum=azure-blob;""
-	// +optional
-	Type MountType `json:"type,omitempty"`
-
 	// User-defined name of the volume mount.
 	// Must be unique for the component.
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=40
+	// +kubebuilder:validation:Pattern=^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$
 	Name string `json:"name"`
-
-	// Deprecated: Only required by the deprecated type: blob.
-	// +optional
-	Container string `json:"container,omitempty"` // Outdated. Use Storage instead
-
-	// Deprecated: use BlobFuse2 instead.
-	// Storage defines the name of the container in the external storage resource.
-	// +optional
-	Storage string `json:"storage"` // Container name, file Share name, etc.
 
 	// Path defines in which directory the external storage is mounted.
 	// +kubebuilder:validation:MinLength=1
 	Path string `json:"path"` // Path within the pod (replica), where the volume mount has been mounted to
-
-	// Deprecated: use BlobFuse2 instead.
-	// GID defines the group ID (number) which will be set as owner of the mounted volume.
-	// +optional
-	GID string `json:"gid,omitempty"` // Optional. Volume mount owner GroupID. Used when drivers do not honor fsGroup securityContext setting. https://github.com/kubernetes-sigs/blob-csi-driver/blob/master/docs/driver-parameters.md
-
-	// Deprecated: use BlobFuse2 instead.
-	// UID defines the user ID (number) which will be set as owner of the mounted volume.
-	// +optional
-	UID string `json:"uid,omitempty"` // Optional. Volume mount owner UserID. Used instead of GID.
-
-	// Deprecated: use BlobFuse2 instead.
-	// More info: https://www.radix.equinor.com/guides/volume-mounts/optional-settings/
-	// +optional
-	RequestsStorage resource.Quantity `json:"requestsStorage,omitempty"` // Requests resource storage size. Default "1Mi". https://kubernetes.io/docs/tasks/configure-pod-container/configure-persistent-volume-storage/#create-a-persistentvolumeclaim
-
-	// Deprecated: use BlobFuse2 instead.
-	// Access mode from a container to an external storage. ReadOnlyMany (default), ReadWriteOnce, ReadWriteMany.
-	// More info: https://www.radix.equinor.com/guides/volume-mounts/optional-settings/
-	// +kubebuilder:validation:Enum=ReadOnlyMany;ReadWriteOnce;ReadWriteMany;""
-	// +optional
-	AccessMode string `json:"accessMode,omitempty"` // Available values: ReadOnlyMany (default) - read-only by many nodes, ReadWriteOnce - read-write by a single node, ReadWriteMany - read-write by many nodes. https://kubernetes.io/docs/concepts/storage/persistent-volumes/#access-modes
 
 	// BlobFuse2 settings for Azure Storage FUSE CSI driver with the protocol fuse2
 	BlobFuse2 *RadixBlobFuse2VolumeMount `json:"blobFuse2,omitempty"`
@@ -1221,37 +1197,22 @@ type RadixVolumeMount struct {
 }
 
 func (v *RadixVolumeMount) GetRequestsStorage() resource.Quantity {
-	switch {
-	case v.HasDeprecatedVolume():
-		//nolint:staticcheck
-		return v.RequestsStorage
-	case v.HasBlobFuse2():
+	if v.HasBlobFuse2() {
 		return v.BlobFuse2.RequestsStorage
-	default:
-		return resource.Quantity{}
 	}
+	return resource.Quantity{}
 }
 
 func (v *RadixVolumeMount) GetStorageContainerName() string {
-	switch {
-	case v.HasDeprecatedVolume():
-		//nolint:staticcheck
-		return v.Storage
-	case v.HasBlobFuse2():
+	if v.HasBlobFuse2() {
 		return v.BlobFuse2.Container
-	default:
-		return ""
 	}
+	return ""
 }
 
 func (v *RadixVolumeMount) GetVolumeMountType() MountType {
 	if v == nil {
 		return ""
-	}
-
-	if v.HasDeprecatedVolume() {
-		//nolint:staticcheck
-		return v.Type
 	}
 
 	if v.HasBlobFuse2() {
@@ -1261,11 +1222,6 @@ func (v *RadixVolumeMount) GetVolumeMountType() MountType {
 	}
 
 	return "unsupported"
-}
-
-// HasDeprecatedVolume returns true if the volume mount is configured to use the deprecated volume type
-func (v *RadixVolumeMount) HasDeprecatedVolume() bool {
-	return len(v.Type) > 0
 }
 
 // HasBlobFuse2 returns true if the volume mount is configured to use BlobFuse2
@@ -1465,8 +1421,6 @@ type MountType string
 
 // These are valid types of mount
 const (
-	// MountTypeBlobFuse2FuseCsiAzure Use of azure/csi driver for blobfuse2, protocol Fuse in Azure storage account
-	MountTypeBlobFuse2FuseCsiAzure MountType = "azure-blob"
 	// MountTypeBlobFuse2Fuse2CsiAzure Use of azure/csi driver for blobfuse2, protocol Fuse2 in Azure storage account
 	MountTypeBlobFuse2Fuse2CsiAzure MountType = "blobfuse2-fuse2"
 )
@@ -1660,6 +1614,12 @@ type OAuth2 struct {
 	// +optional
 	SetAuthorizationHeader *bool `json:"setAuthorizationHeader,omitempty"`
 
+	// Defines if user information (X-Forwarded-User, X-Forwarded-Email, X-Forwarded-Groups and X-Forwarded-Preferred-Username)
+	// should be passed to the upstream in request headers.
+	// Overrides the user headers setting derived from SetXAuthRequestHeaders when set.
+	// +optional
+	SetUserHeaders *bool `json:"setUserHeaders,omitempty"`
+
 	// Defines the url root path that OAuth Proxy should be nested under.
 	// +optional
 	ProxyPrefix string `json:"proxyPrefix,omitempty"`
@@ -1697,7 +1657,6 @@ type OAuth2 struct {
 
 	// Credentials defines credentials type for authenticating. Default is a Secret, which represents a client secret.
 	// +kubebuilder:validation:Enum=secret;azureWorkloadIdentity;""
-	// +kubebuilder:default:=secret
 	// +optional
 	Credentials CredentialsType `json:"credentials,omitempty"`
 
@@ -1705,6 +1664,16 @@ type OAuth2 struct {
 	// +optional
 	// example: GET=^/healthz$
 	SkipAuthRoutes []string `json:"skipAuthRoutes,omitempty"`
+
+	// AllowedGroups restricts access to users that are members of at least one of the groups.
+	// The groups are read from the configured group claim of the ID token. All authenticated users get access when empty.
+	// Group names must not contain commas.
+	// +optional
+	AllowedGroups []string `json:"allowedGroups,omitempty" validate:"self.all(g, g.matches('^[^, ]([^,]*[^, ])?$'))"`
+
+	// GroupClaim is the name of the ID token claim containing the user's groups. Defaults to "groups" in oauth2-proxy.
+	// +optional
+	GroupClaim string `json:"groupClaim,omitempty"`
 }
 
 // OAuth2Cookie defines properties for the oauth cookie.
@@ -1792,7 +1761,7 @@ type ComponentSource struct {
 	// Source folder
 	Folder string
 	// Source docker file name
-	DockefileName string
+	DockerfileName string
 }
 
 type RuntimeArchitecture string
@@ -2331,9 +2300,14 @@ func getImageForEnvironment(component RadixCommonComponent, environment string) 
 func getSourceForEnvironment(component RadixCommonComponent, environment string) ComponentSource {
 	environmentConfigsMap := component.GetEnvironmentConfigsMap()
 	source := ComponentSource{
-		Folder:        component.GetSourceFolder(),
-		DockefileName: component.GetDockerfileName(),
+		Folder:         component.GetSourceFolder(),
+		DockerfileName: component.GetDockerfileName(),
 	}
+
+	if len(strings.TrimSpace(source.DockerfileName)) == 0 {
+		source.DockerfileName = "Dockerfile"
+	}
+
 	if len(environmentConfigsMap) == 0 {
 		return source
 	}
@@ -2344,7 +2318,7 @@ func getSourceForEnvironment(component RadixCommonComponent, environment string)
 				source.Folder = sourceFolder
 			}
 			if dockerfileName := strings.TrimSpace(envConfig.GetDockerfileName()); len(dockerfileName) > 0 {
-				source.DockefileName = dockerfileName
+				source.DockerfileName = dockerfileName
 			}
 		}
 	}

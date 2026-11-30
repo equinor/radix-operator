@@ -62,6 +62,16 @@ var testConfig = config.Config{
 		DNSZone:     "dev.radix.equinor.com",
 		ClusterName: testClusterName,
 		ClusterType: "development",
+		CertificateAutomation: config.CertificateAutomationConfig{
+			DefaultIssuer: "digicert",
+			Issuers: map[string]config.CertificateIssuerConfig{
+				"digicert": {
+					ClusterIssuerName: "digicert-http01-gateway",
+					Duration:          10000 * time.Hour,
+					RenewBefore:       5000 * time.Hour,
+				},
+			},
+		},
 	},
 	PipelineRunner: config.PipelineRunnerConfig{
 		ContainerRegistry: "any.container.registry",
@@ -74,11 +84,6 @@ var testConfig = config.Config{
 		AzureKeyVaultTenantID:              "123456789",
 		KubernetesAPIPort:                  543,
 		DeploymentHistoryLimit:             10,
-		CertificateAutomation: config.CertificateAutomationConfig{
-			GatewayClusterIssuer: "test-gateway-cert-issuer",
-			Duration:             10000 * time.Hour,
-			RenewBefore:          5000 * time.Hour,
-		},
 	},
 	Runtime: config.RuntimeConfig{
 		JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
@@ -234,11 +239,9 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 							WithPublicPort("http").
 							WithVolumeMounts(
 								radixv1.RadixVolumeMount{
-									Type:    radixv1.MountTypeBlobFuse2FuseCsiAzure,
-									Name:    blobCsiAzureVolumeName,
-									Storage: "some-storage",
-									Path:    "some-path2",
-									GID:     "1000",
+									Name:      blobCsiAzureVolumeName,
+									Path:      "some-path2",
+									BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{Container: "some-storage", GID: "1000"},
 								},
 							).
 							WithSecrets([]string{outdatedSecret, remainingSecret}))
@@ -597,10 +600,9 @@ func TestObjectSynced_MultiJob_ContainsAllElements(t *testing.T) {
 							}).
 							WithVolumeMounts(
 								radixv1.RadixVolumeMount{
-									Type:    radixv1.MountTypeBlobFuse2FuseCsiAzure,
-									Name:    blobCsiAzureVolumeName,
-									Storage: "some-storage",
-									Path:    "some-path",
+									Name:      blobCsiAzureVolumeName,
+									Path:      "some-path",
+									BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{Container: "some-storage"},
 								}).
 							WithSchedulerPort(new(int32(8000))).
 							WithPayloadPath(&payloadPath).
@@ -889,7 +891,7 @@ func getDeploymentsForRadixJobAux(deployments []appsv1.Deployment) []appsv1.Depl
 func Test_ReconcileStatus(t *testing.T) {
 	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
 	rr := &radixv1.RadixRegistration{}
-	rd := &radixv1.RadixDeployment{Name: "any-rd", Generation: 42}
+	rd := &radixv1.RadixDeployment{Name: "any-rd", Namespace: test.CreateEnvNamespace(kubeclient, "any-app", "any-env"), Generation: 42}
 	rd, err := radixclient.RadixV1().RadixDeployments(rd.Namespace).Create(context.Background(), rd, metav1.CreateOptions{})
 	require.NoError(t, err)
 
@@ -3315,6 +3317,7 @@ func Test_AuxiliaryResourceManagers_Called(t *testing.T) {
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http").WithPort("http", 8080)).BuildRD()
 	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
 	require.NoError(t, err)
+	test.CreateEnvNamespace(kubeclient, "app", "dev")
 	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
 	require.NoError(t, err)
 	ctrl := gomock.NewController(t)
@@ -3335,6 +3338,7 @@ func Test_AuxiliaryResourceManagers_Sync_ReturnErr(t *testing.T) {
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http").WithPort("http", 8080)).BuildRD()
 	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
 	require.NoError(t, err)
+	test.CreateEnvNamespace(kubeclient, "app", "dev")
 	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
 	require.NoError(t, err)
 	ctrl := gomock.NewController(t)
@@ -3356,6 +3360,7 @@ func Test_AuxiliaryResourceManagers_GarbageCollect_ReturnErr(t *testing.T) {
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http")).BuildRD()
 	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
 	require.NoError(t, err)
+	test.CreateEnvNamespace(kubeclient, "app", "dev")
 	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
 	require.NoError(t, err)
 	ctrl := gomock.NewController(t)
@@ -3387,7 +3392,7 @@ func Test_ComponentSynced_VolumeAndMounts(t *testing.T) {
 				utils.NewDeployComponentBuilder().
 					WithName(compName).
 					WithVolumeMounts(
-						radixv1.RadixVolumeMount{Type: radixv1.MountTypeBlobFuse2FuseCsiAzure, Name: "blobcsi", Storage: "blobcsistorage", Path: "blobcsipath"},
+						radixv1.RadixVolumeMount{Name: "blobcsi", Path: "blobcsipath", BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{Container: "blobcsistorage"}},
 					),
 			),
 	)
@@ -3417,7 +3422,7 @@ func Test_JobSynced_VolumeAndMounts(t *testing.T) {
 				utils.NewDeployJobComponentBuilder().
 					WithName(jobName).
 					WithVolumeMounts(
-						radixv1.RadixVolumeMount{Type: radixv1.MountTypeBlobFuse2FuseCsiAzure, Name: "blobcsi", Storage: "blobcsistorage", Path: "blobcsipath"},
+						radixv1.RadixVolumeMount{Name: "blobcsi", Path: "blobcsipath", BlobFuse2: &radixv1.RadixBlobFuse2VolumeMount{Container: "blobcsistorage"}},
 					),
 			),
 	)
@@ -3428,7 +3433,7 @@ func Test_JobSynced_VolumeAndMounts(t *testing.T) {
 	require.Len(t, deploymentList.Items, 1)
 	deployment := deploymentList.Items[0]
 	assert.Len(t, deployment.Spec.Template.Spec.Volumes, 1, "incorrect number of volumes")
-	assert.Len(t, deployment.Spec.Template.Spec.Containers[0].VolumeMounts, 0, "incorrect number of volumemounts")
+	assert.Len(t, deployment.Spec.Template.Spec.Containers[0].VolumeMounts, 1, "incorrect number of volumemounts")
 }
 
 func Test_ComponentSynced_SecretRefs(t *testing.T) {
@@ -3749,10 +3754,10 @@ func Test_ExternalDNS_ContainsAllResources(t *testing.T) {
 		assert.Empty(t, cert.OwnerReferences)
 		expectedCertSpec := cmv1.CertificateSpec{
 			DNSNames:    []string{fqdn},
-			Duration:    &metav1.Duration{Duration: testConfig.Operator.CertificateAutomation.Duration},
-			RenewBefore: &metav1.Duration{Duration: testConfig.Operator.CertificateAutomation.RenewBefore},
+			Duration:    &metav1.Duration{Duration: testConfig.Common.CertificateAutomation.Issuers["digicert"].Duration},
+			RenewBefore: &metav1.Duration{Duration: testConfig.Common.CertificateAutomation.Issuers["digicert"].RenewBefore},
 			IssuerRef: v1.IssuerReference{
-				Name:  testConfig.Operator.CertificateAutomation.GatewayClusterIssuer,
+				Name:  testConfig.Common.CertificateAutomation.Issuers["digicert"].ClusterIssuerName,
 				Kind:  "ClusterIssuer",
 				Group: "cert-manager.io",
 			},
@@ -3923,32 +3928,43 @@ func Test_ExternalDNS_CertificateDurationAndRenewBefore_MinValue(t *testing.T) {
 	).BuildRD()
 	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
 	require.NoError(t, err)
+	test.CreateEnvNamespace(kubeclient, "app", "dev")
 	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	// Duration and RenewBefore not below min values
 	cfg := config.Config{
-		Operator: config.OperatorConfig{
+		Common: config.CommonConfig{
 			CertificateAutomation: config.CertificateAutomationConfig{
-				GatewayClusterIssuer: "anyissuer",
-				Duration:             10000 * time.Hour,
-				RenewBefore:          1000 * time.Hour,
+				DefaultIssuer: "digicert",
+				Issuers: map[string]config.CertificateIssuerConfig{
+					"digicert": {
+						ClusterIssuerName: "digicert-http01-gateway",
+						Duration:          8760 * time.Hour,
+						RenewBefore:       720 * time.Hour,
+					},
+				},
 			},
 		},
 	}
 	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
 	require.NoError(t, syncer.OnSync(context.Background()))
 	cert, _ := certClient.CertmanagerV1().Certificates("app-dev").Get(context.Background(), fqdn, metav1.GetOptions{})
-	assert.Equal(t, cfg.Operator.CertificateAutomation.Duration, cert.Spec.Duration.Duration)
-	assert.Equal(t, cfg.Operator.CertificateAutomation.RenewBefore, cert.Spec.RenewBefore.Duration)
+	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].Duration, cert.Spec.Duration.Duration)
+	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].RenewBefore, cert.Spec.RenewBefore.Duration)
 
 	// Duration below min value
 	cfg = config.Config{
-		Operator: config.OperatorConfig{
+		Common: config.CommonConfig{
 			CertificateAutomation: config.CertificateAutomationConfig{
-				GatewayClusterIssuer: "anyissuer",
-				Duration:             2159 * time.Hour,
-				RenewBefore:          1000 * time.Hour,
+				DefaultIssuer: "digicert",
+				Issuers: map[string]config.CertificateIssuerConfig{
+					"digicert": {
+						ClusterIssuerName: "digicert-http01-gateway",
+						Duration:          2159 * time.Hour,
+						RenewBefore:       1000 * time.Hour,
+					},
+				},
 			},
 		},
 	}
@@ -3957,15 +3973,20 @@ func Test_ExternalDNS_CertificateDurationAndRenewBefore_MinValue(t *testing.T) {
 	require.NoError(t, syncer.OnSync(context.Background()))
 	cert, _ = certClient.CertmanagerV1().Certificates("app-dev").Get(context.Background(), fqdn, metav1.GetOptions{})
 	assert.Equal(t, 2160*time.Hour, cert.Spec.Duration.Duration)
-	assert.Equal(t, cfg.Operator.CertificateAutomation.RenewBefore, cert.Spec.RenewBefore.Duration)
+	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].RenewBefore, cert.Spec.RenewBefore.Duration)
 
 	// RenewBefore below min value
 	cfg = config.Config{
-		Operator: config.OperatorConfig{
+		Common: config.CommonConfig{
 			CertificateAutomation: config.CertificateAutomationConfig{
-				GatewayClusterIssuer: "anyissuer",
-				Duration:             10000 * time.Hour,
-				RenewBefore:          359 * time.Hour,
+				DefaultIssuer: "digicert",
+				Issuers: map[string]config.CertificateIssuerConfig{
+					"digicert": {
+						ClusterIssuerName: "digicert-http01-gateway",
+						Duration:          10000 * time.Hour,
+						RenewBefore:       359 * time.Hour,
+					},
+				},
 			},
 		},
 	}
@@ -3973,7 +3994,7 @@ func Test_ExternalDNS_CertificateDurationAndRenewBefore_MinValue(t *testing.T) {
 	syncer = NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
 	require.NoError(t, syncer.OnSync(context.Background()))
 	cert, _ = certClient.CertmanagerV1().Certificates("app-dev").Get(context.Background(), fqdn, metav1.GetOptions{})
-	assert.Equal(t, cfg.Operator.CertificateAutomation.Duration, cert.Spec.Duration.Duration)
+	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].Duration, cert.Spec.Duration.Duration)
 	assert.Equal(t, 360*time.Hour, cert.Spec.RenewBefore.Duration)
 }
 
@@ -3987,36 +4008,48 @@ func Test_ExternalDNS_ClusterIssuerNotSet(t *testing.T) {
 	).BuildRD()
 	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
 	require.NoError(t, err)
+	test.CreateEnvNamespace(kubeclient, "app", "dev")
 	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
 	require.NoError(t, err)
 
 	// Duration and RenewBefore not below min values
 	cfg := config.Config{
-		Operator: config.OperatorConfig{
+		Common: config.CommonConfig{
 			CertificateAutomation: config.CertificateAutomationConfig{
-				Duration:    10000 * time.Hour,
-				RenewBefore: 1000 * time.Hour,
+				//DefaultIssuer: "digicert",
+				// Issuers: map[string]config.CertificateIssuerConfig{
+				// 	"digicert": {
+				// 		ClusterIssuerName: "digicert-http01-gateway",
+				// 		Duration:          10000 * time.Hour,
+				// 		RenewBefore:       1000 * time.Hour,
+				// 	},
+				// },
 			},
 		},
 	}
 
 	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
-	assert.ErrorContains(t, syncer.OnSync(context.Background()), "cluster issuer not set in certificate automation config")
+	assert.ErrorContains(t, syncer.OnSync(context.Background()), "list of issuers is empty in certificate automation config")
 }
 
 func Test_ExternalDNS_CertificateUsesCorrectClusterIssuer(t *testing.T) {
 	fqdn := "any.example.com"
-	gatewayClusterIssuer := "gateway-issuer"
+	gatewayClusterIssuer := "digicert-http01-gateway"
 	envName := "dev"
 
 	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
 
 	cfg := config.Config{
-		Operator: config.OperatorConfig{
+		Common: config.CommonConfig{
 			CertificateAutomation: config.CertificateAutomationConfig{
-				GatewayClusterIssuer: gatewayClusterIssuer,
-				Duration:             10000 * time.Hour,
-				RenewBefore:          1000 * time.Hour,
+				DefaultIssuer: "digicert",
+				Issuers: map[string]config.CertificateIssuerConfig{
+					"digicert": {
+						ClusterIssuerName: "digicert-http01-gateway",
+						Duration:          10000 * time.Hour,
+						RenewBefore:       1000 * time.Hour,
+					},
+				},
 			},
 		},
 	}
@@ -4029,6 +4062,7 @@ func Test_ExternalDNS_CertificateUsesCorrectClusterIssuer(t *testing.T) {
 			).BuildRD()
 		_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
 		require.NoError(t, err)
+		test.CreateEnvNamespace(kubeclient, "app2", envName)
 		_, err = radixclient.RadixV1().RadixDeployments(utils.GetEnvironmentNamespace("app2", envName)).Create(context.Background(), rd, metav1.CreateOptions{})
 		require.NoError(t, err)
 
@@ -4120,31 +4154,32 @@ func Test_Deployment_ImagePullSecrets(t *testing.T) {
 		},
 	}
 
-	for testName, test := range tests {
+	for testName, scenario := range tests {
 		t.Run(testName, func(t *testing.T) {
 			_, kubeclient, kubeUtil, radixclient, _, promClient, _, certClient := SetupTest(t)
 
 			rr := utils.NewRegistrationBuilder().WithName("app").BuildRR()
-			rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithImagePullSecrets(test.rdImagePullSecrets).
+			rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithImagePullSecrets(scenario.rdImagePullSecrets).
 				WithComponents(utils.NewDeployComponentBuilder().WithName("comp")).
 				WithJobComponents(utils.NewDeployJobComponentBuilder().WithName("job")).
 				BuildRD()
 			_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
 			require.NoError(t, err)
+			test.CreateEnvNamespace(kubeclient, "app", "dev")
 			_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
 			require.NoError(t, err)
 
-			cfg := config.Config{Common: config.CommonConfig{ExternalRegistryAuthSecret: test.defaultRegistryAuthSecret}}
+			cfg := config.Config{Common: config.CommonConfig{ExternalRegistryAuthSecret: scenario.defaultRegistryAuthSecret}}
 
 			syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, promClient, certClient, rr, rd, nil, cfg)
 			err = syncer.OnSync(context.Background())
 			require.NoError(t, err)
 			compDeployment, err := kubeclient.AppsV1().Deployments("app-dev").Get(context.Background(), "comp", metav1.GetOptions{})
 			require.NoError(t, err)
-			assert.ElementsMatch(t, test.expectedImagePullSecrets, compDeployment.Spec.Template.Spec.ImagePullSecrets, "comp deployment")
+			assert.ElementsMatch(t, scenario.expectedImagePullSecrets, compDeployment.Spec.Template.Spec.ImagePullSecrets, "comp deployment")
 			jobDeployment, err := kubeclient.AppsV1().Deployments("app-dev").Get(context.Background(), "job", metav1.GetOptions{})
 			require.NoError(t, err)
-			assert.ElementsMatch(t, test.expectedImagePullSecrets, jobDeployment.Spec.Template.Spec.ImagePullSecrets, "job component")
+			assert.ElementsMatch(t, scenario.expectedImagePullSecrets, jobDeployment.Spec.Template.Spec.ImagePullSecrets, "job component")
 		})
 	}
 }

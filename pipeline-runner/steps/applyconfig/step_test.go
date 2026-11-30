@@ -24,7 +24,9 @@ import (
 	"golang.org/x/exp/maps"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kuberuntime "k8s.io/apimachinery/pkg/runtime"
 	kubefake "k8s.io/client-go/kubernetes/fake"
+	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -67,6 +69,78 @@ func (s *applyConfigTestSuite) Test_RadixConfigMap_WithoutPrepareBuildCtx_Proces
 	err := step.Run(context.Background(), pipelineInfo)
 	s.Require().NoError(err)
 	s.Nil(pipelineInfo.BuildContext)
+}
+
+// mutateRadixApplicationReactor simulates a mutating admission webhook by returning a mutated copy
+// of the RadixApplication sent to the API server
+func mutateRadixApplicationReactor(verb string) (string, string, k8stesting.ReactionFunc) {
+	return verb, "radixapplications", func(action k8stesting.Action) (bool, kuberuntime.Object, error) {
+		var ra *radixv1.RadixApplication
+		switch a := action.(type) {
+		case k8stesting.CreateAction:
+			ra = a.GetObject().(*radixv1.RadixApplication).DeepCopy()
+		case k8stesting.UpdateAction:
+			ra = a.GetObject().(*radixv1.RadixApplication).DeepCopy()
+		}
+		ra.Spec.Components[0].Authentication = &radixv1.Authentication{OAuth2: &radixv1.OAuth2{ClientID: "mutated"}}
+		return true, ra, nil
+	}
+}
+
+func (s *applyConfigTestSuite) Test_ApplyRadixApplication_UsesMutatedRadixApplication() {
+	const appName = "anyapp"
+	newRA := func(annotations map[string]string) *radixv1.RadixApplication {
+		ra := utils.ARadixApplication().WithAppName(appName).
+			WithComponent(utils.NewApplicationComponentBuilder().WithName("web").WithImage("any-image")).
+			BuildRA()
+		ra.Annotations = annotations
+		return ra
+	}
+
+	tests := map[string]struct {
+		existingRA *radixv1.RadixApplication
+		verb       string
+	}{
+		"create new RadixApplication": {
+			verb: "create",
+		},
+		"update RadixApplication when spec changed": {
+			existingRA: func() *radixv1.RadixApplication {
+				ra := newRA(nil)
+				ra.Spec.Components[0].Image = "other-image"
+				return ra
+			}(),
+			verb: "update",
+		},
+		"update RadixApplication when only annotations changed": {
+			existingRA: newRA(nil),
+			verb:       "update",
+		},
+	}
+
+	for name, tt := range tests {
+		s.Run(name, func() {
+			rr := utils.ARadixRegistration().WithName(appName).BuildRR()
+			_, err := s.radixClient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+			s.Require().NoError(err)
+			if tt.existingRA != nil {
+				_, err = s.radixClient.RadixV1().RadixApplications(utils.GetAppNamespace(appName)).Create(context.Background(), tt.existingRA, metav1.CreateOptions{})
+				s.Require().NoError(err)
+			}
+			s.radixClient.PrependReactor(mutateRadixApplicationReactor(tt.verb))
+
+			pipelineInfo := &model.PipelineInfo{
+				PipelineArguments: model.PipelineArguments{AppName: appName},
+				RadixApplication:  newRA(map[string]string{"any-annotation": ""}),
+			}
+			step := applyconfig.NewApplyConfigStep()
+			step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+			s.Require().NoError(step.Run(context.Background(), pipelineInfo))
+
+			s.Require().NotNil(pipelineInfo.RadixApplication.Spec.Components[0].Authentication)
+			s.Equal("mutated", pipelineInfo.RadixApplication.Spec.Components[0].Authentication.OAuth2.ClientID)
+		})
+	}
 }
 
 func (s *applyConfigTestSuite) Test_BuildSecrets_SecretMissing() {
@@ -184,6 +258,101 @@ func (s *applyConfigTestSuite) Test_Deploy_BuildJobInDeployPipelineShouldFail() 
 	s.ErrorIs(err, applyconfig.ErrDeployOnlyPipelineDoesNotSupportBuild)
 }
 
+func (s *applyConfigTestSuite) Test_BuildComponentImages_AbsoluteDockerfileIsRelativeToContext() {
+	appName, envName, otherEnvName, buildBranch := "anyapp", "dev", "other", "anybranch"
+
+	rr := utils.NewRegistrationBuilder().WithName(appName).BuildRR()
+	_, _ = s.radixClient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+	ra := utils.NewRadixApplicationBuilder().
+		WithAppName(appName).
+		WithEnvironment(envName, buildBranch).
+		WithEnvironment(otherEnvName, buildBranch).
+		WithComponents(
+			utils.NewApplicationComponentBuilder().WithPort("any", 8080).WithName("comp-in-context").WithSourceFolder("./client/").WithDockerfileName("/client/sub/client.Dockerfile"),
+			utils.NewApplicationComponentBuilder().WithPort("any", 8080).WithName("comp-outside-context").WithSourceFolder("./client/").WithDockerfileName("/docker/client.Dockerfile"),
+			utils.NewApplicationComponentBuilder().WithPort("any", 8080).WithName("comp-root-context").WithDockerfileName("/docker/client.Dockerfile"),
+			utils.NewApplicationComponentBuilder().WithPort("any", 8080).WithName("comp-env-override-source-and-dockerfile").WithSourceFolder("./client/").WithDockerfileName("client.Dockerfile").
+				WithEnvironmentConfigs(
+					utils.NewComponentEnvironmentBuilder().WithEnvironment(otherEnvName).WithSourceFolder("./client2/").WithDockerfileName("/client2/sub/client2.Dockerfile"),
+				),
+			utils.NewApplicationComponentBuilder().WithPort("any", 8080).WithName("comp-env-override-dockerfile").WithSourceFolder("./client/").WithDockerfileName("client.Dockerfile").
+				WithEnvironmentConfigs(
+					utils.NewComponentEnvironmentBuilder().WithEnvironment(otherEnvName).WithDockerfileName("/docker/client2.Dockerfile"),
+				),
+		).
+		WithJobComponents(
+			utils.NewApplicationJobComponentBuilder().WithPort("any", 8080).WithName("job-in-context").WithSourceFolder("./client/").WithDockerfileName("/client/sub/client.Dockerfile").WithSchedulerPort(new(int32(9999))),
+			utils.NewApplicationJobComponentBuilder().WithPort("any", 8080).WithName("job-outside-context").WithSourceFolder("./client/").WithDockerfileName("/docker/client.Dockerfile").WithSchedulerPort(new(int32(9999))),
+			utils.NewApplicationJobComponentBuilder().WithPort("any", 8080).WithName("job-root-context").WithDockerfileName("/docker/client.Dockerfile").WithSchedulerPort(new(int32(9999))),
+			utils.NewApplicationJobComponentBuilder().WithPort("any", 8080).WithName("job-env-override-source-and-dockerfile").WithSourceFolder("./client/").WithDockerfileName("client.Dockerfile").WithSchedulerPort(new(int32(9999))).
+				WithEnvironmentConfigs(
+					utils.NewJobComponentEnvironmentBuilder().WithEnvironment(otherEnvName).WithSourceFolder("./client2/").WithDockerfileName("/client2/sub/client2.Dockerfile"),
+				),
+			utils.NewApplicationJobComponentBuilder().WithPort("any", 8080).WithName("job-env-override-dockerfile").WithSourceFolder("./client/").WithDockerfileName("client.Dockerfile").WithSchedulerPort(new(int32(9999))).
+				WithEnvironmentConfigs(
+					utils.NewJobComponentEnvironmentBuilder().WithEnvironment(otherEnvName).WithDockerfileName("/docker/client2.Dockerfile"),
+				),
+		).
+		BuildRA()
+
+	pipelineInfo := model.PipelineInfo{
+		PipelineArguments: model.PipelineArguments{
+			PipelineType: string(radixv1.BuildDeploy),
+			Branch:       buildBranch,
+			ImageTag:     "anytag",
+			GitWorkspace: "/some-workspace",
+		},
+		Cfg: config.Config{
+			PipelineRunner: config.PipelineRunnerConfig{
+				ContainerRegistry: "anycontainerregistry",
+			},
+		},
+		RadixApplication:   ra,
+		TargetEnvironments: []model.TargetEnvironment{{Environment: envName}, {Environment: otherEnvName}},
+	}
+
+	applyStep := applyconfig.NewApplyConfigStep()
+	applyStep.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	s.Require().NoError(applyStep.Run(context.Background(), &pipelineInfo))
+
+	type contextAndDockerfile struct{ Context, Dockerfile string }
+	expected := map[string]map[string]contextAndDockerfile{
+		envName: {
+			"comp-in-context":                         {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
+			"comp-outside-context":                    {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"comp-root-context":                       {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
+			"comp-env-override-source-and-dockerfile": {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
+			"comp-env-override-dockerfile":            {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
+			"job-in-context":                          {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
+			"job-outside-context":                     {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"job-root-context":                        {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
+			"job-env-override-source-and-dockerfile":  {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
+			"job-env-override-dockerfile":             {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
+		},
+		otherEnvName: {
+			"comp-in-context":                         {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
+			"comp-outside-context":                    {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"comp-root-context":                       {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
+			"comp-env-override-source-and-dockerfile": {Context: "/some-workspace/client2/", Dockerfile: "sub/client2.Dockerfile"},
+			"comp-env-override-dockerfile":            {Context: "/some-workspace/client/", Dockerfile: "../docker/client2.Dockerfile"},
+			"job-in-context":                          {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
+			"job-outside-context":                     {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"job-root-context":                        {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
+			"job-env-override-source-and-dockerfile":  {Context: "/some-workspace/client2/", Dockerfile: "sub/client2.Dockerfile"},
+			"job-env-override-dockerfile":             {Context: "/some-workspace/client/", Dockerfile: "../docker/client2.Dockerfile"},
+		},
+	}
+
+	actual := map[string]map[string]contextAndDockerfile{}
+	for env, images := range pipelineInfo.BuildComponentImages {
+		actual[env] = map[string]contextAndDockerfile{}
+		for _, image := range images {
+			actual[env][image.ComponentName] = contextAndDockerfile{Context: image.Context, Dockerfile: image.Dockerfile}
+		}
+	}
+	s.Equal(expected, actual)
+}
+
 func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages() {
 	appName, envName1, envName2, envName3, envName4, rjName, buildBranch := "anyapp", "dev1", "dev2", "dev3", "dev4", "anyrj", "anybranch"
 
@@ -297,7 +466,6 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages() {
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              env,
-			ContainerName:        fmt.Sprintf("build-%s-%s", component, env),
 			Context:              context,
 			Dockerfile:           dockerfile,
 			ImageName:            imageNameFunc(env, component),
@@ -480,7 +648,6 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_ExpectedRuntim
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              envName,
-			ContainerName:        fmt.Sprintf("build-%s-%s", component, envName),
 			Context:              "/some-workspace/",
 			Dockerfile:           "Dockerfile",
 			ImageName:            imageNameFunc(component),
@@ -653,7 +820,6 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_IgnoreDisabled
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              envName,
-			ContainerName:        fmt.Sprintf("build-%s-%s", component, envName),
 			Context:              context,
 			Dockerfile:           dockerfile,
 			ImageName:            imageNameFunc(component),
@@ -794,7 +960,6 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_BuildChangedCo
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              envName,
-			ContainerName:        fmt.Sprintf("build-%s-%s", component, envName),
 			Context:              "/some-workspace/",
 			Dockerfile:           dockerfile,
 			ImageName:            imageNameFunc(component),
@@ -916,7 +1081,6 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_DetectComponen
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              envName,
-			ContainerName:        fmt.Sprintf("build-%s-%s", component, envName),
 			Context:              "/some-workspace/",
 			Dockerfile:           "Dockerfile",
 			ImageName:            imageNameFunc(component),

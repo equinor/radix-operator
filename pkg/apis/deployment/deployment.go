@@ -17,6 +17,7 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/volumemount"
 	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	"github.com/rs/zerolog/log"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -184,17 +185,22 @@ func (deploy *Deployment) syncDeployment(ctx context.Context) error {
 	var errs []error
 	for _, component := range deploy.radixDeployment.Spec.Components {
 		ctx := log.Ctx(ctx).With().Str("component", component.Name).Logger().WithContext(ctx)
-		if err := deploy.syncDeploymentForRadixComponent(ctx, &component); err != nil {
+		if err := deploy.syncComponent(ctx, &component); err != nil {
 			errs = append(errs, fmt.Errorf("failed to sync component %s: %w", component.Name, err))
 		}
 	}
 	for _, jobComponent := range deploy.radixDeployment.Spec.Jobs {
 		ctx := log.Ctx(ctx).With().Str("jobComponent", jobComponent.Name).Logger().WithContext(ctx)
+
 		if err := deploy.reconcileJobSchedulerComponent(ctx, jobComponent); err != nil {
 			errs = append(errs, fmt.Errorf("failed to reconcile job %s: %w", jobComponent.GetName(), err))
 		}
 
-		if err := deploy.reconcileJobSchedulerAuxComponent(ctx, jobComponent); err != nil {
+		volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, &jobComponent)
+		if err != nil {
+			return fmt.Errorf("failed to reconcile volumes: %w", err)
+		}
+		if err := deploy.reconcileJobSchedulerAuxComponent(ctx, jobComponent, volumes, volumeMounts); err != nil {
 			errs = append(errs, fmt.Errorf("failed to reconcile job aux component %s: %w", jobComponent.GetName(), err))
 		}
 	}
@@ -333,6 +339,10 @@ func (deploy *Deployment) garbageCollectComponentsNoLongerInSpec(ctx context.Con
 		return err
 	}
 
+	if err := volumemount.GarbageCollectVolumesNoLongerInSpec(ctx, deploy.kubeclient, deploy.registration.Name, deploy.radixDeployment); err != nil {
+		return fmt.Errorf("failed to garbage collect persistent volumes or persistent volume claims: %w", err)
+	}
+
 	return nil
 }
 
@@ -395,7 +405,18 @@ func (deploy *Deployment) getRadixDeploymentsReferencedByJobs(ctx context.Contex
 	return radixDeploymentsReferencedByJobs, nil
 }
 
-func (deploy *Deployment) syncDeploymentForRadixComponent(ctx context.Context, component v1.RadixCommonDeployComponent) error {
+// syncComponent reconciles the volumes of the component, and syncs its Deployment and related resources
+func (deploy *Deployment) syncComponent(ctx context.Context, component *v1.RadixDeployComponent) error {
+	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, component)
+	if err != nil {
+		return fmt.Errorf("failed to reconcile volumes: %w", err)
+	}
+	return deploy.syncDeploymentForRadixComponent(ctx, component, volumes, volumeMounts)
+}
+
+// syncDeploymentForRadixComponent syncs the Deployment and related resources of the component.
+// For a job scheduler, volumes and volumeMounts are set on the job-aux Deployment.
+func (deploy *Deployment) syncDeploymentForRadixComponent(ctx context.Context, component v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
 	err := deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, component)
 	if err != nil {
 		return err
@@ -406,7 +427,7 @@ func (deploy *Deployment) syncDeploymentForRadixComponent(ctx context.Context, c
 		return fmt.Errorf("failed to create service account: %w", err)
 	}
 
-	err = deploy.reconcileDeployComponent(ctx, component)
+	err = deploy.reconcileDeployComponent(ctx, component, volumes, volumeMounts)
 	if err != nil {
 		return fmt.Errorf("failed to create deployment: %w", err)
 	}
@@ -450,10 +471,6 @@ func (deploy *Deployment) syncDeploymentForRadixComponent(ctx context.Context, c
 		if err != nil {
 			return fmt.Errorf("failed to delete servicemonitor: %w", err)
 		}
-	}
-
-	if err = volumemount.GarbageCollectCsiAzureVolumeResourcesForDeployComponent(ctx, deploy.kubeutil.KubeClient(), deploy.radixDeployment, deploy.radixDeployment.GetNamespace()); err != nil {
-		return fmt.Errorf("failed to garbage collect persistent volumes or persistent volume claims: %w", err)
 	}
 
 	return nil

@@ -50,9 +50,9 @@ func TestGetOAuth2AuthenticationForComponent(t *testing.T) {
 		{name: "should return environment when component is nil", env: &radixv1.OAuth2{}, expected: &radixv1.OAuth2{}},
 		{
 			name:     "should override OAuth2 from environment",
-			comp:     &radixv1.OAuth2{ClientID: "123", Scope: "openid", SetXAuthRequestHeaders: new(true), SessionStoreType: "cookie"},
-			env:      &radixv1.OAuth2{Scope: "email", SetXAuthRequestHeaders: new(false), SetAuthorizationHeader: new(true), SessionStoreType: "redis"},
-			expected: &radixv1.OAuth2{ClientID: "123", Scope: "email", SetXAuthRequestHeaders: new(false), SetAuthorizationHeader: new(true), SessionStoreType: "redis"},
+			comp:     &radixv1.OAuth2{ClientID: "123", Scope: "openid", SetXAuthRequestHeaders: new(true), SetUserHeaders: new(true), SessionStoreType: "cookie"},
+			env:      &radixv1.OAuth2{Scope: "email", SetXAuthRequestHeaders: new(false), SetAuthorizationHeader: new(true), SetUserHeaders: new(false), SessionStoreType: "redis"},
+			expected: &radixv1.OAuth2{ClientID: "123", Scope: "email", SetXAuthRequestHeaders: new(false), SetAuthorizationHeader: new(true), SetUserHeaders: new(false), SessionStoreType: "redis"},
 		},
 		{
 			name:     "should override OAuth2.RedisStore from environment",
@@ -85,6 +85,42 @@ func TestGetOAuth2AuthenticationForComponent(t *testing.T) {
 	}
 }
 
+func TestGetRadixComponentsForEnv_OAuth2Credentials(t *testing.T) {
+	const env = "dev"
+	testCases := []struct {
+		name     string
+		comp     radixv1.CredentialsType
+		env      *radixv1.OAuth2
+		expected radixv1.CredentialsType
+	}{
+		{name: "defaults to secret when not set", expected: radixv1.Secret},
+		{name: "component workload identity is kept when not set in environment", comp: radixv1.AzureWorkloadIdentity, env: &radixv1.OAuth2{Scope: "openid"}, expected: radixv1.AzureWorkloadIdentity},
+		{name: "environment overrides component credentials", comp: radixv1.AzureWorkloadIdentity, env: &radixv1.OAuth2{Credentials: radixv1.Secret}, expected: radixv1.Secret},
+		{name: "environment sets workload identity", env: &radixv1.OAuth2{Credentials: radixv1.AzureWorkloadIdentity}, expected: radixv1.AzureWorkloadIdentity},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			envConfig := utils.AnEnvironmentConfig().WithEnvironment(env)
+			if testCase.env != nil {
+				envConfig = envConfig.WithAuthentication(&radixv1.Authentication{OAuth2: testCase.env})
+			}
+			ra := utils.ARadixApplication().
+				WithComponents(
+					utils.NewApplicationComponentBuilder().
+						WithName("comp").
+						WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{ClientID: "1234", Credentials: testCase.comp}}).
+						WithEnvironmentConfigs(envConfig)).
+				BuildRA()
+
+			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, env, make(pipeline.DeployComponentImages), make(radixv1.EnvVarsMap), nil, "digicert")
+			require.NoError(t, err)
+			require.Len(t, deployComponents, 1)
+			assert.Equal(t, testCase.expected, deployComponents[0].GetAuthentication().GetOAuth2().Credentials)
+		})
+	}
+}
+
 func TestGetRadixComponentsForEnv_PublicPort_OldPublic(t *testing.T) {
 	// New publicPort does not exist, old public does not exist
 	componentName := "comp"
@@ -103,7 +139,7 @@ func TestGetRadixComponentsForEnv_PublicPort_OldPublic(t *testing.T) {
 	envVarsMap[defaults.RadixCommitHashEnvironmentVariable] = "anycommit"
 	envVarsMap[defaults.RadixGitTagsEnvironmentVariable] = "anytag"
 
-	deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+	deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, ra.Spec.Components[0].PublicPort, deployComponent[0].PublicPort)
 	//lint:ignore SA1019 backward compatibility test
 	assert.Equal(t, ra.Spec.Components[0].Public, deployComponent[0].Public)
@@ -119,7 +155,7 @@ func TestGetRadixComponentsForEnv_PublicPort_OldPublic(t *testing.T) {
 				WithPort("http", 80).
 				WithPort("https", 443).
 				WithPublicPort("http")).BuildRA()
-	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, ra.Spec.Components[0].PublicPort, deployComponent[0].PublicPort)
 	//lint:ignore SA1019 backward compatibility test
 	assert.Equal(t, ra.Spec.Components[0].Public, deployComponent[0].Public)
@@ -136,7 +172,7 @@ func TestGetRadixComponentsForEnv_PublicPort_OldPublic(t *testing.T) {
 				WithPort("https", 443).
 				WithPublicPort("http").
 				WithPublic(true)).BuildRA()
-	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, ra.Spec.Components[0].PublicPort, deployComponent[0].PublicPort)
 	//lint:ignore SA1019 backward compatibility test
 	assert.NotEqual(t, ra.Spec.Components[0].Public, deployComponent[0].Public)
@@ -152,7 +188,7 @@ func TestGetRadixComponentsForEnv_PublicPort_OldPublic(t *testing.T) {
 				WithPort("http", 80).
 				WithPort("https", 443).
 				WithPublic(true)).BuildRA()
-	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, ra.Spec.Components[0].Ports[0].Name, deployComponent[0].PublicPort)
 	//lint:ignore SA1019 backward compatibility test
 	assert.NotEqual(t, ra.Spec.Components[0].Public, deployComponent[0].Public)
@@ -204,7 +240,7 @@ func TestGetRadixComponentsForEnv_ReadOnlyFileSystem(t *testing.T) {
 								WithEnvironment("prod").WithReadOnlyFileSystem(new(false)),
 						)).BuildRA()
 
-			deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+			deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 			assert.Equal(t, testCase.expectedReadOnlyFilesystem, deployComponent[0].ReadOnlyFileSystem)
 		})
 	}
@@ -256,7 +292,7 @@ func TestGetRadixComponentsForEnv_RunAsUser(t *testing.T) {
 								WithEnvironment("prod").WithRunAsUser(usr1001),
 						)).BuildRA()
 
-			deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+			deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 			assert.Equal(t, testCase.expectedRunAsUser, deployComponent[0].RunAsUser)
 		})
 	}
@@ -282,15 +318,37 @@ func TestGetRadixComponentsForEnv_ListOfExternalAliasesForComponent_GetListOfAli
 		WithDNSExternalAlias("another.alias.com", "prod", "componentA", false).
 		WithDNSExternalAlias("athird.alias.com", "prod", "componentB", false).BuildRA()
 
-	deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil)
+	deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponent))
 	assert.Len(t, deployComponent, 2)
-	assert.ElementsMatch(t, []radixv1.RadixDeployExternalDNS{{FQDN: "some.alias.com", UseCertificateAutomation: true}, {FQDN: "another.alias.com", UseCertificateAutomation: false}}, deployComponent[0].ExternalDNS)
+	assert.ElementsMatch(t, []radixv1.RadixDeployExternalDNS{{FQDN: "some.alias.com", UseCertificateAutomation: true, CertificateAutomation: &radixv1.CertificateAutomation{Issuer: "digicert"}}, {FQDN: "another.alias.com", UseCertificateAutomation: false}}, deployComponent[0].ExternalDNS)
 	assert.ElementsMatch(t, []radixv1.RadixDeployExternalDNS{{FQDN: "athird.alias.com", UseCertificateAutomation: false}}, deployComponent[1].ExternalDNS)
 
-	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil)
+	deployComponent, _ = GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponent))
 	assert.Len(t, deployComponent[0].ExternalDNS, 0)
+}
+
+func TestGetRadixComponentsForEnv_ExternalAliasWithExplicitIssuer_OverridesDefaultIssuer(t *testing.T) {
+	componentImages := make(pipeline.DeployComponentImages)
+	componentImages["app"] = pipeline.DeployComponentImage{ImagePath: "imagepath"}
+
+	ra := utils.ARadixApplication().
+		WithEnvironment("prod", "release").
+		WithComponents(utils.NewApplicationComponentBuilder().WithName("app")).
+		BuildRA()
+	ra.Spec.DNSExternalAlias = []radixv1.ExternalAlias{
+		{Alias: "explicit.alias.com", Environment: "prod", Component: "app", UseCertificateAutomation: true, CertificateAutomation: &radixv1.CertificateAutomation{Issuer: "letsencrypt"}},
+		{Alias: "default.alias.com", Environment: "prod", Component: "app", UseCertificateAutomation: true},
+	}
+
+	deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, make(radixv1.EnvVarsMap), nil, "digicert")
+	require.NoError(t, err)
+	require.Len(t, deployComponents, 1)
+	assert.ElementsMatch(t, []radixv1.RadixDeployExternalDNS{
+		{FQDN: "explicit.alias.com", UseCertificateAutomation: true, CertificateAutomation: &radixv1.CertificateAutomation{Issuer: "letsencrypt"}},
+		{FQDN: "default.alias.com", UseCertificateAutomation: true, CertificateAutomation: &radixv1.CertificateAutomation{Issuer: "digicert"}},
+	}, deployComponents[0].ExternalDNS)
 }
 
 func TestGetRadixComponentsForEnv_CommonEnvironmentVariables_No_Override(t *testing.T) {
@@ -326,7 +384,7 @@ func TestGetRadixComponentsForEnv_CommonEnvironmentVariables_No_Override(t *test
 						WithEnvironment("dev").
 						WithEnvironmentVariable("ENV_4", "environment_4"))).BuildRA()
 
-	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil)
+	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponentProd))
 
 	assert.Equal(t, "comp_1", deployComponentProd[0].Name)
@@ -339,7 +397,7 @@ func TestGetRadixComponentsForEnv_CommonEnvironmentVariables_No_Override(t *test
 	assert.Equal(t, "environment_3", deployComponentProd[1].EnvironmentVariables["ENV_3"])
 	assert.Equal(t, "environment_common_2", deployComponentProd[1].EnvironmentVariables["ENV_COMMON_2"])
 
-	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil)
+	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponentDev))
 
 	assert.Equal(t, "comp_1", deployComponentDev[0].Name)
@@ -391,7 +449,7 @@ func TestGetRadixComponentsForEnv_CommonEnvironmentVariables_With_Override(t *te
 						WithEnvironmentVariable("ENV_4", "environment_4").
 						WithEnvironmentVariable("ENV_COMMON_2", "environment_common_2_dev_override"))).BuildRA()
 
-	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil)
+	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponentProd))
 
 	assert.Equal(t, "comp_1", deployComponentProd[0].Name)
@@ -404,7 +462,7 @@ func TestGetRadixComponentsForEnv_CommonEnvironmentVariables_With_Override(t *te
 	assert.Equal(t, "environment_3", deployComponentProd[1].EnvironmentVariables["ENV_3"])
 	assert.Equal(t, "environment_common_2_prod_override", deployComponentProd[1].EnvironmentVariables["ENV_COMMON_2"])
 
-	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil)
+	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponentDev))
 
 	assert.Equal(t, "comp_1", deployComponentDev[0].Name)
@@ -447,7 +505,7 @@ func TestGetRadixComponentsForEnv_CommonEnvironmentVariables_NilVariablesMapInEn
 					utils.AnEnvironmentConfig().
 						WithEnvironment("dev"))).BuildRA()
 
-	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil)
+	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponentProd))
 
 	assert.Equal(t, "comp_1", deployComponentProd[0].Name)
@@ -458,7 +516,7 @@ func TestGetRadixComponentsForEnv_CommonEnvironmentVariables_NilVariablesMapInEn
 	assert.Equal(t, 3, len(deployComponentProd[1].EnvironmentVariables))
 	assert.Equal(t, "environment_common_2", deployComponentProd[1].EnvironmentVariables["ENV_COMMON_2"])
 
-	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil)
+	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 2, len(deployComponentDev))
 
 	assert.Equal(t, "comp_1", deployComponentDev[0].Name)
@@ -510,7 +568,7 @@ func TestGetRadixComponentsForEnv_Monitoring(t *testing.T) {
 		).BuildRA()
 
 	// check component(s) env
-	comps, err := GetRadixComponentsForEnv(context.Background(), radApp, nil, envs[0], componentImages, envVarsMap, nil)
+	comps, err := GetRadixComponentsForEnv(context.Background(), radApp, nil, envs[0], componentImages, envVarsMap, nil, "digicert")
 	assert.Nil(t, err)
 	assert.True(t, comps[0].Monitoring)
 	assert.Equal(t, monitoringConfig.PortName, comps[0].MonitoringConfig.PortName)
@@ -520,7 +578,7 @@ func TestGetRadixComponentsForEnv_Monitoring(t *testing.T) {
 	assert.Empty(t, comps[1].MonitoringConfig.Path)
 
 	// check other component(s) env
-	comps, err = GetRadixComponentsForEnv(context.Background(), radApp, nil, envs[1], componentImages, envVarsMap, nil)
+	comps, err = GetRadixComponentsForEnv(context.Background(), radApp, nil, envs[1], componentImages, envVarsMap, nil, "digicert")
 	assert.Nil(t, err)
 	assert.False(t, comps[0].Monitoring)
 	assert.Equal(t, monitoringConfig.PortName, comps[0].MonitoringConfig.PortName)
@@ -561,7 +619,7 @@ func TestGetRadixComponentsForEnv_CommonResources(t *testing.T) {
 						"cpu":    "750m",
 					}))).BuildRA()
 
-	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil)
+	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 1, len(deployComponentProd))
 	assert.Equal(t, "comp_1", deployComponentProd[0].Name)
 	assert.Equal(t, "500m", deployComponentProd[0].Resources.Requests["cpu"])
@@ -569,7 +627,7 @@ func TestGetRadixComponentsForEnv_CommonResources(t *testing.T) {
 	assert.Equal(t, "750m", deployComponentProd[0].Resources.Limits["cpu"])
 	assert.Equal(t, "256Mi", deployComponentProd[0].Resources.Limits["memory"])
 
-	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil)
+	deployComponentDev, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", componentImages, envVarsMap, nil, "digicert")
 	assert.Equal(t, 1, len(deployComponentDev))
 	assert.Equal(t, "comp_1", deployComponentDev[0].Name)
 	assert.Equal(t, "250m", deployComponentDev[0].Resources.Requests["cpu"])
@@ -613,25 +671,25 @@ func Test_GetRadixComponents_NodeName(t *testing.T) {
 
 	t.Run("override job gpu and gpu-count with environment gpu and gpu-count", func(t *testing.T) {
 		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env1", componentImages, envVarsMap, nil)
+		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env1", componentImages, envVarsMap, nil, "digicert")
 		assert.Equal(t, envGpu1, deployComponent[0].Node.Gpu)
 		assert.Equal(t, envGpuCount1, deployComponent[0].Node.GpuCount)
 	})
 	t.Run("override job gpu-count with environment gpu-count", func(t *testing.T) {
 		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env2", componentImages, envVarsMap, nil)
+		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env2", componentImages, envVarsMap, nil, "digicert")
 		assert.Equal(t, compGpu, deployComponent[0].Node.Gpu)
 		assert.Equal(t, envGpuCount2, deployComponent[0].Node.GpuCount)
 	})
 	t.Run("override job gpu with environment gpu", func(t *testing.T) {
 		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env3", componentImages, envVarsMap, nil)
+		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env3", componentImages, envVarsMap, nil, "digicert")
 		assert.Equal(t, envGpu3, deployComponent[0].Node.Gpu)
 		assert.Equal(t, compGpuCount, deployComponent[0].Node.GpuCount)
 	})
 	t.Run("do not override job gpu or gpu-count with environment gpu or gpu-count", func(t *testing.T) {
 		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env4", componentImages, envVarsMap, nil)
+		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env4", componentImages, envVarsMap, nil, "digicert")
 		assert.Equal(t, compGpu, deployComponent[0].Node.Gpu)
 		assert.Equal(t, compGpuCount, deployComponent[0].Node.GpuCount)
 	})
@@ -692,7 +750,7 @@ func TestGetRadixComponentsForEnv_ReturnsOnlyNotDisabledComponents(t *testing.T)
 						WithEnvironment("prod").WithEnabled(false))).
 		BuildRA()
 
-	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil)
+	deployComponentProd, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "prod", componentImages, envVarsMap, nil, "digicert")
 	nameSet := convertRadixDeployComponentToNameSet(deployComponentProd)
 	assert.NotEmpty(t, nameSet["comp_1"])
 	assert.NotEmpty(t, nameSet["comp_2"])
@@ -812,7 +870,7 @@ func Test_GetRadixComponentsForEnv_Identity(t *testing.T) {
 				)
 			}
 			ra := utils.ARadixApplication().WithComponents(component).BuildRA()
-			components, err := GetRadixComponentsForEnv(context.Background(), ra, nil, envName, make(pipeline.DeployComponentImages), make(radixv1.EnvVarsMap), nil)
+			components, err := GetRadixComponentsForEnv(context.Background(), ra, nil, envName, make(pipeline.DeployComponentImages), make(radixv1.EnvVarsMap), nil, "digicert")
 			require.NoError(t, err)
 			assert.Equal(t, scenario.expected, components[0].Identity)
 		})
@@ -935,7 +993,7 @@ func TestGetRadixComponentsForEnv_ImageWithImageTagName(t *testing.T) {
 
 			ra := utils.ARadixApplication().WithEnvironment(environment, "master").WithComponents(componentBuilders...).BuildRA()
 
-			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, environment, componentImages, make(radixv1.EnvVarsMap), nil)
+			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, environment, componentImages, make(radixv1.EnvVarsMap), nil, "digicert")
 			if err != nil && ts.expectedError == nil {
 				assert.Fail(t, fmt.Sprintf("unexpected error %v", err))
 				return
@@ -1003,7 +1061,7 @@ func Test_GetRadixComponents_Monitoring(t *testing.T) {
 								WithMonitoring(new(false)),
 						)).BuildRA()
 
-			deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+			deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 			assert.Equal(t, testCase.expectedMonitoring, deployComponent[0].Monitoring)
 		})
 	}
@@ -1071,7 +1129,7 @@ func Test_GetRadixComponents_CustomHealthChecks(t *testing.T) {
 			raBuilder := utils.ARadixApplication().WithComponents(compConfig)
 			ra := raBuilder.BuildRA()
 
-			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", make(pipeline.DeployComponentImages), make(radixv1.EnvVarsMap), nil)
+			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, "dev", make(pipeline.DeployComponentImages), make(radixv1.EnvVarsMap), nil, "digicert")
 			require.NoError(t, err)
 			require.Len(t, deployComponents, 1)
 
@@ -1132,7 +1190,7 @@ func Test_GetRadixComponents_ReplicasOverride(t *testing.T) {
 				).
 				BuildRD()
 
-			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, activeRd, env, componentImages, envVarsMap, nil)
+			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, activeRd, env, componentImages, envVarsMap, nil, "digicert")
 			require.NoError(t, err)
 			require.Len(t, deployComponents, 1)
 
@@ -1212,7 +1270,7 @@ func Test_GetRadixComponents_HorizontalScaling(t *testing.T) {
 
 			ra := utils.ARadixApplication().WithComponents(componentBuilder).BuildRA()
 
-			deployComponents, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil)
+			deployComponents, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, componentImages, envVarsMap, nil, "digicert")
 			deployComponent, exists := slice.FindFirst(deployComponents, func(component radixv1.RadixDeployComponent) bool {
 				return component.Name == componentName
 			})
@@ -1268,7 +1326,7 @@ func Test_GetRadixComponents_HorizontalScalingMultipleEnvs(t *testing.T) {
 
 			ra := utils.ARadixApplication().WithEnvironment(env1, "").WithEnvironment(env2, "").WithComponent(componentBuilder).BuildRA()
 			for _, envName := range []string{env1, env2} {
-				deployComponents, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, envName, componentImages, envVarsMap, nil)
+				deployComponents, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, envName, componentImages, envVarsMap, nil, "digicert")
 				deployComponent, exists := slice.FindFirst(deployComponents, func(component radixv1.RadixDeployComponent) bool {
 					return component.Name == componentName
 				})
@@ -1301,96 +1359,6 @@ func Test_GetRadixComponents_VolumeMounts(t *testing.T) {
 				{Name: "vol-common-override", Path: "env1"},
 				{Name: "vol-comp", Path: "comp3"},
 				{Name: "vol-env", Path: "env2"},
-			},
-		},
-		"Deprecated: Storage": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", Storage: "comp1"},
-				{Name: "vol-common-override", Storage: "comp2"},
-				{Name: "vol-comp", Storage: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", Storage: "env1"},
-				{Name: "vol-env", Storage: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", Storage: "comp1"},
-				{Name: "vol-common-override", Storage: "env1"},
-				{Name: "vol-comp", Storage: "comp3"},
-				{Name: "vol-env", Storage: "env2"},
-			},
-		},
-		"Deprecated: UID": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", UID: "comp1"},
-				{Name: "vol-common-override", UID: "comp2"},
-				{Name: "vol-comp", UID: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", UID: "env1"},
-				{Name: "vol-env", UID: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", UID: "comp1"},
-				{Name: "vol-common-override", UID: "env1"},
-				{Name: "vol-comp", UID: "comp3"},
-				{Name: "vol-env", UID: "env2"},
-			},
-		},
-		"Deprecated: GID": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", GID: "comp1"},
-				{Name: "vol-common-override", GID: "comp2"},
-				{Name: "vol-comp", GID: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", GID: "env1"},
-				{Name: "vol-env", GID: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", GID: "comp1"},
-				{Name: "vol-common-override", GID: "env1"},
-				{Name: "vol-comp", GID: "comp3"},
-				{Name: "vol-env", GID: "env2"},
-			},
-		},
-		"Deprecated: RequestsStorage": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", RequestsStorage: resource.MustParse("1G")},
-				{Name: "vol-common-override", RequestsStorage: resource.MustParse("2G")},
-				{Name: "vol-comp", RequestsStorage: resource.MustParse("3G")},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", RequestsStorage: resource.MustParse("1M")},
-				{Name: "vol-env", RequestsStorage: resource.MustParse("2M")},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", RequestsStorage: resource.MustParse("1G")},
-				{Name: "vol-common-override", RequestsStorage: resource.MustParse("1M")},
-				{Name: "vol-comp", RequestsStorage: resource.MustParse("3G")},
-				{Name: "vol-env", RequestsStorage: resource.MustParse("2M")},
-			},
-		},
-		"Deprecated: AccessMode": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", AccessMode: "comp1"},
-				{Name: "vol-common-override", AccessMode: "comp2"},
-				{Name: "vol-comp", AccessMode: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", AccessMode: "env1"},
-				{Name: "vol-env", AccessMode: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", AccessMode: "comp1"},
-				{Name: "vol-common-override", AccessMode: "env1"},
-				{Name: "vol-comp", AccessMode: "comp3"},
-				{Name: "vol-env", AccessMode: "env2"},
 			},
 		},
 		"Blobfuse2: nil handling": {
@@ -1951,7 +1919,7 @@ func Test_GetRadixComponents_VolumeMounts(t *testing.T) {
 
 			ra := utils.ARadixApplication().WithComponents(componentBuilder).BuildRA()
 
-			deployComponents, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, nil, nil, nil)
+			deployComponents, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, env, nil, nil, nil, "digicert")
 			deployComponent, exists := slice.FindFirst(deployComponents, func(component radixv1.RadixDeployComponent) bool {
 				return component.Name == componentName
 			})
@@ -2013,7 +1981,7 @@ func Test_GetRadixComponentsForEnv_Runtime_AlwaysUseFromDeployComponentImages(t 
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, test.env, test.deployImages, make(radixv1.EnvVarsMap), nil)
+			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, test.env, test.deployImages, make(radixv1.EnvVarsMap), nil, "digicert")
 			require.NoError(t, err)
 			require.Len(t, deployComponents, 1)
 			deployComponent := deployComponents[0]
