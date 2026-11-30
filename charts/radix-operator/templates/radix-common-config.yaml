@@ -34,9 +34,6 @@ data:
       )
       "operator" (dict
         "metricsPort" (include "radix-operator.metricsPort" . | int)
-        "jobSchedulerImage" (dict
-          "tag" (.Values.config.operator.jobSchedulerImage.tag | default .Chart.AppVersion)
-        )
       )
       "webhook" (dict
         "port" (include "radix-webhook.port" . | int)
