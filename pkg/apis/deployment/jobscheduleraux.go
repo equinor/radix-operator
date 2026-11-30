@@ -12,7 +12,6 @@ import (
 	radixannotations "github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
-	"github.com/equinor/radix-operator/pkg/apis/volumemount"
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -20,24 +19,10 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (deploy *Deployment) reconcileJobSchedulerAuxComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent) error {
+func (deploy *Deployment) reconcileJobSchedulerAuxComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
 
-	volumes, err := volumemount.CreateOrUpdatePVCVolumeResourcesForDeployComponent(ctx, deploy.kubeutil.KubeClient(), deploy.radixDeployment, &jobComp, []corev1.Volume{})
-	if err != nil {
+	if err := deploy.handleJobAuxDeployment(ctx, jobComp, volumes, volumeMounts); err != nil {
 		return err
-	}
-
-	mounts, err := volumemount.GetRadixDeployComponentVolumeMounts(&jobComp, deploy.radixDeployment.Name)
-	if err != nil {
-		return err
-	}
-
-	if err := deploy.handleJobAuxDeployment(ctx, jobComp, volumes, mounts); err != nil {
-		return err
-	}
-
-	if err = volumemount.GarbageCollectCsiAzureVolumeResourcesForDeployComponent(ctx, deploy.kubeutil.KubeClient(), deploy.radixDeployment, deploy.radixDeployment.GetNamespace()); err != nil {
-		return fmt.Errorf("failed to garbage collect persistent volumes or persistent volume claims: %w", err)
 	}
 
 	return nil

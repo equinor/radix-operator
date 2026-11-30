@@ -809,7 +809,7 @@ func (s *ExternalDNSTestSuite) deploymentWithCertificateAutomation(certAutomatio
 		certClient:      s.certClient,
 		registration:    &radixv1.RadixRegistration{Name: edTestAppName},
 		radixDeployment: &radixv1.RadixDeployment{Name: "anyrd", Namespace: s.namespace()},
-		config:          cfg,
+		cfg:             cfg,
 	}
 }
 
