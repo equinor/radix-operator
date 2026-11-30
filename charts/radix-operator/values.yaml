@@ -162,8 +162,8 @@ config:
       base: null # Defaults to content in file ./files/job-scheduler-base.yaml
       overlay: null
 
-    jobSchedulerAuxTemplate:
-      base: null # Defaults to content in file ./files/job-scheduler-aux-base.yaml
+    jobAuxTemplate:
+      base: null # Defaults to content in file ./files/job-aux-base.yaml
       overlay: null
 
     # specialNodeTypes: {}

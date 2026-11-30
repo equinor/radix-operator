@@ -98,7 +98,7 @@ var testConfig = config.Config{
 				},
 			},
 		},
-		JobSchedulerAuxTemplate: config.RuntimeBaseOverlayPodConfig{
+		JobAuxTemplate: config.RuntimeBaseOverlayPodConfig{
 			Base: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
 					Containers: []corev1.Container{

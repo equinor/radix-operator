@@ -61,8 +61,8 @@ data:
         "jobSchedulerTemplate" (dict
           "base" (.Values.config.runtime.jobSchedulerTemplate.base | default (tpl (.Files.Get "files/job-scheduler-base.yaml") . | fromYaml))
         )
-        "jobSchedulerAuxTemplate" (dict
-          "base" (.Values.config.runtime.jobSchedulerAuxTemplate.base | default (tpl (.Files.Get "files/job-scheduler-aux-base.yaml") . | fromYaml))
+        "jobAuxTemplate" (dict
+          "base" (.Values.config.runtime.jobAuxTemplate.base | default (tpl (.Files.Get "files/job-aux-base.yaml") . | fromYaml))
         )
       )
     -}}

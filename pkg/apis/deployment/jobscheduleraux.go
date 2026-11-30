@@ -19,7 +19,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (deploy *Deployment) reconcileJobSchedulerAuxComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
+func (deploy *Deployment) reconcileJobAuxComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
 
 	if err := deploy.handleJobAuxDeployment(ctx, jobComp, volumes, volumeMounts); err != nil {
 		return err

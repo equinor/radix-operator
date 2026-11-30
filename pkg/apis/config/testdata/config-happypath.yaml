@@ -88,7 +88,7 @@ runtime:
         containers:
           - name: scheduler
             image: ghcr.io/equinor/radix/job-scheduler:1.2.0
-  jobSchedulerAuxTemplate:
+  jobAuxTemplate:
     base:
       spec:
         containers:
@@ -200,9 +200,6 @@ operator:
     defaultMemory: 555M
     defaultRequestMemory: 444M
     defaultRequestCPU: 111m
-  jobSchedulerAuxImage:
-    repository: docker.io/bash
-    tag: "latest"
   batchSafeToRestartJobThreshold: 1234
   azureKeyVaultTenantID: any-tenant-id
   kubernetesAPIPort: 443

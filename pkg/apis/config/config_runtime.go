@@ -11,7 +11,7 @@ type RuntimeConfig struct {
 	// SpecialNodeTypes    map[string]NodeTypeConfig   `json:"specialNodeTypes"`
 
 	JobSchedulerTemplate       RuntimeBaseOverlayPodConfig `json:"jobSchedulerTemplate"`
-	JobSchedulerAuxTemplate    RuntimeBaseOverlayPodConfig `json:"jobSchedulerAuxTemplate"`
+	JobAuxTemplate             RuntimeBaseOverlayPodConfig `json:"jobAuxTemplate"`
 	PipelineRunnerTemplate     RuntimeBaseOverlayPodConfig `json:"pipelineRunnerTemplate"`
 	Oauth2ProxyTemplate        RuntimeBaseOverlayPodConfig `json:"oauth2ProxyTemplate"`
 	Oauth2SessionStoreTemplate RuntimeBaseOverlayPodConfig `json:"oauth2SessionStoreTemplate"`
