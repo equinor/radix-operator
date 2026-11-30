@@ -99,7 +99,7 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 		env = append(env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: restartComponentValue})
 	}
 
-	podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.PipelineRunnerTemplate.Base, deploy.cfg.Runtime.PipelineRunnerTemplate.Overlay, corev1.PodTemplateSpec{
+	podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.JobSchedulerTemplate.Base, deploy.cfg.Runtime.JobSchedulerTemplate.Overlay, corev1.PodTemplateSpec{
 		Labels: map[string]string{
 			"app":       deploy.registration.Name,
 			"component": component.Name,
