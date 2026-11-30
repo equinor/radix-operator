@@ -634,42 +634,27 @@ func TestObjectSynced_MultiJob_ContainsAllElements(t *testing.T) {
 					assert.Equal(t, 2, len(jobAuxDeployments), "Unexpected job aux deployments component amount")
 				}
 
-				expectedAuxAffinity := &corev1.Affinity{
-					NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-						{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-						{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{string(radixv1.RuntimeArchitectureAmd64)}},
-					}}}}},
-				}
 				for _, deployment := range jobAuxDeployments {
-					assert.Equal(t, expectedAuxAffinity, deployment.Spec.Template.Spec.Affinity, "job aux component must not use job's runtime config")
+					assert.Nil(t, deployment.Spec.Template.Spec.Affinity, "job aux component must not use job's runtime config")
 				}
 
 				assert.Equal(t, jobName, getDeploymentByName(jobName, deployments).Name, "app deployment not there")
 				assert.Equal(t, int32(1), *getDeploymentByName(jobName, deployments).Spec.Replicas, "number of replicas was unexpected")
-				jobContainer := getContainerByName(jobName, getDeploymentByName(jobName, deployments).Spec.Template.Spec.Containers)
+				jobContainer := getContainerByName(schedulerContainerName, getDeploymentByName(jobName, deployments).Spec.Template.Spec.Containers)
+				require.NotNil(t, jobContainer)
 				assert.Equal(t, "docker.io/radix-job-scheduler:main-latest", jobContainer.Image)
 				envVars := jobContainer.Env
-				assert.Equal(t, 12, len(envVars), "number of environment variables was unexpected for component. It should contain default and custom")
-				assert.Equal(t, "a_value", getEnvVariableByNameOnDeployment(kubeclient, "a_variable", jobName, deployments))
-				assert.Equal(t, testConfig.PipelineRunner.ContainerRegistry, getEnvVariableByNameOnDeployment(kubeclient, envvars.ComponentContainerRegistry, jobName, deployments))
-				assert.Equal(t, testConfig.Common.DNSZone, getEnvVariableByNameOnDeployment(kubeclient, envvars.ComponentDNSZone, jobName, deployments))
-				assert.Equal(t, "AnyClusterName", getEnvVariableByNameOnDeployment(kubeclient, envvars.ComponentClusterName, jobName, deployments))
-				assert.Equal(t, environment, getEnvVariableByNameOnDeployment(kubeclient, defaults.EnvironmentnameEnvironmentVariable, jobName, deployments))
-				assert.Equal(t, appName, getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixAppEnvironmentVariable, jobName, deployments))
-				assert.Equal(t, jobName, getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixComponentEnvironmentVariable, jobName, deployments))
-				assert.Equal(t, "("+defaults.RadixJobSchedulerPortName+")", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixPortNamesEnvironmentVariable, jobName, deployments))
-				assert.True(t, envVariableByNameExistOnDeployment(defaults.RadixCommitHashEnvironmentVariable, jobName, deployments))
+				assert.Len(t, envVars, 4, "number of environment variables was unexpected for job scheduler")
+				assert.Equal(t, appName, getEnvVariableByName(defaults.RadixAppEnvironmentVariable, envVars, nil))
+				assert.Equal(t, jobName, getEnvVariableByName(defaults.RadixComponentEnvironmentVariable, envVars, nil))
+				assert.Equal(t, environment, getEnvVariableByName(defaults.EnvironmentnameEnvironmentVariable, envVars, nil))
 
 				if jobsExist {
-					assert.Equal(t, "("+fmt.Sprint(9000)+")", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixPortsEnvironmentVariable, jobName, deployments))
+					assert.Equal(t, "deploy-update", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))
+					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 9000}}, jobContainer.Ports)
 				} else {
-					assert.Equal(t, "("+fmt.Sprint(8000)+")", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixPortsEnvironmentVariable, jobName, deployments))
-				}
-
-				if jobsExist {
-					assert.Equal(t, "deploy-update", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixDeploymentEnvironmentVariable, jobName, deployments))
-				} else {
-					assert.Equal(t, "deploy-create", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixDeploymentEnvironmentVariable, jobName, deployments))
+					assert.Equal(t, "deploy-create", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))
+					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8000}}, jobContainer.Ports)
 				}
 
 				var jobNames []string
@@ -683,18 +668,7 @@ func TestObjectSynced_MultiJob_ContainsAllElements(t *testing.T) {
 					deploy := getDeploymentByName(job, deployments)
 					assert.Equal(t, job, deploy.Spec.Template.Labels[kube.RadixComponentLabel], "invalid/missing value for label component-name")
 					assert.Equal(t, "true", deploy.Spec.Template.Labels[kube.RadixPodIsJobSchedulerLabel], "invalid/missing value for label is-job-scheduler-pod")
-
-					expectedAffinity := &corev1.Affinity{
-						NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-							{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-							{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{string(radixv1.RuntimeArchitectureAmd64)}},
-						}}}}},
-						PodAntiAffinity: &corev1.PodAntiAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{Weight: 1, PodAffinityTerm: corev1.PodAffinityTerm{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
-							{Key: kube.RadixAppLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{appName}},
-							{Key: kube.RadixComponentLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{job}},
-						}}}}}},
-					}
-					assert.Equal(t, expectedAffinity, deploy.Spec.Template.Spec.Affinity, "job api server must not use job's runtime config")
+					assert.Nil(t, deploy.Spec.Template.Spec.Affinity, "job api server must not use job's runtime config")
 				}
 
 			})
@@ -848,19 +822,8 @@ func TestObjectSynced_JobAux_DeploymentSpecIsSet(t *testing.T) {
 
 	require.Len(t, jobAuxDeployment.Spec.Template.Spec.Containers, 1)
 	container := jobAuxDeployment.Spec.Template.Spec.Containers[0]
-	assert.Equal(t, jobAuxDeploymentName, container.Name)
+	assert.Equal(t, auxContainerName, container.Name)
 	assert.Equal(t, "docker.io/bash:latest", container.Image)
-	assert.Equal(t, corev1.PullIfNotPresent, container.ImagePullPolicy)
-	assert.Equal(t, []string{"sh"}, container.Command)
-	assert.Equal(t, []string{"-c", "echo 'start'; while true; do echo $(date);sleep 3600; done; echo 'exit'"}, container.Args)
-	requestCPU := container.Resources.Requests[corev1.ResourceCPU]
-	requestMemory := container.Resources.Requests[corev1.ResourceMemory]
-	limitCPU := container.Resources.Limits[corev1.ResourceCPU]
-	limitMemory := container.Resources.Limits[corev1.ResourceMemory]
-	assert.True(t, requestCPU.Equal(parseQuantity("1m")))
-	assert.True(t, requestMemory.Equal(parseQuantity("20M")))
-	assert.True(t, limitCPU.Equal(parseQuantity("0")))
-	assert.True(t, limitMemory.Equal(parseQuantity("20M")))
 }
 
 func getServicesForRadixComponents(services *[]corev1.Service) []corev1.Service {
@@ -2774,17 +2737,7 @@ func TestUseGpuNodeOnDeploy(t *testing.T) {
 	t.Run("job has node with GPUs, it is JobScheduler component", func(t *testing.T) {
 		t.Parallel()
 		deployment, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), jobComponentName, metav1.GetOptions{})
-		expectedAffinity := &corev1.Affinity{
-			NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-				{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-				{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{string(radixv1.RuntimeArchitectureAmd64)}},
-			}}}}},
-			PodAntiAffinity: &corev1.PodAntiAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{Weight: 1, PodAffinityTerm: corev1.PodAffinityTerm{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
-				{Key: kube.RadixAppLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{anyAppName}},
-				{Key: kube.RadixComponentLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{jobComponentName}},
-			}}}}}},
-		}
-		assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity)
+		assert.Nil(t, deployment.Spec.Template.Spec.Affinity)
 		tolerations := deployment.Spec.Template.Spec.Tolerations
 		assert.Len(t, tolerations, 0)
 	})
@@ -3015,7 +2968,7 @@ func TestUseGpuNodeCountOnDeployment(t *testing.T) {
 	t.Run("job has node, but pod template of Job Scheduler does not have it", func(t *testing.T) {
 		t.Parallel()
 		deployment, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), jobComponentName, metav1.GetOptions{})
-		assert.Equal(t, getDefaultJobComponentAffinityBuilder(anyAppName, jobComponentName), deployment.Spec.Template.Spec.Affinity)
+		assert.Nil(t, deployment.Spec.Template.Spec.Affinity)
 		tolerations := deployment.Spec.Template.Spec.Tolerations
 		assert.Len(t, tolerations, 0)
 	})
@@ -3075,17 +3028,7 @@ func TestUseGpuNodeWithGpuCountOnDeployment(t *testing.T) {
 	t.Run("job has node, but pod template of Job Scheduler does not have it", func(t *testing.T) {
 		t.Parallel()
 		deployment, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), jobComponentName, metav1.GetOptions{})
-		expectedAffinity := &corev1.Affinity{
-			NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-				{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-				{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{string(radixv1.RuntimeArchitectureAmd64)}},
-			}}}}},
-			PodAntiAffinity: &corev1.PodAntiAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{Weight: 1, PodAffinityTerm: corev1.PodAffinityTerm{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
-				{Key: kube.RadixAppLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{anyAppName}},
-				{Key: kube.RadixComponentLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{jobComponentName}},
-			}}}}}},
-		}
-		assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity)
+		assert.Nil(t, deployment.Spec.Template.Spec.Affinity)
 		tolerations := deployment.Spec.Template.Spec.Tolerations
 		assert.Len(t, tolerations, 0)
 	})
@@ -3509,8 +3452,10 @@ func Test_JobSynced_SecretRefs(t *testing.T) {
 	require.Equal(t, "job-aux", jobAuxDeployments[0].Name)
 	assert.Len(t, jobAuxDeployments[0].Spec.Template.Spec.Volumes, 2, "number of volumes")
 	assert.Len(t, jobAuxDeployments[0].Spec.Template.Spec.Containers[0].VolumeMounts, 2, "number of volume mounts")
-	assert.False(t, envVariableByNameExistOnDeployment("SECRET1", jobName, jobDeployments), "SECRET1 exist")
-	assert.False(t, envVariableByNameExistOnDeployment("SECRET2", jobName, jobDeployments), "SECRET2 exist")
+	schedulerContainer := getContainerByName(schedulerContainerName, jobDeployments[0].Spec.Template.Spec.Containers)
+	require.NotNil(t, schedulerContainer)
+	assert.False(t, envVariableByNameExist("SECRET1", schedulerContainer.Env), "SECRET1 exist")
+	assert.False(t, envVariableByNameExist("SECRET2", schedulerContainer.Env), "SECRET2 exist")
 }
 
 func Test_RestartJobManager_RestartsAuxDeployment(t *testing.T) {
@@ -4128,29 +4073,34 @@ func Test_ExternalDNS_GarbageCollectResourceNoLongerInSpec(t *testing.T) {
 
 func Test_Deployment_ImagePullSecrets(t *testing.T) {
 	tests := map[string]struct {
-		rdImagePullSecrets        []corev1.LocalObjectReference
-		defaultRegistryAuthSecret string
-		expectedImagePullSecrets  []corev1.LocalObjectReference
+		rdImagePullSecrets          []corev1.LocalObjectReference
+		defaultRegistryAuthSecret   string
+		expectedImagePullSecrets    []corev1.LocalObjectReference
+		expectedJobImagePullSecrets []corev1.LocalObjectReference
 	}{
 		"none defined => empty": {
-			rdImagePullSecrets:        nil,
-			defaultRegistryAuthSecret: "",
-			expectedImagePullSecrets:  nil,
+			rdImagePullSecrets:          nil,
+			defaultRegistryAuthSecret:   "",
+			expectedImagePullSecrets:    nil,
+			expectedJobImagePullSecrets: nil,
 		},
 		"rd defined": {
-			rdImagePullSecrets:        []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}},
-			defaultRegistryAuthSecret: "",
-			expectedImagePullSecrets:  []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}},
+			rdImagePullSecrets:          []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}},
+			defaultRegistryAuthSecret:   "",
+			expectedImagePullSecrets:    []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}},
+			expectedJobImagePullSecrets: nil,
 		},
 		"default defined": {
-			rdImagePullSecrets:        nil,
-			defaultRegistryAuthSecret: "default-auth",
-			expectedImagePullSecrets:  []corev1.LocalObjectReference{{Name: "default-auth"}},
+			rdImagePullSecrets:          nil,
+			defaultRegistryAuthSecret:   "default-auth",
+			expectedImagePullSecrets:    []corev1.LocalObjectReference{{Name: "default-auth"}},
+			expectedJobImagePullSecrets: []corev1.LocalObjectReference{{Name: "default-auth"}},
 		},
 		"both defined": {
-			rdImagePullSecrets:        []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}},
-			defaultRegistryAuthSecret: "default-auth",
-			expectedImagePullSecrets:  []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}, {Name: "default-auth"}},
+			rdImagePullSecrets:          []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}},
+			defaultRegistryAuthSecret:   "default-auth",
+			expectedImagePullSecrets:    []corev1.LocalObjectReference{{Name: "secret1"}, {Name: "secret2"}, {Name: "default-auth"}},
+			expectedJobImagePullSecrets: []corev1.LocalObjectReference{{Name: "default-auth"}},
 		},
 	}
 
@@ -4179,7 +4129,7 @@ func Test_Deployment_ImagePullSecrets(t *testing.T) {
 			assert.ElementsMatch(t, scenario.expectedImagePullSecrets, compDeployment.Spec.Template.Spec.ImagePullSecrets, "comp deployment")
 			jobDeployment, err := kubeclient.AppsV1().Deployments("app-dev").Get(context.Background(), "job", metav1.GetOptions{})
 			require.NoError(t, err)
-			assert.ElementsMatch(t, scenario.expectedImagePullSecrets, jobDeployment.Spec.Template.Spec.ImagePullSecrets, "job component")
+			assert.ElementsMatch(t, scenario.expectedJobImagePullSecrets, jobDeployment.Spec.Template.Spec.ImagePullSecrets, "job component")
 		})
 	}
 }
@@ -4404,10 +4354,6 @@ func getPortByName(name string, ports []corev1.ContainerPort) *corev1.ContainerP
 
 func getDefaultComponentAffinityBuilder(componentName string, appName string) *corev1.Affinity {
 	return &corev1.Affinity{NodeAffinity: getLinuxAmd64NodeAffinity(), PodAntiAffinity: getComponentPodAntiAffinity(appName, componentName)}
-}
-
-func getDefaultJobComponentAffinityBuilder(appName string, jobComponentName string) *corev1.Affinity {
-	return &corev1.Affinity{NodeAffinity: getLinuxAmd64NodeAffinity(), PodAntiAffinity: getComponentPodAntiAffinity(appName, jobComponentName)}
 }
 
 func getComponentPodAntiAffinity(anyAppName string, componentName string) *corev1.PodAntiAffinity {

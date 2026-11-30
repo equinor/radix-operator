@@ -83,7 +83,9 @@ func (deploy *Deployment) getCurrentAndDesiredJobAuxDeployment(ctx context.Conte
 		env = append(env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: restartComponentValue})
 	}
 
-	podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.PipelineRunnerTemplate.Base, deploy.cfg.Runtime.PipelineRunnerTemplate.Overlay, corev1.PodTemplateSpec{
+	serviceAccountSpec := NewServiceAccountSpec(&jobComp)
+
+	podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.JobAuxTemplate.Base, deploy.cfg.Runtime.JobAuxTemplate.Overlay, corev1.PodTemplateSpec{
 		Labels: radixlabels.Merge(
 			radixlabels.ForApplicationName(deploy.registration.Name),
 			radixlabels.ForApplicationID(deploy.registration.Spec.AppID),
@@ -91,8 +93,10 @@ func (deploy *Deployment) getCurrentAndDesiredJobAuxDeployment(ctx context.Conte
 			radixlabels.ForJobAuxObject(jobComp.GetName(), kube.RadixJobTypeManagerAux),
 		),
 		Spec: corev1.PodSpec{
-			ImagePullSecrets: imagePullSecrets,
-			Volumes:          volumes,
+			ImagePullSecrets:             imagePullSecrets,
+			ServiceAccountName:           serviceAccountSpec.ServiceAccountName(),
+			AutomountServiceAccountToken: serviceAccountSpec.AutomountServiceAccountToken(),
+			Volumes:                      volumes,
 			Containers: []corev1.Container{
 				{
 					Name:         auxContainerName,

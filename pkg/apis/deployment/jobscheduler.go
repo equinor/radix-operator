@@ -10,15 +10,12 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
-
-// TODO:
-// - Check Deployment Labels, Pod Labels and Selector labels for scheduelr and aux
-// - Check Deployment Volumes and VolumeMounts for aux
 
 const (
 	auxContainerName       = "aux"
@@ -26,6 +23,9 @@ const (
 )
 
 func (deploy *Deployment) reconcileJobSchedulerComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent) error {
+	if err := deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, &jobComp); err != nil {
+		return err
+	}
 
 	// Create service account to be used by batch job, if nessecary
 	if err := deploy.createOrUpdateServiceAccount(ctx, &jobComp); err != nil {
@@ -99,22 +99,32 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 		env = append(env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: restartComponentValue})
 	}
 
+	var ports []corev1.ContainerPort
+	if component.SchedulerPort != nil && *component.SchedulerPort > 0 {
+		ports = []corev1.ContainerPort{{
+			Name:          defaults.RadixJobSchedulerPortName,
+			ContainerPort: *component.SchedulerPort,
+		}}
+	}
+
 	podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.JobSchedulerTemplate.Base, deploy.cfg.Runtime.JobSchedulerTemplate.Overlay, corev1.PodTemplateSpec{
-		Labels: map[string]string{
-			"app":       deploy.registration.Name,
-			"component": component.Name,
-		},
+		Labels: radixlabels.Merge(
+			radixlabels.ForApplicationName(deploy.registration.Name),
+			radixlabels.ForApplicationID(deploy.registration.Spec.AppID),
+			radixlabels.ForComponentName(component.Name),
+			radixlabels.ForCommitId(getDeployComponentCommitId(&component)),
+			radixlabels.ForPodWithRadixIdentity(component.GetIdentity()),
+			radixlabels.ForPodIsJobScheduler(),
+		),
 		Spec: corev1.PodSpec{
 			ImagePullSecrets:             imagePullSecrets,
 			ServiceAccountName:           defaults.RadixJobSchedulerServiceName,
 			AutomountServiceAccountToken: new(true),
 			Containers: []corev1.Container{
 				{
-					Name: schedulerContainerName,
-					Ports: []corev1.ContainerPort{{
-						ContainerPort: *component.SchedulerPort,
-					}},
-					Env: env,
+					Name:  schedulerContainerName,
+					Ports: ports,
+					Env:   env,
 				},
 			},
 		},
@@ -125,12 +135,13 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 
 	desiredDeployment := &appsv1.Deployment{
 		Name:            component.GetName(),
+		Labels:          deploy.getDeploymentLabels(&component),
 		Annotations:     annotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment),
 		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(deploy.radixDeployment)},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: new(int32(1)),
 			Selector: &metav1.LabelSelector{
-				// TODO:	MatchLabels: radixlabels.ForAuxOAuthProxyComponent(deploy.registration.Name(), component), //nolint:staticcheck
+				MatchLabels: radixlabels.ForComponentName(component.Name),
 			},
 			Template: podTemplate,
 		},
@@ -176,7 +187,7 @@ func (deploy *Deployment) garbageCollectScheduledJobsNoLongerInSpec(ctx context.
 
 func (deploy *Deployment) createOrUpdateServiceForJobScheduler(ctx context.Context, job v1.RadixDeployJobComponent) error {
 
-	if job.SchedulerPort == nil {
+	if job.SchedulerPort == nil || *job.SchedulerPort == 0 {
 		return nil
 	}
 
