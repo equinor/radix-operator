@@ -55,9 +55,6 @@ func Test_PipelineRunsCompletionWaiter_SucceededAndFailedConditions(t *testing.T
 				{Type: knativeApis.ConditionSucceeded, Status: test.conditionStatus, Message: test.message},
 			}}
 
-			// Update repeatedly since the informer may not have started watching when the first update is sent
-			ticker := time.Tick(50 * time.Millisecond)
-			timeout := time.After(10 * time.Second)
 			for {
 				select {
 				case err := <-done:
@@ -67,10 +64,10 @@ func Test_PipelineRunsCompletionWaiter_SucceededAndFailedConditions(t *testing.T
 						assert.NoError(t, err)
 					}
 					return
-				case <-ticker:
+				case <-time.Tick(50 * time.Millisecond):
 					_, err := tektonClient.TektonV1().PipelineRuns(namespace).UpdateStatus(context.Background(), completedRun, metav1.UpdateOptions{})
 					require.NoError(t, err)
-				case <-timeout:
+				case <-time.After(10 * time.Second):
 					require.FailNow(t, "timed out waiting for pipeline run completion")
 				}
 			}
