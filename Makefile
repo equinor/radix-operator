@@ -8,7 +8,17 @@ CONTAINER_REPO ?= radix$(ENVIRONMENT)
 DOCKER_REGISTRY	?= $(CONTAINER_REPO).azurecr.io
 BRANCH := $(shell git rev-parse --abbrev-ref HEAD | sed 's|/|-|g')
 HASH := $(shell git rev-parse HEAD)
-TAG := $(BRANCH)-$(HASH)
+MAX_TAG_LENGTH := 128
+TAG_HASH_LENGTH := 16
+# Truncates $(1) to MAX_TAG_LENGTH by keeping a prefix and appending a short hash of the full value
+limit_tag = $(shell t='$(1)'; \
+	if [ $${\#t} -gt $(MAX_TAG_LENGTH) ]; then \
+		h=$$(printf '%s' "$$t" | git hash-object --stdin | cut -c1-$(TAG_HASH_LENGTH)); \
+		printf '%s-%s' "$$(printf '%s' "$$t" | cut -c1-$$(($(MAX_TAG_LENGTH) - $(TAG_HASH_LENGTH) - 1)))" "$$h"; \
+	else \
+		printf '%s' "$$t"; \
+	fi)
+TAG := $(call limit_tag,$(BRANCH)-$(HASH))
 
 echo:
 	@echo "ENVIRONMENT : " $(ENVIRONMENT)

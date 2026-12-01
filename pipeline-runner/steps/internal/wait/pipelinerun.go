@@ -3,17 +3,17 @@ package wait
 import (
 	"errors"
 	"fmt"
-	"sort"
 	"time"
 
+	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/rs/zerolog/log"
 	pipelinev1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
 	tektonclient "github.com/tektoncd/pipeline/pkg/client/clientset/versioned"
 	tektonInformerFactory "github.com/tektoncd/pipeline/pkg/client/informers/externalversions"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/client-go/tools/cache"
 	knativeApis "knative.dev/pkg/apis"
-	knative "knative.dev/pkg/apis/duck/v1"
 )
 
 // PipelineRunsCompletionWaiter the pipeline runs completion waiter
@@ -65,22 +65,21 @@ func waitForCompletionOfPipelineRuns(pipelineRuns map[string]*pipelinev1.Pipelin
 				return
 			}
 			if pipelineRun.GetName() == run.GetName() && pipelineRun.GetNamespace() == run.GetNamespace() && run.Status.PipelineRunStatusFields.CompletionTime != nil {
-				conditions := sortByTimestampDesc(run.Status.Conditions)
-				if len(conditions) == 0 {
+				succeededCond, ok := slice.FindFirst(run.Status.Conditions, func(cond knativeApis.Condition) bool { return cond.Type == knativeApis.ConditionSucceeded })
+				if !ok {
 					return
 				}
-				delete(pipelineRuns, run.GetName())
-				lastCondition := conditions[0]
 
-				switch {
-				case lastCondition.Reason == pipelinev1.PipelineRunReasonCompleted.String():
-					log.Info().Msgf("pipelineRun completed: %s", lastCondition.Message)
-				case lastCondition.Reason == pipelinev1.PipelineRunReasonFailed.String():
-					errChan <- fmt.Errorf("PipelineRun failed: %s", lastCondition.Message)
+				delete(pipelineRuns, run.GetName())
+
+				switch succeededCond.Status {
+				case corev1.ConditionTrue:
+					log.Info().Msgf("PipelineRun completed: %s", succeededCond.Message)
+				case corev1.ConditionFalse:
+					errChan <- fmt.Errorf("PipelineRun failed: %s", succeededCond.Message)
 					return
-				default:
-					log.Info().Msgf("pipelineRun status %s: %s", lastCondition.Reason, lastCondition.Message)
 				}
+
 				if len(pipelineRuns) == 0 {
 					errChan <- nil
 				}
@@ -118,15 +117,4 @@ func waitForCompletionOfPipelineRuns(pipelineRuns map[string]*pipelinev1.Pipelin
 		return fmt.Errorf("waitForCompletionOfPipelineRuns failed during wait: %w", err)
 	}
 	return nil
-}
-
-func sortByTimestampDesc(conditions knative.Conditions) knative.Conditions {
-	sort.Slice(conditions, func(i, j int) bool {
-		return isCondition1BeforeCondition2(&conditions[j], &conditions[i])
-	})
-	return conditions
-}
-
-func isCondition1BeforeCondition2(c1 *knativeApis.Condition, c2 *knativeApis.Condition) bool {
-	return c1.LastTransitionTime.Inner.Before(&c2.LastTransitionTime.Inner)
 }
