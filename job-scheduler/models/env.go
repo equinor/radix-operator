@@ -9,6 +9,8 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 )
 
+const defaultReadyPort = "18081"
+
 // Env instance variables
 type Env struct {
 	UseSwagger                                   bool
@@ -18,6 +20,7 @@ type Env struct {
 	RadixDeploymentNamespace                     string
 	RadixJobSchedulersPerEnvironmentHistoryLimit int
 	RadixPort                                    *string
+	ReadyPort                                    string
 	LogLevel                                     string
 	RadixAppName                                 string
 	RadixEnvironmentName                         string
@@ -33,8 +36,12 @@ func NewEnv() *Env {
 		radixComponentName                           = strings.TrimSpace(os.Getenv(defaults.RadixComponentEnvironmentVariable))
 		radixDeployment                              = strings.TrimSpace(os.Getenv(defaults.RadixDeploymentEnvironmentVariable))
 		radixJobSchedulersPerEnvironmentHistoryLimit = strings.TrimSpace(os.Getenv("RADIX_JOB_SCHEDULERS_PER_ENVIRONMENT_HISTORY_LIMIT"))
+		readyPort                                    = strings.TrimSpace(os.Getenv("READY_PORT"))
 		logLevel                                     = os.Getenv("LOG_LEVEL")
 	)
+	if readyPort == "" {
+		readyPort = defaultReadyPort
+	}
 	env := Env{
 		RadixAppName:             radixAppName,
 		RadixEnvironmentName:     radixEnv,
@@ -43,6 +50,7 @@ func NewEnv() *Env {
 		RadixDeploymentNamespace: utils.GetEnvironmentNamespace(radixAppName, radixEnv),
 		UseSwagger:               useSwagger,
 		RadixJobSchedulersPerEnvironmentHistoryLimit: 10,
+		ReadyPort:   readyPort,
 		LogLevel:    logLevel,
 		UseProfiler: useProfiler,
 	}

@@ -40,7 +40,7 @@ func (deploy *Deployment) reconcileJobSchedulerComponent(ctx context.Context, jo
 		return fmt.Errorf("failed to create service: %w", err)
 	}
 
-	// Delete service for batch jobs if no longer defined in the spec
+	// Delete service account for batch jobs if no longer defined in the spec
 	if err := deploy.garbageCollectServiceAccountNoLongerInSpecForComponent(ctx, &jobComp); err != nil {
 		return fmt.Errorf("failed to garbage collect service account: %w", err)
 	}
@@ -79,19 +79,19 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 
 	env := []corev1.EnvVar{
 		{
-			Name:  "RADIX_APP",
+			Name:  defaults.RadixAppEnvironmentVariable,
 			Value: deploy.registration.Name,
 		},
 		{
-			Name:  "RADIX_COMPONENT",
+			Name:  defaults.RadixComponentEnvironmentVariable,
 			Value: component.Name,
 		},
 		{
-			Name:  "RADIX_DEPLOYMENT",
+			Name:  defaults.RadixDeploymentEnvironmentVariable,
 			Value: deploy.radixDeployment.Name,
 		},
 		{
-			Name:  "RADIX_ENVIRONMENT",
+			Name:  defaults.EnvironmentnameEnvironmentVariable,
 			Value: deploy.radixDeployment.Spec.Environment,
 		},
 	}
@@ -206,7 +206,10 @@ func (deploy *Deployment) createOrUpdateServiceForJobScheduler(ctx context.Conte
 				kube.RadixComponentLabel:         job.GetName(),
 				kube.RadixPodIsJobSchedulerLabel: "true",
 			},
-			Ports: utils.GetServicePorts([]v1.ComponentPort{{Port: *job.SchedulerPort}}),
+			Ports: utils.GetServicePorts([]v1.ComponentPort{{
+				Name: defaults.RadixJobSchedulerPortName,
+				Port: *job.SchedulerPort,
+			}}),
 		},
 	}
 	return deploy.kubeutil.ApplyService(ctx, deploy.radixDeployment.Namespace, service)

@@ -13,6 +13,7 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.T) {
@@ -51,6 +52,16 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 							Name:            schedulerContainerName,
 							Image:           "scheduler:base",
 							ImagePullPolicy: corev1.PullAlways,
+							Env:             []corev1.EnvVar{{Name: "READY_PORT", Value: "8081"}},
+							Ports:           []corev1.ContainerPort{{Name: "readyz", ContainerPort: 18081}},
+							ReadinessProbe: &corev1.Probe{
+								ProbeHandler: corev1.ProbeHandler{
+									HTTPGet: &corev1.HTTPGetAction{
+										Path: "/readyz",
+										Port: intstr.FromString("readyz"),
+									},
+								},
+							},
 						}},
 					},
 				},
@@ -99,16 +110,54 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		assert.Equal(t, schedulerContainerName, c.Name)
 		assert.Equal(t, "scheduler:overlay", c.Image)
 		assert.Equal(t, corev1.PullAlways, c.ImagePullPolicy)
-		assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080}}, c.Ports)
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: "READY_PORT", Value: "8081"})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixAppEnvironmentVariable, Value: "my-app"})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixComponentEnvironmentVariable, Value: "my-job"})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixDeploymentEnvironmentVariable, Value: "my-rd"})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.EnvironmentnameEnvironmentVariable, Value: "dev"})
+		assert.ElementsMatch(t, []corev1.ContainerPort{
+			{Name: "readyz", ContainerPort: 18081},
+			{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080},
+		}, c.Ports)
+		require.NotNil(t, c.ReadinessProbe)
+		require.NotNil(t, c.ReadinessProbe.HTTPGet)
+		assert.Equal(t, "/readyz", c.ReadinessProbe.HTTPGet.Path)
+		assert.Equal(t, intstr.FromString("readyz"), c.ReadinessProbe.HTTPGet.Port)
 	})
 
-	t.Run("handles nil and zero SchedulerPort without panicking", func(t *testing.T) {
+	t.Run("handles nil and zero SchedulerPort without panicking and keeps readyz probe", func(t *testing.T) {
 		for _, port := range []*int32{nil, new(int32(0))} {
 			jobComp := radixv1.RadixDeployJobComponent{Name: "my-job", SchedulerPort: port}
 			got, err := deploy.getDesiredJobSchedulerDeployment(jobComp)
 			require.NoError(t, err)
 			require.Len(t, got.Spec.Template.Spec.Containers, 1)
-			assert.Empty(t, got.Spec.Template.Spec.Containers[0].Ports)
+			assert.Equal(t, []corev1.ContainerPort{{Name: "readyz", ContainerPort: 18081}}, got.Spec.Template.Spec.Containers[0].Ports)
+			require.NotNil(t, got.Spec.Template.Spec.Containers[0].ReadinessProbe)
+			require.NotNil(t, got.Spec.Template.Spec.Containers[0].ReadinessProbe.HTTPGet)
+			assert.Equal(t, "/readyz", got.Spec.Template.Spec.Containers[0].ReadinessProbe.HTTPGet.Path)
+		}
+	})
+
+	t.Run("creates service with scheduler-port name", func(t *testing.T) {
+		jobComp := radixv1.RadixDeployJobComponent{
+			Name:          "my-job",
+			SchedulerPort: new(int32(8080)),
+		}
+		require.NoError(t, deploy.createOrUpdateServiceForJobScheduler(context.Background(), jobComp))
+
+		svc, err := kubeclient.CoreV1().Services(rd.Namespace).Get(context.Background(), "my-job", metav1.GetOptions{})
+		require.NoError(t, err)
+		require.Len(t, svc.Spec.Ports, 1)
+		assert.Equal(t, defaults.RadixJobSchedulerPortName, svc.Spec.Ports[0].Name)
+		assert.Equal(t, int32(8080), svc.Spec.Ports[0].Port)
+	})
+
+	t.Run("does not create service when SchedulerPort is nil or zero", func(t *testing.T) {
+		for _, port := range []*int32{nil, new(int32(0))} {
+			jobComp := radixv1.RadixDeployJobComponent{Name: "cron-only-job", SchedulerPort: port}
+			require.NoError(t, deploy.createOrUpdateServiceForJobScheduler(context.Background(), jobComp))
+			_, err := kubeclient.CoreV1().Services(rd.Namespace).Get(context.Background(), "cron-only-job", metav1.GetOptions{})
+			assert.Error(t, err)
 		}
 	})
 }
@@ -166,25 +215,45 @@ func TestGetCurrentAndDesiredJobAuxDeployment_MergesJobAuxTemplate(t *testing.T)
 	}
 
 	deploy := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg).(*Deployment)
-	jobComp := radixv1.RadixDeployJobComponent{Name: "my-job"}
 
-	current, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), jobComp, nil, nil)
-	require.NoError(t, err)
-	assert.Nil(t, current)
-	require.NotNil(t, desired)
+	t.Run("merges base, overlay and runtime fields", func(t *testing.T) {
+		jobComp := radixv1.RadixDeployJobComponent{Name: "my-job"}
+		volumes := []corev1.Volume{{Name: "vol-1", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+		mounts := []corev1.VolumeMount{{Name: "vol-1", MountPath: "/data"}}
 
-	podLabels := desired.Spec.Template.Labels
-	assert.Equal(t, "yes", podLabels["from-base"])
-	assert.Equal(t, "yes", podLabels["from-overlay"])
-	assert.NotContains(t, podLabels, "wrong-template")
-	assert.Equal(t, "true", podLabels[kube.RadixPodIsJobAuxObjectLabel])
+		current, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), jobComp, volumes, mounts)
+		require.NoError(t, err)
+		assert.Nil(t, current)
+		require.NotNil(t, desired)
 
-	assert.Equal(t, defaultServiceAccountName, desired.Spec.Template.Spec.ServiceAccountName)
-	assert.Equal(t, new(false), desired.Spec.Template.Spec.AutomountServiceAccountToken)
+		podLabels := desired.Spec.Template.Labels
+		assert.Equal(t, "yes", podLabels["from-base"])
+		assert.Equal(t, "yes", podLabels["from-overlay"])
+		assert.NotContains(t, podLabels, "wrong-template")
+		assert.Equal(t, "true", podLabels[kube.RadixPodIsJobAuxObjectLabel])
 
-	require.Len(t, desired.Spec.Template.Spec.Containers, 1)
-	c := desired.Spec.Template.Spec.Containers[0]
-	assert.Equal(t, auxContainerName, c.Name)
-	assert.Equal(t, "aux:overlay", c.Image)
-	assert.Equal(t, corev1.PullIfNotPresent, c.ImagePullPolicy)
+		assert.Equal(t, defaultServiceAccountName, desired.Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, new(false), desired.Spec.Template.Spec.AutomountServiceAccountToken)
+		assert.Equal(t, volumes, desired.Spec.Template.Spec.Volumes)
+
+		require.Len(t, desired.Spec.Template.Spec.Containers, 1)
+		c := desired.Spec.Template.Spec.Containers[0]
+		assert.Equal(t, auxContainerName, c.Name)
+		assert.Equal(t, "aux:overlay", c.Image)
+		assert.Equal(t, corev1.PullIfNotPresent, c.ImagePullPolicy)
+		assert.Equal(t, mounts, c.VolumeMounts)
+	})
+
+	t.Run("uses component service account when Azure identity is configured", func(t *testing.T) {
+		jobComp := radixv1.RadixDeployJobComponent{
+			Name:     "my-job",
+			Identity: &radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: "client-id"}},
+		}
+
+		_, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), jobComp, nil, nil)
+		require.NoError(t, err)
+		assert.Equal(t, utils.GetComponentServiceAccountName("my-job"), desired.Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, new(false), desired.Spec.Template.Spec.AutomountServiceAccountToken)
+		assert.Equal(t, "true", desired.Spec.Template.Labels["azure.workload.identity/use"])
+	})
 }

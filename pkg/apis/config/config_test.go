@@ -748,15 +748,15 @@ func TestParse_FieldValidator(t *testing.T) {
 	}{
 		"repository is required": {
 			mutateConfig: func(cfg *config.Config) {
-				cfg.Operator.AppNsLimitRange.DefaultMemory = nil
+				cfg.PipelineRunner.GitCloneImage.Repository = ""
 			},
-			expectedError: `field "Operator.AppNsLimitRange.DefaultMemory" is required but not set`,
+			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: repository is required`,
 		},
 		"tag is required": {
 			mutateConfig: func(cfg *config.Config) {
-				cfg.Operator.AppNsLimitRange.DefaultRequestMemory = nil
+				cfg.PipelineRunner.GitCloneImage.Tag = ""
 			},
-			expectedError: `field "Operator.AppNsLimitRange.DefaultRequestMemory" is required but not set`,
+			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: tag is required`,
 		},
 	}
 

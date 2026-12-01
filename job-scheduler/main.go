@@ -65,6 +65,9 @@ func main() {
 	cs := cronserver.New(kubeUtil, env, radixDeployJobComponent, jobHandler)
 
 	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		return runReadyServer(gctx, env.ReadyPort)
+	})
 	if radixDeployJobComponent.Cron != nil && len(radixDeployJobComponent.Cron.Schedules) > 0 {
 		g.Go(func() error {
 			return cs.Start(gctx)
@@ -79,6 +82,41 @@ func main() {
 
 	if err := g.Wait(); err != nil {
 		log.Fatal().Err(err).Msg("server group exited with error")
+	}
+}
+
+func newReadyHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	return mux
+}
+
+func runReadyServer(ctx context.Context, port string) error {
+	srv := &http.Server{
+		Addr:        fmt.Sprintf(":%s", port),
+		Handler:     newReadyHandler(),
+		BaseContext: func(_ net.Listener) context.Context { return ctx },
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info().Msgf("Starting readiness server on address %s", srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("readiness server failed on %s: %w", srv.Addr, err)
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		shutdownServersGracefulOnSignal(srv)
+		return <-errCh
 	}
 }
 

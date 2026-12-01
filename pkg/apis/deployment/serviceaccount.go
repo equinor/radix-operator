@@ -172,6 +172,16 @@ func (deploy *Deployment) garbageCollectServiceAccountNoLongerInSpec(ctx context
 	return nil
 }
 
+const defaultServiceAccountName = "default"
+
+// GetComponentServiceAccountName returns the service account name for a component or job pod.
+func GetComponentServiceAccountName(component radixv1.RadixCommonDeployComponent) string {
+	if componentRequiresServiceAccount(component) {
+		return utils.GetComponentServiceAccountName(component.GetName())
+	}
+	return defaultServiceAccountName
+}
+
 func componentRequiresServiceAccount(component radixv1.RadixCommonDeployComponent) bool {
 	identity := component.GetIdentity()
 	return identity != nil && identity.Azure != nil

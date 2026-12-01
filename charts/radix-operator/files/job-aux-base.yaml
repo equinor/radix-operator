@@ -11,7 +11,7 @@ spec:
       command:
         - sh
       image: docker.io/bash:latest
-      imagePullPolicy: Always
+      imagePullPolicy: IfNotPresent
       name: aux
       resources:
         limits:

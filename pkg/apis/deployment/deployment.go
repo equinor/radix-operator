@@ -195,12 +195,7 @@ func (deploy *Deployment) syncDeployment(ctx context.Context) error {
 		if err := deploy.reconcileJobSchedulerComponent(ctx, jobComponent); err != nil {
 			errs = append(errs, fmt.Errorf("failed to reconcile job %s: %w", jobComponent.GetName(), err))
 		}
-
-		volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, &jobComponent)
-		if err != nil {
-			return fmt.Errorf("failed to reconcile volumes: %w", err)
-		}
-		if err := deploy.reconcileJobAuxComponent(ctx, jobComponent, volumes, volumeMounts); err != nil {
+		if err := deploy.reconcileJobAuxComponent(ctx, jobComponent); err != nil {
 			errs = append(errs, fmt.Errorf("failed to reconcile job aux component %s: %w", jobComponent.GetName(), err))
 		}
 	}

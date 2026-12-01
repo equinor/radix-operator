@@ -8,6 +8,22 @@ spec:
     - image: ghcr.io/equinor/radix/job-scheduler:{{ .Chart.AppVersion }}
       imagePullPolicy: Always
       name: scheduler
+      env:
+        - name: READY_PORT
+          value: "18081"
+      ports:
+        # Port 18081 is reserved for readiness checks in CRD
+        - containerPort: 18081
+          name: readyz
+      readinessProbe:
+        failureThreshold: 3
+        httpGet:
+          path: /readyz
+          port: readyz
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 1
       resources:
         limits:
           memory: 500M

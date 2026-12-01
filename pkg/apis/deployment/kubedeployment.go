@@ -182,9 +182,8 @@ func (deploy *Deployment) setDesiredDeploymentProperties(ctx context.Context, de
 	desiredDeployment.Spec.Template.Spec.ImagePullSecrets = deploy.getDeploymentPodImagePullSecrets()
 	desiredDeployment.Spec.Template.Spec.SecurityContext = securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault))
 
-	spec := NewServiceAccountSpec(deployComponent)
-	desiredDeployment.Spec.Template.Spec.AutomountServiceAccountToken = spec.AutomountServiceAccountToken()
-	desiredDeployment.Spec.Template.Spec.ServiceAccountName = spec.ServiceAccountName()
+	desiredDeployment.Spec.Template.Spec.AutomountServiceAccountToken = new(false)
+	desiredDeployment.Spec.Template.Spec.ServiceAccountName = GetComponentServiceAccountName(deployComponent)
 	desiredDeployment.Spec.Template.Spec.Affinity = utils.GetAffinityForDeployComponent(ctx, deployComponent, appName, componentName)
 	desiredDeployment.Spec.Template.Spec.Tolerations = utils.GetDeploymentPodSpecTolerations(deployComponent)
 

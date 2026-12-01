@@ -12,6 +12,7 @@ import (
 	radixannotations "github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
+	"github.com/equinor/radix-operator/pkg/apis/volumemount"
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -19,7 +20,12 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-func (deploy *Deployment) reconcileJobAuxComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
+func (deploy *Deployment) reconcileJobAuxComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent) error {
+
+	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, &jobComp)
+	if err != nil {
+		return fmt.Errorf("failed to reconcile volumes: %w", err)
+	}
 
 	if err := deploy.handleJobAuxDeployment(ctx, jobComp, volumes, volumeMounts); err != nil {
 		return err
@@ -83,8 +89,6 @@ func (deploy *Deployment) getCurrentAndDesiredJobAuxDeployment(ctx context.Conte
 		env = append(env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: restartComponentValue})
 	}
 
-	serviceAccountSpec := NewServiceAccountSpec(&jobComp)
-
 	podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.JobAuxTemplate.Base, deploy.cfg.Runtime.JobAuxTemplate.Overlay, corev1.PodTemplateSpec{
 		Labels: radixlabels.Merge(
 			radixlabels.ForApplicationName(deploy.registration.Name),
@@ -94,8 +98,8 @@ func (deploy *Deployment) getCurrentAndDesiredJobAuxDeployment(ctx context.Conte
 		),
 		Spec: corev1.PodSpec{
 			ImagePullSecrets:             imagePullSecrets,
-			ServiceAccountName:           serviceAccountSpec.ServiceAccountName(),
-			AutomountServiceAccountToken: serviceAccountSpec.AutomountServiceAccountToken(),
+			ServiceAccountName:           GetComponentServiceAccountName(&jobComp),
+			AutomountServiceAccountToken: new(false),
 			Volumes:                      volumes,
 			Containers: []corev1.Container{
 				{
