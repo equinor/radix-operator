@@ -56,8 +56,7 @@ func Test_PipelineRunsCompletionWaiter_SucceededAndFailedConditions(t *testing.T
 			}}
 
 			// Update repeatedly since the informer may not have started watching when the first update is sent
-			ticker := time.NewTicker(50 * time.Millisecond)
-			defer ticker.Stop()
+			ticker := time.Tick(50 * time.Millisecond)
 			timeout := time.After(10 * time.Second)
 			for {
 				select {
@@ -68,7 +67,7 @@ func Test_PipelineRunsCompletionWaiter_SucceededAndFailedConditions(t *testing.T
 						assert.NoError(t, err)
 					}
 					return
-				case <-ticker.C:
+				case <-ticker:
 					_, err := tektonClient.TektonV1().PipelineRuns(namespace).UpdateStatus(context.Background(), completedRun, metav1.UpdateOptions{})
 					require.NoError(t, err)
 				case <-timeout:
