@@ -2,6 +2,19 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.134.3](https://github.com/equinor/radix-operator/compare/v1.134.2..v1.134.3) - 2026-12-01
+
+### 🐛 Bug Fixes
+
+- *(pipeline)* Update radixconfig change detection logic to perform a dry-run apply to get default values or values set by mutating webhooks (#2089) - ([2727f13](https://github.com/equinor/radix-operator/commit/2727f13b3ae222e145464fbbd43f4c5958bfe453)) by @nilsgstrabo in [#2089](https://github.com/equinor/radix-operator/pull/2089)
+
+- *(pipeline)* Improve handling of sub-pipeline completion status (#2105) - ([464c1aa](https://github.com/equinor/radix-operator/commit/464c1aa88ee8df50680d8180a093939e925f76d8)) by @nilsgstrabo in [#2105](https://github.com/equinor/radix-operator/pull/2105)
+
+- Update auxiliary resource deployment status descriptions and enums (#2091) - ([7973f36](https://github.com/equinor/radix-operator/commit/7973f36a094b12f465c2aef81e501db653f3fef6)) by @ingeknudsen in [#2091](https://github.com/equinor/radix-operator/pull/2091)
+
+- Refactor reconciliation of storage for RadixBatch and RadixDeployments (#2038) - ([e5d6cd0](https://github.com/equinor/radix-operator/commit/e5d6cd0d43321bed8183fd09ff0fcd935ce2641d)) by @Richard87 in [#2038](https://github.com/equinor/radix-operator/pull/2038)
+
+
 ## [1.134.2](https://github.com/equinor/radix-operator/compare/v1.134.1..v1.134.2) - 2026-11-26
 
 ### 🐛 Bug Fixes
