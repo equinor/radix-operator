@@ -78,46 +78,13 @@ func (jh JobHandler) GetApplicationJob(ctx context.Context, appName, jobName str
 	return jh.getJobFromRadixJob(ctx, job, jobDeployments, appName, jobName)
 }
 
-func (jh JobHandler) getSubPipelinesInfo(ctx context.Context, appName string, jobName string) ([]pipelinev1.TaskRun, error) {
+func (jh JobHandler) getSubPipelineTaskRuns(ctx context.Context, appName string, jobName string) ([]pipelinev1.TaskRun, error) {
 	labelSelectorByJobName := labels.Set{kube.RadixJobNameLabel: jobName}.String()
 	subPipelineTaskRuns, err := jh.userAccount.TektonClient.TektonV1().TaskRuns(crdUtils.GetAppNamespace(appName)).List(ctx, metav1.ListOptions{LabelSelector: labelSelectorByJobName})
 	if err != nil {
 		return nil, err
 	}
 	return subPipelineTaskRuns.Items, nil
-}
-
-// GetTektonPipelineRuns Get the Tekton pipeline runs
-func (jh JobHandler) GetTektonPipelineRuns(ctx context.Context, appName, jobName string) ([]jobModels.PipelineRun, error) {
-	pipelineRuns, err := internal.GetTektonPipelineRuns(ctx, jh.userAccount.TektonClient, appName, jobName)
-	if err != nil {
-		return nil, err
-	}
-	var pipelineRunModels []jobModels.PipelineRun
-	for _, pipelineRun := range pipelineRuns {
-		pipelineRunModel := getPipelineRunModel(&pipelineRun)
-		pipelineRunModels = append(pipelineRunModels, *pipelineRunModel)
-	}
-	return pipelineRunModels, nil
-}
-
-// GetTektonPipelineRun Get the Tekton pipeline run
-func (jh JobHandler) GetTektonPipelineRun(ctx context.Context, appName, jobName, pipelineRunName string) (*jobModels.PipelineRun, error) {
-	pipelineRun, err := internal.GetPipelineRun(ctx, jh.userAccount.TektonClient, appName, jobName, pipelineRunName)
-	if err != nil {
-		return nil, err
-	}
-	return getPipelineRunModel(pipelineRun), nil
-}
-
-// GetTektonPipelineRunTasks Get the Tekton pipeline run tasks
-func (jh JobHandler) GetTektonPipelineRunTasks(ctx context.Context, appName, jobName, pipelineRunName string) ([]jobModels.PipelineRunTask, error) {
-	pipelineRun, taskNameToTaskRunMap, err := jh.getPipelineRunWithTasks(ctx, appName, jobName, pipelineRunName)
-	if err != nil {
-		return nil, err
-	}
-	taskModels := getPipelineRunTaskModels(pipelineRun, taskNameToTaskRunMap)
-	return sortPipelineTasks(taskModels), nil
 }
 
 func (jh JobHandler) getPipelineRunWithTasks(ctx context.Context, appName string, jobName string, pipelineRunName string) (*pipelinev1.PipelineRun, map[string]*pipelinev1.TaskRun, error) {
@@ -156,38 +123,22 @@ func getPipelineTaskNameToTaskRunMap(pipelineTasks []pipelinev1.PipelineTask, ta
 	})
 }
 
-// GetTektonPipelineRunTask Get the Tekton pipeline run task
-func (jh JobHandler) GetTektonPipelineRunTask(ctx context.Context, appName, jobName, pipelineRunName, taskName string) (*jobModels.PipelineRunTask, error) {
-	pipelineRun, taskRun, err := jh.getPipelineRunAndTaskRun(ctx, appName, jobName, pipelineRunName, taskName)
-	if err != nil {
-		return nil, err
-	}
-	return getPipelineRunTaskModelByTaskSpec(pipelineRun, taskRun), nil
-}
-
-// GetTektonPipelineRunTaskSteps Get the Tekton pipeline run task steps
-func (jh JobHandler) GetTektonPipelineRunTaskSteps(ctx context.Context, appName, jobName, pipelineRunName, taskName string) ([]jobModels.PipelineRunTaskStep, error) {
-	_, taskRun, err := jh.getPipelineRunAndTaskRun(ctx, appName, jobName, pipelineRunName, taskName)
-	if err != nil {
-		return nil, err
-	}
-	return buildPipelineRunTaskStepModels(taskRun), nil
-}
-
 // GetTektonPipelineRunTaskStep Get the Tekton pipeline run task step
 func (jh JobHandler) GetTektonPipelineRunTaskStep(ctx context.Context, appName, jobName, pipelineRunName, taskName, stepName string) (*jobModels.Step, error) {
 	_, taskRun, err := jh.getPipelineRunAndTaskRun(ctx, appName, jobName, pipelineRunName, taskName)
 	if err != nil {
 		return nil, err
 	}
-	taskStep, ok := slice.FindFirst(taskRun.Status.Steps, func(step pipelinev1.StepState) bool { return step.Name == stepName })
+	steps := jh.getSubPipelineTaskSteps(*taskRun)
+	stepModel, ok := slice.FindFirst(steps, func(step jobModels.Step) bool { return step.SubPipelineTaskStep.Name == stepName })
 	if !ok {
 		return nil, fmt.Errorf("step %s not found in the task %s", stepName, taskName)
 	}
-	envName := taskRun.GetLabels()[kube.RadixEnvLabel]
-	taskKubeName := taskRun.GetLabels()[defaults.TektonTaskKubeName]
-	pipelineName := taskRun.GetAnnotations()[operatorDefaults.PipelineNameAnnotation]
-	stepModel := jh.getTaskRunStepModel(envName, pipelineName, pipelineRunName, taskName, taskKubeName, taskStep)
+
+	// envName := taskRun.GetLabels()[kube.RadixEnvLabel]
+	// taskKubeName := taskRun.GetLabels()[defaults.TektonTaskKubeName]
+	// pipelineName := taskRun.GetAnnotations()[operatorDefaults.PipelineNameAnnotation]
+	// stepModel := jh.getTaskRunStepModel(envName, pipelineName, pipelineRunName, taskName, taskKubeName, taskStep)
 	return &stepModel, nil
 }
 
@@ -201,79 +152,6 @@ func (jh JobHandler) getPipelineRunAndTaskRun(ctx context.Context, appName strin
 		return nil, nil, err
 	}
 	return pipelineRun, taskRun, nil
-}
-
-func getPipelineRunModel(pipelineRun *pipelinev1.PipelineRun) *jobModels.PipelineRun {
-	pipelineRunModel := jobModels.PipelineRun{
-		Name:     pipelineRun.Annotations[operatorDefaults.PipelineNameAnnotation],
-		Env:      pipelineRun.Labels[kube.RadixEnvLabel],
-		KubeName: pipelineRun.GetName(),
-		Started:  formatMetaV1Time(pipelineRun.Status.StartTime),
-		Ended:    formatMetaV1Time(pipelineRun.Status.CompletionTime),
-	}
-
-	runCondition := getLastReadyCondition(pipelineRun.Status.Conditions)
-	if runCondition != nil {
-		pipelineRunModel.Status = jobModels.TaskRunReason(runCondition.Reason)
-		pipelineRunModel.StatusMessage = runCondition.Message
-	}
-	return &pipelineRunModel
-}
-
-func getPipelineRunTaskModels(pipelineRun *pipelinev1.PipelineRun, taskNameToTaskRunMap map[string]*pipelinev1.TaskRun) []jobModels.PipelineRunTask {
-	return slice.Reduce(pipelineRun.Status.ChildReferences, make([]jobModels.PipelineRunTask, 0), func(acc []jobModels.PipelineRunTask, taskRunSpec pipelinev1.ChildStatusReference) []jobModels.PipelineRunTask {
-		if taskRun, ok := taskNameToTaskRunMap[taskRunSpec.PipelineTaskName]; ok {
-			pipelineTaskModel := getPipelineRunTaskModelByTaskSpec(pipelineRun, taskRun)
-			acc = append(acc, *pipelineTaskModel)
-		}
-		return acc
-	})
-}
-
-func getPipelineRunTaskModelByTaskSpec(pipelineRun *pipelinev1.PipelineRun, taskRun *pipelinev1.TaskRun) *jobModels.PipelineRunTask {
-	pipelineTaskModel := jobModels.PipelineRunTask{
-		Name:           taskRun.Labels[defaults.TektonTaskName],
-		KubeName:       taskRun.Spec.TaskRef.Name,
-		PipelineRunEnv: pipelineRun.Labels[kube.RadixEnvLabel],
-		PipelineName:   pipelineRun.Annotations[operatorDefaults.PipelineNameAnnotation],
-	}
-	pipelineTaskModel.Started = formatMetaV1Time(taskRun.Status.StartTime)
-	pipelineTaskModel.Ended = formatMetaV1Time(taskRun.Status.CompletionTime)
-	taskCondition := getLastReadyCondition(taskRun.Status.Conditions)
-	if taskCondition != nil {
-		pipelineTaskModel.Status = jobModels.PipelineRunReason(taskCondition.Reason)
-		pipelineTaskModel.StatusMessage = taskCondition.Message
-	}
-	logEmbeddedCommandIndex := strings.Index(pipelineTaskModel.StatusMessage, "for logs run")
-	if logEmbeddedCommandIndex >= 0 { // Avoid to publish kubectl command, provided by Tekton component after "for logs run" prefix for failed task step
-		pipelineTaskModel.StatusMessage = pipelineTaskModel.StatusMessage[0:logEmbeddedCommandIndex]
-	}
-	return &pipelineTaskModel
-}
-
-func buildPipelineRunTaskStepModels(taskRun *pipelinev1.TaskRun) []jobModels.PipelineRunTaskStep {
-	var stepsModels []jobModels.PipelineRunTaskStep
-	for _, step := range taskRun.Status.Steps {
-		stepsModels = append(stepsModels, buildPipelineRunTaskStepModel(step))
-	}
-	return stepsModels
-}
-
-func buildPipelineRunTaskStepModel(step pipelinev1.StepState) jobModels.PipelineRunTaskStep {
-	stepModel := jobModels.PipelineRunTaskStep{Name: step.Name}
-	if step.Terminated != nil {
-		stepModel.Started = formatMetaV1Time(&step.Terminated.StartedAt)
-		stepModel.Ended = formatMetaV1Time(&step.Terminated.FinishedAt)
-		stepModel.Status = jobModels.TaskRunReason(step.Terminated.Reason)
-		stepModel.StatusMessage = step.Terminated.Message
-	} else if step.Running != nil {
-		stepModel.Started = formatMetaV1Time(&step.Running.StartedAt)
-		stepModel.Status = jobModels.TaskRunReasonRunning
-	} else if step.Waiting != nil {
-		stepModel.Status = jobModels.TaskRunReason(step.Waiting.Reason)
-		stepModel.StatusMessage = step.Waiting.Message
-	}
-	return stepModel
 }
 
 func getLastReadyCondition(conditions []apis.Condition) *apis.Condition {
@@ -300,16 +178,6 @@ func sortPipelineTaskStatusConditionsDesc(conditions []apis.Condition) duckv1.Co
 		return conditions[j].LastTransitionTime.Inner.Before(&conditions[i].LastTransitionTime.Inner)
 	})
 	return conditions
-}
-
-func sortPipelineTasks(tasks []jobModels.PipelineRunTask) []jobModels.PipelineRunTask {
-	sort.Slice(tasks, func(i, j int) bool {
-		if tasks[i].Started == "" || tasks[j].Started == "" {
-			return false
-		}
-		return tasks[i].Started < tasks[j].Started
-	})
-	return tasks
 }
 
 func (jh JobHandler) getJobs(ctx context.Context, appName string) ([]*jobModels.JobSummary, error) {
@@ -408,7 +276,7 @@ func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *radixv1.R
 		}
 	}
 
-	tasksSteps, err := jh.getSubPipelineTasksSteps(ctx, appName, jobName)
+	tasksSteps, err := jh.getSubPipelineSteps(ctx, appName, jobName)
 	if err != nil {
 		return nil, err
 	}
@@ -470,76 +338,238 @@ func resolveStepTypeFromJobStep(jobStep radixv1.RadixJobStep) jobModels.StepType
 	return jobModels.StepTypeUnknown
 }
 
-func (jh JobHandler) getSubPipelineTasksSteps(ctx context.Context, appName, jobName string) ([]jobModels.Step, error) {
-	subPipelineTaskRuns, err := jh.getSubPipelinesInfo(ctx, appName, jobName)
+func (jh JobHandler) getSubPipelineSteps(ctx context.Context, appName, jobName string) ([]jobModels.Step, error) {
+	subPipelineTaskRuns, err := jh.getSubPipelineTaskRuns(ctx, appName, jobName)
 	if err != nil {
 		return nil, err
 	}
+
 	var steps []jobModels.Step
 	for _, taskRun := range subPipelineTaskRuns {
-		envName := taskRun.GetLabels()[kube.RadixEnvLabel]
-		pipelineRunName := taskRun.GetLabels()[defaults.TektonPipelineRunName]
-		taskName := taskRun.GetLabels()[defaults.TektonTaskName]
-		taskKubeName := taskRun.GetLabels()[defaults.TektonTaskKubeName]
-		pipelineName := taskRun.GetAnnotations()[operatorDefaults.PipelineNameAnnotation]
-		for _, taskStep := range taskRun.Status.Steps {
-			stepModel := jh.getTaskRunStepModel(envName, pipelineName, pipelineRunName, taskName, taskKubeName, taskStep)
-			steps = append(steps, stepModel)
-		}
+		steps = append(steps, jh.getSubPipelineTaskSteps(taskRun)...)
 	}
 	return steps, nil
 }
 
-func (jh JobHandler) getTaskRunStepModel(envName, pipelineName, pipelineRunName, taskName, taskKubeName string, taskStep pipelinev1.StepState) jobModels.Step {
-	stepModel := jobModels.Step{
-		Name: "sub-pipeline-step",
-		Type: jobModels.StepTypeSubPipelineStep,
-		SubPipelineTaskStep: &jobModels.SubPipelineTaskStep{
-			Name:            taskStep.Name,
-			PipelineName:    pipelineName,
-			Environment:     envName,
-			PipelineRunName: pipelineRunName,
-			TaskName:        taskName,
-			KubeName:        taskKubeName,
-		},
+func (jh JobHandler) getSubPipelineTaskSteps(taskRun pipelinev1.TaskRun) []jobModels.Step {
+	envName := taskRun.GetLabels()[kube.RadixEnvLabel]
+	pipelineRunName := taskRun.GetLabels()[defaults.TektonPipelineRunName]
+	taskName := taskRun.GetLabels()[defaults.TektonTaskName]
+	taskKubeName := taskRun.GetLabels()[defaults.TektonTaskKubeName]
+	pipelineName := taskRun.GetAnnotations()[operatorDefaults.PipelineNameAnnotation]
+
+	taskCondition_, ok := slice.FindFirst(taskRun.Status.Conditions, func(cond apis.Condition) bool { return cond.Type == apis.ConditionSucceeded })
+	if !ok {
+		return nil
 	}
 
-	switch {
-	case taskStep.Terminated != nil:
-		stepModel.Started = &taskStep.Terminated.StartedAt.Time
-		stepModel.Ended = &taskStep.Terminated.FinishedAt.Time
-		stepModel.Status = getStepStatusBySubPipelineStepContainerTerminatedState(*taskStep.Terminated)
-		stepModel.SubPipelineTaskStep.Status = taskStep.Terminated.Reason
-	case taskStep.Running != nil:
-		stepModel.Started = &taskStep.Running.StartedAt.Time
-		stepModel.Status = jobModels.StepStatusRunning
-		stepModel.SubPipelineTaskStep.Status = "Running"
-	default:
-		stepModel.Status = jobModels.StepStatusWaiting
+	var (
+		steps        []jobModels.Step
+		previousStep *previousStepInfo
+	)
 
-		if taskStep.Waiting != nil {
-			stepModel.SubPipelineTaskStep.Status = getStepStatusBySubPipelineTaskStepWaitingStatus(taskStep.Waiting.Reason)
+	for _, stepState := range taskRun.Status.Steps {
+		state := resolveSubPipelineStepState(stepState, previousStep, taskCondition_)
+		// stepModel := jh.getTaskRunStepModel(envName, pipelineName, pipelineRunName, taskName, taskKubeName, taskStep)
+		stepModel := jobModels.Step{
+			Name:    "sub-pipeline-step",
+			Type:    jobModels.StepTypeSubPipelineStep,
+			Status:  state.status,
+			Started: state.started,
+			Ended:   state.ended,
+			SubPipelineTaskStep: &jobModels.SubPipelineTaskStep{
+				Name:            stepState.Name,
+				PipelineName:    pipelineName,
+				Environment:     envName,
+				PipelineRunName: pipelineRunName,
+				TaskName:        taskName,
+				KubeName:        taskKubeName,
+				StatusReason:    state.statusReason,
+			},
+		}
+
+		steps = append(steps, stepModel)
+		previousStep = &previousStepInfo{
+			step:  stepModel,
+			state: stepState,
+		}
+	}
+	return steps
+}
+
+type subPipelineStepState struct {
+	status       jobModels.StepStatus
+	statusReason string
+	started      *time.Time
+	ended        *time.Time
+}
+
+type previousStepInfo struct {
+	step  jobModels.Step
+	state pipelinev1.StepState
+}
+
+func resolveSubPipelineStepState(stepState pipelinev1.StepState, previousStep *previousStepInfo, taskCondition apis.Condition) subPipelineStepState {
+
+	switch taskCondition.Status {
+	case corev1.ConditionTrue:
+		return resolveSubPipelineStepStateFromSourceStepState(stepState)
+	case corev1.ConditionFalse:
+		switch taskCondition.Reason {
+		case string(pipelinev1.TaskRunReasonStepFailed):
+			if previousStep == nil || previousStep.state.Terminated.Reason == "Completed" {
+				return resolveSubPipelineStepStateFromSourceStepState(stepState)
+			}
+
+			return subPipelineStepState{
+				status: jobModels.StepStatusStopped,
+			}
+		case string(pipelinev1.TaskRunReasonCreateContainerConfigError):
+			reason := taskCondition.Message
+			if stepState.Waiting != nil && stepState.Waiting.Message != "" {
+				reason = stepState.Waiting.Message
+			}
+
+			return subPipelineStepState{
+				status:       jobModels.StepStatusFailed,
+				statusReason: reason,
+			}
+		default:
+			return subPipelineStepState{
+				status:       jobModels.StepStatusFailed,
+				statusReason: taskCondition.Message,
+			}
+		}
+	default: // When the condition is Unknown, meaning the task is running
+		switch taskCondition.Reason {
+		case "Pending":
+			return subPipelineStepState{status: jobModels.StepStatusWaiting}
+		case string(pipelinev1.TaskRunReasonRunning):
+			if previousStep == nil || isStepStatusCompleted(previousStep.step.Status) {
+				return resolveSubPipelineStepStateFromSourceStepState(stepState)
+			}
+
+			return subPipelineStepState{
+				status: jobModels.StepStatusWaiting,
+			}
+		default:
+			return subPipelineStepState{status: jobModels.StepStatusWaiting}
 		}
 	}
 
-	return stepModel
+	// if taskCondition.Reason == "Pending" {
+	// 	return subPipelineStepState{
+	// 		status: jobModels.StepStatusWaiting,
+	// 	}
+	// }
+
+	// if taskCondition.Reason == string(pipelinev1.TaskRunReasonRunning) {
+	// 	if previousStep == nil {
+	// 		return resolveSubPipelineStepStateFromSourceStepState(stepState)
+	// 	}
+
+	// 	if isStepStatusCompleted(previousStep.Status) {
+	// 		return resolveSubPipelineStepStateFromSourceStepState(stepState)
+	// 	}
+
+	// 	return subPipelineStepState{
+	// 		status: jobModels.StepStatusWaiting,
+	// 	}
+	// }
+
+	// if taskCondition.Reason == string(pipelinev1.TaskRunReasonSuccessful) {
+	// 	return resolveSubPipelineStepStateFromSourceStepState(stepState)
+	// }
+
+	// return subPipelineStepState{
+	// 	status: jobModels.StepStatusWaiting,
+	// }
 }
 
-func getStepStatusBySubPipelineStepContainerTerminatedState(state corev1.ContainerStateTerminated) jobModels.StepStatus {
-	if state.ExitCode > 0 {
-		return jobModels.StepStatusFailed
-	}
-	return jobModels.StepStatusSucceeded
+func isStepStatusCompleted(status jobModels.StepStatus) bool {
+	return status == jobModels.StepStatusSucceeded || status == jobModels.StepStatusFailed || status == jobModels.StepStatusStopped
 }
 
-func getStepStatusBySubPipelineTaskStepWaitingStatus(reason string) string {
-	switch reason {
-	case "PodInitializing":
-		return "Starting"
-	default:
-		return reason
+func resolveSubPipelineStepStateFromSourceStepState(stepState pipelinev1.StepState) subPipelineStepState {
+	if stepState.Terminated != nil {
+		var statusReason string
+		status := jobModels.StepStatusSucceeded
+
+		if stepState.Terminated.ExitCode > 0 {
+			status = jobModels.StepStatusFailed
+			statusReason = fmt.Sprintf("Failed with exit code %d", stepState.Terminated.ExitCode)
+		}
+
+		return subPipelineStepState{
+			status:       status,
+			statusReason: statusReason,
+			started:      &stepState.Terminated.StartedAt.Time,
+			ended:        &stepState.Terminated.FinishedAt.Time,
+		}
+	}
+
+	if stepState.Running != nil {
+		return subPipelineStepState{
+			status:  jobModels.StepStatusRunning,
+			started: &stepState.Running.StartedAt.Time,
+		}
+	}
+
+	return subPipelineStepState{
+		status: jobModels.StepStatusWaiting,
 	}
 }
+
+// func (jh JobHandler) getTaskRunStepModel(envName, pipelineName, pipelineRunName, taskName, taskKubeName string, taskStep pipelinev1.StepState) jobModels.Step {
+// 	stepModel := jobModels.Step{
+// 		Name: "sub-pipeline-step",
+// 		Type: jobModels.StepTypeSubPipelineStep,
+// 		SubPipelineTaskStep: &jobModels.SubPipelineTaskStep{
+// 			Name:            taskStep.Name,
+// 			PipelineName:    pipelineName,
+// 			Environment:     envName,
+// 			PipelineRunName: pipelineRunName,
+// 			TaskName:        taskName,
+// 			KubeName:        taskKubeName,
+// 		},
+// 	}
+
+// 	switch {
+// 	case taskStep.Terminated != nil:
+// 		stepModel.Started = &taskStep.Terminated.StartedAt.Time
+// 		stepModel.Ended = &taskStep.Terminated.FinishedAt.Time
+// 		stepModel.Status = getStepStatusBySubPipelineStepContainerTerminatedState(*taskStep.Terminated)
+// 		// stepModel.SubPipelineTaskStep.Status = taskStep.Terminated.Reason
+// 	case taskStep.Running != nil:
+// 		stepModel.Started = &taskStep.Running.StartedAt.Time
+// 		stepModel.Status = jobModels.StepStatusRunning
+// 		// stepModel.SubPipelineTaskStep.Status = "Running"
+// 	default:
+// 		stepModel.Status = jobModels.StepStatusWaiting
+
+// 		if taskStep.Waiting != nil {
+// 			// stepModel.SubPipelineTaskStep.Status = getStepStatusBySubPipelineTaskStepWaitingStatus(taskStep.Waiting.Reason)
+// 		}
+// 	}
+
+// 	return stepModel
+// }
+
+// func getStepStatusBySubPipelineStepContainerTerminatedState(state corev1.ContainerStateTerminated) jobModels.StepStatus {
+// 	if state.ExitCode > 0 {
+// 		return jobModels.StepStatusFailed
+// 	}
+// 	return jobModels.StepStatusSucceeded
+// }
+
+// func getStepStatusBySubPipelineTaskStepWaitingStatus(reason string) string {
+// 	switch reason {
+// 	case "PodInitializing":
+// 		return "Starting"
+// 	default:
+// 		return reason
+// 	}
+// }
 
 func formatMetaV1Time(t *metav1.Time) string {
 	if t == nil || t.IsZero() {
