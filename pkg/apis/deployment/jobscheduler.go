@@ -15,6 +15,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
 )
 
 const (
@@ -140,6 +141,13 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(deploy.radixDeployment)},
 		Spec: appsv1.DeploymentSpec{
 			Replicas: new(int32(1)),
+			Strategy: appsv1.DeploymentStrategy{
+				Type: appsv1.RollingUpdateDeploymentStrategyType,
+				RollingUpdate: &appsv1.RollingUpdateDeployment{
+					MaxUnavailable: new(intstr.FromString("25%")),
+					MaxSurge:       new(intstr.FromString("25%")),
+				},
+			},
 			Selector: &metav1.LabelSelector{
 				MatchLabels: radixlabels.ForComponentName(component.Name),
 			},
