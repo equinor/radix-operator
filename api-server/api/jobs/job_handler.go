@@ -360,7 +360,7 @@ func resolveSubPipelineStepState(stepState pipelinev1.StepState, previousStep *p
 	case corev1.ConditionFalse:
 		switch taskCondition.Reason {
 		case string(pipelinev1.TaskRunReasonStepFailed):
-			if previousStep == nil || previousStep.state.Terminated.Reason == "Completed" {
+			if previousStep == nil || (previousStep.state.Terminated != nil && previousStep.state.Terminated.Reason == "Completed") {
 				return resolveSubPipelineStepStateFromSourceStepState(stepState)
 			}
 
@@ -385,8 +385,6 @@ func resolveSubPipelineStepState(stepState pipelinev1.StepState, previousStep *p
 		}
 	default: // When the condition is Unknown, meaning the task is running
 		switch taskCondition.Reason {
-		case "Pending":
-			return subPipelineStepState{status: jobModels.StepStatusWaiting}
 		case string(pipelinev1.TaskRunReasonRunning):
 			if previousStep == nil || isStepStatusCompleted(previousStep.step.Status) {
 				return resolveSubPipelineStepStateFromSourceStepState(stepState)
@@ -396,7 +394,15 @@ func resolveSubPipelineStepState(stepState pipelinev1.StepState, previousStep *p
 				status: jobModels.StepStatusWaiting,
 			}
 		default:
-			return subPipelineStepState{status: jobModels.StepStatusWaiting}
+			reason := taskCondition.Reason
+			if stepState.Waiting != nil && stepState.Waiting.Reason != "" {
+				reason = stepState.Waiting.Reason
+			}
+
+			return subPipelineStepState{
+				status:       jobModels.StepStatusWaiting,
+				statusReason: reason,
+			}
 		}
 	}
 }
