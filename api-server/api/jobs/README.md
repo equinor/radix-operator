@@ -1,6 +1,6 @@
 # Sub-pipeline step status
 
-This document describes how the API server resolves the `Status` and `StatusReason` of sub-pipeline steps from the status of the Tekton `TaskRun`s that run them. The logic is implemented in `resolveSubPipelineStepState` in [job_handler.go](./job_handler.go).
+This document describes how the API server resolves the `Status` and `StatusReason` of sub-pipeline steps from the status of the Tekton `TaskRun`s that run them. The logic is implemented in `subPipelineStepStatusFor` in [job_handler.go](./job_handler.go).
 
 ## Background
 
@@ -23,7 +23,7 @@ The `TaskRun` is preparing to run or is running.
 
 | Condition reason | Step status | Status reason |
 |---|---|---|
-| `Running` | Resolved from the step state (see [Step state resolution](#step-state-resolution)) if the step is the first step or the previous step has status `Succeeded`, `Failed` or `Stopped`. Otherwise `Waiting`. | From the step state, or empty when `Waiting` |
+| `Running` | Resolved from the step state (see [Step state resolution](#step-state-resolution)) if the step is the first step or the previous step terminated with reason `Completed`. Otherwise `Waiting`. | From the step state, or empty when `Waiting` |
 | Any other reason, e.g. `Pending` or `PullImageFailed` | `Waiting` | `waiting.reason` of the step if set, otherwise the condition's `reason` |
 
 ### Condition status `True`

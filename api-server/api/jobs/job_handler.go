@@ -256,18 +256,18 @@ func (jh JobHandler) getSubPipelineTaskSteps(taskRun pipelinev1.TaskRun) []jobMo
 	}
 
 	var (
-		steps        []jobModels.Step
-		previousStep *previousStepInfo
+		steps             []jobModels.Step
+		previousStepState *pipelinev1.StepState
 	)
 
 	for _, stepState := range taskRun.Status.Steps {
-		state := subPipelineStepStateFor(stepState, previousStep, taskCondition_)
+		status := subPipelineStepStatusFor(stepState, previousStepState, taskCondition_)
 		stepModel := jobModels.Step{
 			Name:    "sub-pipeline-step",
 			Type:    jobModels.StepTypeSubPipelineStep,
-			Status:  state.status,
-			Started: state.started,
-			Ended:   state.ended,
+			Status:  status.status,
+			Started: status.started,
+			Ended:   status.ended,
 			SubPipelineTaskStep: &jobModels.SubPipelineTaskStep{
 				Name:            stepState.Name,
 				PipelineName:    pipelineName,
@@ -275,44 +275,36 @@ func (jh JobHandler) getSubPipelineTaskSteps(taskRun pipelinev1.TaskRun) []jobMo
 				PipelineRunName: pipelineRunName,
 				TaskName:        taskName,
 				KubeName:        taskKubeName,
-				StatusReason:    state.statusReason,
+				StatusReason:    status.statusReason,
 			},
 		}
 
 		steps = append(steps, stepModel)
-		previousStep = &previousStepInfo{
-			step:  stepModel,
-			state: stepState,
-		}
+		previousStepState = &stepState
 	}
 	return steps
 }
 
-type subPipelineStepState struct {
+type subPipelineStepStatus struct {
 	status       jobModels.StepStatus
 	statusReason string
 	started      *time.Time
 	ended        *time.Time
 }
 
-type previousStepInfo struct {
-	step  jobModels.Step
-	state pipelinev1.StepState
-}
-
-func subPipelineStepStateFor(stepState pipelinev1.StepState, previousStep *previousStepInfo, taskCondition apis.Condition) subPipelineStepState {
+func subPipelineStepStatusFor(stepState pipelinev1.StepState, previousStepState *pipelinev1.StepState, taskCondition apis.Condition) subPipelineStepStatus {
 
 	switch taskCondition.Status {
 	case corev1.ConditionTrue:
-		return subPipelineStepStateFromStepState(stepState)
+		return subPipelineStepStatusFromStepState(stepState)
 	case corev1.ConditionFalse:
 		switch taskCondition.Reason {
 		case string(pipelinev1.TaskRunReasonStepFailed):
-			if previousStep == nil || (previousStep.state.Terminated != nil && previousStep.state.Terminated.Reason == "Completed") {
-				return subPipelineStepStateFromStepState(stepState)
+			if previousStepState == nil || (previousStepState.Terminated != nil && previousStepState.Terminated.Reason == "Completed") {
+				return subPipelineStepStatusFromStepState(stepState)
 			}
 
-			return subPipelineStepState{
+			return subPipelineStepStatus{
 				status: jobModels.StepStatusStopped,
 			}
 		case string(pipelinev1.TaskRunReasonCreateContainerConfigError):
@@ -321,12 +313,12 @@ func subPipelineStepStateFor(stepState pipelinev1.StepState, previousStep *previ
 				reason = stepState.Waiting.Message
 			}
 
-			return subPipelineStepState{
+			return subPipelineStepStatus{
 				status:       jobModels.StepStatusFailed,
 				statusReason: reason,
 			}
 		default:
-			return subPipelineStepState{
+			return subPipelineStepStatus{
 				status:       jobModels.StepStatusFailed,
 				statusReason: taskCondition.Message,
 			}
@@ -334,11 +326,12 @@ func subPipelineStepStateFor(stepState pipelinev1.StepState, previousStep *previ
 	default: // When the condition is Unknown, meaning the task is running
 		switch taskCondition.Reason {
 		case string(pipelinev1.TaskRunReasonRunning):
-			if previousStep == nil || isStepStatusCompleted(previousStep.step.Status) {
-				return subPipelineStepStateFromStepState(stepState)
+			// if previousStep == nil || isStepStatusCompleted(previousStep.model.Status) {
+			if previousStepState == nil || (previousStepState.Terminated != nil && previousStepState.Terminated.Reason == "Completed") {
+				return subPipelineStepStatusFromStepState(stepState)
 			}
 
-			return subPipelineStepState{
+			return subPipelineStepStatus{
 				status: jobModels.StepStatusWaiting,
 			}
 		default:
@@ -347,7 +340,7 @@ func subPipelineStepStateFor(stepState pipelinev1.StepState, previousStep *previ
 				reason = stepState.Waiting.Reason
 			}
 
-			return subPipelineStepState{
+			return subPipelineStepStatus{
 				status:       jobModels.StepStatusWaiting,
 				statusReason: reason,
 			}
@@ -359,7 +352,7 @@ func isStepStatusCompleted(status jobModels.StepStatus) bool {
 	return status == jobModels.StepStatusSucceeded || status == jobModels.StepStatusFailed || status == jobModels.StepStatusStopped
 }
 
-func subPipelineStepStateFromStepState(stepState pipelinev1.StepState) subPipelineStepState {
+func subPipelineStepStatusFromStepState(stepState pipelinev1.StepState) subPipelineStepStatus {
 	if stepState.Terminated != nil {
 		var statusReason string
 		status := jobModels.StepStatusSucceeded
@@ -369,7 +362,7 @@ func subPipelineStepStateFromStepState(stepState pipelinev1.StepState) subPipeli
 			statusReason = fmt.Sprintf("Failed with exit code %d", stepState.Terminated.ExitCode)
 		}
 
-		return subPipelineStepState{
+		return subPipelineStepStatus{
 			status:       status,
 			statusReason: statusReason,
 			started:      &stepState.Terminated.StartedAt.Time,
@@ -378,13 +371,13 @@ func subPipelineStepStateFromStepState(stepState pipelinev1.StepState) subPipeli
 	}
 
 	if stepState.Running != nil {
-		return subPipelineStepState{
+		return subPipelineStepStatus{
 			status:  jobModels.StepStatusRunning,
 			started: &stepState.Running.StartedAt.Time,
 		}
 	}
 
-	return subPipelineStepState{
+	return subPipelineStepStatus{
 		status: jobModels.StepStatusWaiting,
 	}
 }
