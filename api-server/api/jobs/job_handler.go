@@ -200,8 +200,8 @@ func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *radixv1.R
 	for _, jobStep := range job.Status.Steps {
 		step := jobModels.Step{
 			Name:          jobStep.Name,
-			Type:          resolveStepTypeFromJobStep(jobStep),
-			Status:        parseJobStepStatusFromRadixJobStep(jobStep),
+			Type:          stepTypeOf(jobStep),
+			Status:        stepStatusFromCondition(jobStep.Condition),
 			PodName:       jobStep.PodName,
 			ContainerName: jobStep.ContainerName,
 			Components:    jobStep.Components,
@@ -228,58 +228,6 @@ func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *radixv1.R
 
 	sort.Slice(buildSteps, func(i, j int) bool { return buildSteps[i].Name < buildSteps[j].Name })
 	return append(steps, buildSteps...), nil
-}
-
-func parseJobStepStatusFromRadixJobStep(jobStep radixv1.RadixJobStep) jobModels.StepStatus {
-	switch jobStep.Condition {
-	case radixv1.JobQueued:
-		return jobModels.StepStatusQueued
-	case radixv1.JobWaiting:
-		return jobModels.StepStatusWaiting
-	case radixv1.JobRunning:
-		return jobModels.StepStatusRunning
-	case radixv1.JobSucceeded:
-		return jobModels.StepStatusSucceeded
-	case radixv1.JobFailed:
-		return jobModels.StepStatusFailed
-	case radixv1.JobStopped:
-		return jobModels.StepStatusStopped
-	case radixv1.JobStoppedNoChanges:
-		return jobModels.StepStatusStoppedNoChanges
-	default:
-		return ""
-	}
-}
-
-func resolveStepTypeFromJobStep(jobStep radixv1.RadixJobStep) jobModels.StepType {
-	if len(jobStep.Type) > 0 {
-		switch jobStep.Type {
-		case radixv1.RadixJobStepTypeCloneConfig:
-			return jobModels.StepTypeCloneConfig
-		case radixv1.RadixJobStepTypePipelineRunner:
-			return jobModels.StepTypePipelineRunner
-		case radixv1.RadixJobStepTypeClone:
-			return jobModels.StepTypeClone
-		case radixv1.RadixJobStepTypeBuild:
-			return jobModels.StepTypeBuild
-		default:
-			return jobModels.StepTypeUnknown
-		}
-	}
-
-	// TODO: Remove when all RadixJobs have steps with Type property
-	switch {
-	case jobStep.Name == git.CloneConfigContainerName:
-		return jobModels.StepTypeCloneConfig
-	case jobStep.Name == operatorDefaults.RadixPipelineJobPipelineContainerName:
-		return jobModels.StepTypePipelineRunner
-	case strings.HasPrefix(jobStep.Name, git.CloneContainerName):
-		return jobModels.StepTypeClone
-	case strings.HasPrefix(jobStep.Name, operatorDefaults.RadixPipelineJobBuildContainerName):
-		return jobModels.StepTypeBuild
-	}
-
-	return jobModels.StepTypeUnknown
 }
 
 func (jh JobHandler) getSubPipelineSteps(ctx context.Context, appName, jobName string) ([]jobModels.Step, error) {
@@ -313,7 +261,7 @@ func (jh JobHandler) getSubPipelineTaskSteps(taskRun pipelinev1.TaskRun) []jobMo
 	)
 
 	for _, stepState := range taskRun.Status.Steps {
-		state := resolveSubPipelineStepState(stepState, previousStep, taskCondition_)
+		state := subPipelineStepStateFor(stepState, previousStep, taskCondition_)
 		stepModel := jobModels.Step{
 			Name:    "sub-pipeline-step",
 			Type:    jobModels.StepTypeSubPipelineStep,
@@ -352,16 +300,16 @@ type previousStepInfo struct {
 	state pipelinev1.StepState
 }
 
-func resolveSubPipelineStepState(stepState pipelinev1.StepState, previousStep *previousStepInfo, taskCondition apis.Condition) subPipelineStepState {
+func subPipelineStepStateFor(stepState pipelinev1.StepState, previousStep *previousStepInfo, taskCondition apis.Condition) subPipelineStepState {
 
 	switch taskCondition.Status {
 	case corev1.ConditionTrue:
-		return resolveSubPipelineStepStateFromSourceStepState(stepState)
+		return subPipelineStepStateFromStepState(stepState)
 	case corev1.ConditionFalse:
 		switch taskCondition.Reason {
 		case string(pipelinev1.TaskRunReasonStepFailed):
 			if previousStep == nil || (previousStep.state.Terminated != nil && previousStep.state.Terminated.Reason == "Completed") {
-				return resolveSubPipelineStepStateFromSourceStepState(stepState)
+				return subPipelineStepStateFromStepState(stepState)
 			}
 
 			return subPipelineStepState{
@@ -387,7 +335,7 @@ func resolveSubPipelineStepState(stepState pipelinev1.StepState, previousStep *p
 		switch taskCondition.Reason {
 		case string(pipelinev1.TaskRunReasonRunning):
 			if previousStep == nil || isStepStatusCompleted(previousStep.step.Status) {
-				return resolveSubPipelineStepStateFromSourceStepState(stepState)
+				return subPipelineStepStateFromStepState(stepState)
 			}
 
 			return subPipelineStepState{
@@ -411,7 +359,7 @@ func isStepStatusCompleted(status jobModels.StepStatus) bool {
 	return status == jobModels.StepStatusSucceeded || status == jobModels.StepStatusFailed || status == jobModels.StepStatusStopped
 }
 
-func resolveSubPipelineStepStateFromSourceStepState(stepState pipelinev1.StepState) subPipelineStepState {
+func subPipelineStepStateFromStepState(stepState pipelinev1.StepState) subPipelineStepState {
 	if stepState.Terminated != nil {
 		var statusReason string
 		status := jobModels.StepStatusSucceeded
@@ -447,4 +395,56 @@ func formatMetaV1Time(t *metav1.Time) string {
 	}
 
 	return t.Format(time.RFC3339)
+}
+
+func stepStatusFromCondition(condition radixv1.RadixJobCondition) jobModels.StepStatus {
+	switch condition {
+	case radixv1.JobQueued:
+		return jobModels.StepStatusQueued
+	case radixv1.JobWaiting:
+		return jobModels.StepStatusWaiting
+	case radixv1.JobRunning:
+		return jobModels.StepStatusRunning
+	case radixv1.JobSucceeded:
+		return jobModels.StepStatusSucceeded
+	case radixv1.JobFailed:
+		return jobModels.StepStatusFailed
+	case radixv1.JobStopped:
+		return jobModels.StepStatusStopped
+	case radixv1.JobStoppedNoChanges:
+		return jobModels.StepStatusStoppedNoChanges
+	default:
+		return ""
+	}
+}
+
+func stepTypeOf(jobStep radixv1.RadixJobStep) jobModels.StepType {
+	if len(jobStep.Type) > 0 {
+		switch jobStep.Type {
+		case radixv1.RadixJobStepTypeCloneConfig:
+			return jobModels.StepTypeCloneConfig
+		case radixv1.RadixJobStepTypePipelineRunner:
+			return jobModels.StepTypePipelineRunner
+		case radixv1.RadixJobStepTypeClone:
+			return jobModels.StepTypeClone
+		case radixv1.RadixJobStepTypeBuild:
+			return jobModels.StepTypeBuild
+		default:
+			return jobModels.StepTypeUnknown
+		}
+	}
+
+	// TODO: Remove when all RadixJobs have steps with Type property
+	switch {
+	case jobStep.Name == git.CloneConfigContainerName:
+		return jobModels.StepTypeCloneConfig
+	case jobStep.Name == operatorDefaults.RadixPipelineJobPipelineContainerName:
+		return jobModels.StepTypePipelineRunner
+	case strings.HasPrefix(jobStep.Name, git.CloneContainerName):
+		return jobModels.StepTypeClone
+	case strings.HasPrefix(jobStep.Name, operatorDefaults.RadixPipelineJobBuildContainerName):
+		return jobModels.StepTypeBuild
+	}
+
+	return jobModels.StepTypeUnknown
 }
