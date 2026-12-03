@@ -348,10 +348,6 @@ func subPipelineStepStatusFor(stepState pipelinev1.StepState, previousStepState 
 	}
 }
 
-func isStepStatusCompleted(status jobModels.StepStatus) bool {
-	return status == jobModels.StepStatusSucceeded || status == jobModels.StepStatusFailed || status == jobModels.StepStatusStopped
-}
-
 func subPipelineStepStatusFromStepState(stepState pipelinev1.StepState) subPipelineStepStatus {
 	if stepState.Terminated != nil {
 		var statusReason string
