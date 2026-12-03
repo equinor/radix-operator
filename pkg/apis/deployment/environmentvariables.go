@@ -26,10 +26,11 @@ func GetEnvironmentVariablesForRadixOperator(ctx context.Context, kubeutil *kube
 		return nil, err
 	}
 
-	return getEnvironmentVariables(appName, cfg, radixDeployment, deployComponent, envVarsConfigMap), nil
+	return GetEnvironmentVariables(appName, cfg, radixDeployment, deployComponent, envVarsConfigMap), nil
 }
 
-func getEnvironmentVariables(appName string, cfg config.Config, radixDeployment *v1.RadixDeployment, deployComponent v1.RadixCommonDeployComponent, envVarConfigMap *corev1.ConfigMap) []corev1.EnvVar {
+// GetEnvironmentVariables builds the effective container environment variables for a component.
+func GetEnvironmentVariables(appName string, cfg config.Config, radixDeployment *v1.RadixDeployment, deployComponent v1.RadixCommonDeployComponent, envVarConfigMap *corev1.ConfigMap) []corev1.EnvVar {
 	var (
 		namespace          = radixDeployment.Namespace
 		currentEnvironment = radixDeployment.Spec.Environment

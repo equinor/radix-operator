@@ -94,7 +94,7 @@ func Test_GetEnvVars(t *testing.T) {
 		radixRegistration, err := radixClient.RadixV1().RadixRegistrations().Get(context.Background(), rd.Spec.AppName, metav1.GetOptions{}) //nolint:staticcheck
 		require.NoError(t, err)
 
-		deploymentSyncer := deployment.NewDeploymentSyncer(kubeClient, kubeUtil, radixClient, dynamicClient, certClient, radixRegistration, rd, nil, config.Config{
+		cfg := config.Config{
 			Common: config.CommonConfig{
 				ClusterName: clusterName,
 				DNSZone:     "dev.radix.equinor.com",
@@ -119,13 +119,15 @@ func Test_GetEnvVars(t *testing.T) {
 					},
 				},
 			},
-		})
+		}
+		deploymentSyncer := deployment.NewDeploymentSyncer(kubeClient, kubeUtil, radixClient, dynamicClient, certClient, radixRegistration, rd, nil, cfg)
 		require.NoError(t, deploymentSyncer.OnSync(context.Background()))
 
 		handler := envVarsHandler{
 			kubeUtil:        kubeUtil,
 			inClusterClient: nil,
 			accounts:        accounts.Accounts{UserAccount: accounts.Account{Client: kubeClient}},
+			cfg:             cfg,
 		}
 
 		envVars, err := handler.GetComponentEnvVars(context.Background(), appName, environmentName, jobName)
@@ -136,6 +138,7 @@ func Test_GetEnvVars(t *testing.T) {
 		assert.Equal(t, "abc123", envVarMap[defaults.RadixCommitHashEnvironmentVariable])
 		assert.NotContains(t, envVarMap, "SECRET1")
 		assert.NotContains(t, envVarMap, "KV_SECRET1")
+		assertRadixEnvVarsForComponent(t, envVarMap, jobName)
 
 		err = handler.ChangeEnvVar(context.Background(), appName, environmentName, jobName, []envvarsmodels.EnvVarParameter{
 			{Name: "VAR2", Value: "new-val2"},
@@ -259,12 +262,17 @@ func convertToMap(envVars []envvarsmodels.EnvVar) map[string]string {
 
 func assertRadixEnvVars(t *testing.T, envVarMap map[string]string) {
 	t.Helper()
+	assertRadixEnvVarsForComponent(t, envVarMap, componentName)
+}
+
+func assertRadixEnvVarsForComponent(t *testing.T, envVarMap map[string]string, expectedComponentName string) {
+	t.Helper()
 
 	assert.Equal(t, appName, envVarMap[defaults.RadixAppEnvironmentVariable], "Invalid or missing RADIX_APP env-var")
 	assert.Equal(t, environmentName, envVarMap[defaults.EnvironmentnameEnvironmentVariable], "Invalid or missing RADIX_ENVIRONMENT env-var")
 	assert.Equal(t, clusterName, envVarMap[envvars.ComponentClusterName], "Invalid or missing RADIX_CLUSTERNAME env-var")
 	assert.Equal(t, clusterType, envVarMap[envvars.ComponentClusterType], "Invalid or missing RADIX_CLUSTER_TYPE env-var")
-	assert.Equal(t, componentName, envVarMap[defaults.RadixComponentEnvironmentVariable], "Invalid or missing RADIX_COMPONENT env-var")
+	assert.Equal(t, expectedComponentName, envVarMap[defaults.RadixComponentEnvironmentVariable], "Invalid or missing RADIX_COMPONENT env-var")
 	assert.Equal(t, "any.container.registry", envVarMap[envvars.ComponentContainerRegistry], "Invalid or missing RADIX_CONTAINER_REGISTRY env-var")
 	assert.Equal(t, "dev.radix.equinor.com", envVarMap[envvars.ComponentDNSZone], "Invalid or missing RADIX_DNS_ZONE env-var")
 }

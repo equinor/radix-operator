@@ -69,7 +69,6 @@ mocks: bootstrap
 	mockgen -source ./api-server/api/utils/tlsvalidation/interface.go -destination ./api-server/api/utils/tlsvalidation/mock/tls_secret_validator_mock.go -package mock
 	mockgen -source ./api-server/api/events/event_handler.go -destination ./api-server/api/events/mock/event_handler_mock.go -package mock
 	mockgen -source ./api-server/api/environmentvariables/env_vars_handler.go -destination ./api-server/api/environmentvariables/env_vars_handler_mock.go -package environmentvariables
-	mockgen -source ./api-server/api/environmentvariables/env_vars_handler_factory.go -destination ./api-server/api/environmentvariables/env_vars_handler_factory_mock.go -package environmentvariables
 	mockgen -source ./api-server/api/utils/token/validator.go -destination ./api-server/api/utils/token/mock/validator_mock.go -package mock
 
 
