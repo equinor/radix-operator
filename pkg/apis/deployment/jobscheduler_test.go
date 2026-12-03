@@ -9,11 +9,13 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.T) {
@@ -289,4 +291,67 @@ func TestGetCurrentAndDesiredJobAuxDeployment_MergesJobAuxTemplate(t *testing.T)
 		assert.Equal(t, new(false), desired.Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, "true", desired.Spec.Template.Labels["azure.workload.identity/use"])
 	})
+}
+
+func TestReconcileJobSchedulerComponent_ServiceMonitor(t *testing.T) {
+	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+
+	rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
+	rd := &radixv1.RadixDeployment{
+		ObjectMeta: metav1.ObjectMeta{Name: "my-rd", Namespace: "my-app-dev"},
+		Spec:       radixv1.RadixDeploymentSpec{Environment: "dev"},
+	}
+	cfg := config.Config{
+		Runtime: config.RuntimeConfig{
+			JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: schedulerContainerName, Image: "scheduler:base"}},
+					},
+				},
+			},
+		},
+	}
+
+	deploy := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg).(*Deployment)
+	ctx := t.Context()
+
+	jobComp := radixv1.RadixDeployJobComponent{
+		Name:       "my-job",
+		Monitoring: true,
+		Ports:      []radixv1.ComponentPort{{Name: "metrics", Port: 9090}},
+		MonitoringConfig: radixv1.MonitoringConfig{
+			PortName: "metrics",
+			Path:     "/metrics",
+		},
+	}
+
+	require.NoError(t, deploy.reconcileJobSchedulerComponent(ctx, jobComp))
+
+	serviceMonitors := &monitoringv1.ServiceMonitorList{}
+	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
+	require.Len(t, serviceMonitors.Items, 1)
+	sm := serviceMonitors.Items[0]
+	assert.Equal(t, "my-job", sm.Name)
+	assert.Equal(t, "my-job", sm.Spec.Selector.MatchLabels[kube.RadixComponentLabel])
+	require.Len(t, sm.Spec.Endpoints, 1)
+	assert.Equal(t, "metrics", sm.Spec.Endpoints[0].Port)
+	assert.Equal(t, "/metrics", sm.Spec.Endpoints[0].Path)
+
+	// Update monitoring config and verify existing ServiceMonitor is updated
+	jobComp.MonitoringConfig.Path = "/custom-metrics"
+	require.NoError(t, deploy.reconcileJobSchedulerComponent(ctx, jobComp))
+
+	serviceMonitors = &monitoringv1.ServiceMonitorList{}
+	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
+	require.Len(t, serviceMonitors.Items, 1)
+	assert.Equal(t, "/custom-metrics", serviceMonitors.Items[0].Spec.Endpoints[0].Path)
+
+	// Disable monitoring and verify ServiceMonitor is deleted
+	jobComp.Monitoring = false
+	require.NoError(t, deploy.reconcileJobSchedulerComponent(ctx, jobComp))
+
+	serviceMonitors = &monitoringv1.ServiceMonitorList{}
+	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
+	assert.Empty(t, serviceMonitors.Items)
 }

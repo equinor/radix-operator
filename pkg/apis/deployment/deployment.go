@@ -456,16 +456,8 @@ func (deploy *Deployment) syncDeploymentForRadixComponent(ctx context.Context, c
 		return fmt.Errorf("failed to reconcile HTTPRoute: %w", err)
 	}
 
-	if component.GetMonitoring() {
-		err = deploy.createOrUpdateServiceMonitor(ctx, component)
-		if err != nil {
-			return fmt.Errorf("failed to create service monitor: %w", err)
-		}
-	} else {
-		err = deploy.deleteServiceMonitorForComponent(ctx, component)
-		if err != nil {
-			return fmt.Errorf("failed to delete servicemonitor: %w", err)
-		}
+	if err := deploy.reconcileServiceMonitor(ctx, component); err != nil {
+		return err
 	}
 
 	return nil

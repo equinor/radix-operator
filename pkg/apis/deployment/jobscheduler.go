@@ -45,6 +45,10 @@ func (deploy *Deployment) reconcileJobSchedulerComponent(ctx context.Context, jo
 		return fmt.Errorf("failed to garbage collect service account: %w", err)
 	}
 
+	if err := deploy.reconcileServiceMonitor(ctx, &jobComp); err != nil {
+		return err
+	}
+
 	return nil
 }
 
