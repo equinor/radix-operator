@@ -131,7 +131,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		jobComp := radixv1.RadixDeployJobComponent{
 			Name: "my-job",
 			EnvironmentVariables: radixv1.EnvVarsMap{
-				defaults.RadixRestartEnvironmentVariable:                                "2026-12-03T12:00:00Z",
+				defaults.RadixRestartEnvironmentVariable:                                 "2026-12-03T12:00:00Z",
 				defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable: "100",
 				"JOB_ONLY_VAR": "secret-or-job-value",
 			},
