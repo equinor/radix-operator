@@ -125,6 +125,27 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		assert.Equal(t, intstr.FromString("readyz"), c.ReadinessProbe.HTTPGet.Port)
 	})
 
+	t.Run("forwards only scheduler-specific environment variables from job component", func(t *testing.T) {
+		jobComp := radixv1.RadixDeployJobComponent{
+			Name: "my-job",
+			EnvironmentVariables: radixv1.EnvVarsMap{
+				defaults.RadixRestartEnvironmentVariable:                                "2026-12-03T12:00:00Z",
+				defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable: "100",
+				"JOB_ONLY_VAR": "secret-or-job-value",
+			},
+		}
+
+		got, err := deploy.getDesiredJobSchedulerDeployment(jobComp)
+		require.NoError(t, err)
+		require.Len(t, got.Spec.Template.Spec.Containers, 1)
+		env := got.Spec.Template.Spec.Containers[0].Env
+		assert.Contains(t, env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: "2026-12-03T12:00:00Z"})
+		assert.Contains(t, env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "100"})
+		for _, e := range env {
+			assert.NotEqual(t, "JOB_ONLY_VAR", e.Name)
+		}
+	})
+
 	t.Run("does not add Azure workload identity label when job has Azure identity", func(t *testing.T) {
 		jobComp := radixv1.RadixDeployJobComponent{
 			Name:     "my-job",

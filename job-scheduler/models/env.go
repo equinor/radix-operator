@@ -29,15 +29,15 @@ type Env struct {
 // NewEnv Constructor
 func NewEnv() *Env {
 	var (
-		useSwagger, _                                = strconv.ParseBool(os.Getenv("USE_SWAGGER"))
-		useProfiler, _                               = strconv.ParseBool(os.Getenv("USE_PROFILER"))
-		radixAppName                                 = strings.TrimSpace(os.Getenv(defaults.RadixAppEnvironmentVariable))
-		radixEnv                                     = strings.TrimSpace(os.Getenv(defaults.EnvironmentnameEnvironmentVariable))
-		radixComponentName                           = strings.TrimSpace(os.Getenv(defaults.RadixComponentEnvironmentVariable))
-		radixDeployment                              = strings.TrimSpace(os.Getenv(defaults.RadixDeploymentEnvironmentVariable))
-		radixJobSchedulersPerEnvironmentHistoryLimit = strings.TrimSpace(os.Getenv("RADIX_JOB_SCHEDULERS_PER_ENVIRONMENT_HISTORY_LIMIT"))
-		readyPort                                    = strings.TrimSpace(os.Getenv("READY_PORT"))
-		logLevel                                     = os.Getenv("LOG_LEVEL")
+		useSwagger, _      = strconv.ParseBool(os.Getenv("USE_SWAGGER"))
+		useProfiler, _     = strconv.ParseBool(os.Getenv("USE_PROFILER"))
+		radixAppName       = strings.TrimSpace(os.Getenv(defaults.RadixAppEnvironmentVariable))
+		radixEnv           = strings.TrimSpace(os.Getenv(defaults.EnvironmentnameEnvironmentVariable))
+		radixComponentName = strings.TrimSpace(os.Getenv(defaults.RadixComponentEnvironmentVariable))
+		radixDeployment    = strings.TrimSpace(os.Getenv(defaults.RadixDeploymentEnvironmentVariable))
+		jobHistoryLimit    = strings.TrimSpace(os.Getenv(defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable))
+		readyPort          = strings.TrimSpace(os.Getenv("READY_PORT"))
+		logLevel           = os.Getenv("LOG_LEVEL")
 	)
 	if readyPort == "" {
 		readyPort = defaultReadyPort
@@ -54,7 +54,7 @@ func NewEnv() *Env {
 		LogLevel:    logLevel,
 		UseProfiler: useProfiler,
 	}
-	setHistoryLimit(radixJobSchedulersPerEnvironmentHistoryLimit, &env)
+	setHistoryLimit(jobHistoryLimit, &env)
 	return &env
 }
 

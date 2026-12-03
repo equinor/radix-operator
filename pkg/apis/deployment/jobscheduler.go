@@ -95,8 +95,13 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 			Value: deploy.radixDeployment.Spec.Environment,
 		},
 	}
-	if restartComponentValue, ok := component.GetEnvironmentVariables()[defaults.RadixRestartEnvironmentVariable]; ok {
-		env = append(env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: restartComponentValue})
+	for _, envVarName := range []string{
+		defaults.RadixRestartEnvironmentVariable,
+		defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable,
+	} {
+		if val, ok := component.GetEnvironmentVariables()[envVarName]; ok {
+			env = append(env, corev1.EnvVar{Name: envVarName, Value: val})
+		}
 	}
 
 	var ports []corev1.ContainerPort
