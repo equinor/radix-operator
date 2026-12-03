@@ -293,7 +293,6 @@ type subPipelineStepStatus struct {
 }
 
 func subPipelineStepStatusFor(stepState pipelinev1.StepState, previousStepState *pipelinev1.StepState, taskCondition apis.Condition) subPipelineStepStatus {
-
 	switch taskCondition.Status {
 	case corev1.ConditionTrue:
 		return subPipelineStepStatusFromStepState(stepState)
@@ -326,7 +325,6 @@ func subPipelineStepStatusFor(stepState pipelinev1.StepState, previousStepState 
 	default: // When the condition is Unknown, meaning the task is running
 		switch taskCondition.Reason {
 		case string(pipelinev1.TaskRunReasonRunning):
-			// if previousStep == nil || isStepStatusCompleted(previousStep.model.Status) {
 			if previousStepState == nil || (previousStepState.Terminated != nil && previousStepState.Terminated.Reason == "Completed") {
 				return subPipelineStepStatusFromStepState(stepState)
 			}
