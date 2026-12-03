@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.134.4](https://github.com/equinor/radix-operator/compare/v1.134.3..v1.134.4) - 2026-12-03
+
+### 🐛 Bug Fixes
+
+- Wait for sub-pipeline service account before creating PipelineRun (#2097) - ([b4bb8e5](https://github.com/equinor/radix-operator/commit/b4bb8e53794b5775a5fb99166c8bc177e02d086c)) by @ingeknudsen in [#2097](https://github.com/equinor/radix-operator/pull/2097)
+
+
 ## [1.134.3](https://github.com/equinor/radix-operator/compare/v1.134.2..v1.134.3) - 2026-12-01
 
 ### 🐛 Bug Fixes
