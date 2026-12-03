@@ -297,51 +297,59 @@ func subPipelineStepStatusFor(stepState pipelinev1.StepState, previousStepState 
 	case corev1.ConditionTrue:
 		return subPipelineStepStatusFromStepState(stepState)
 	case corev1.ConditionFalse:
-		switch taskCondition.Reason {
-		case string(pipelinev1.TaskRunReasonStepFailed):
-			if previousStepState == nil || (previousStepState.Terminated != nil && previousStepState.Terminated.Reason == "Completed") {
-				return subPipelineStepStatusFromStepState(stepState)
-			}
-
-			return subPipelineStepStatus{
-				status: jobModels.StepStatusStopped,
-			}
-		case string(pipelinev1.TaskRunReasonCreateContainerConfigError):
-			reason := taskCondition.Message
-			if stepState.Waiting != nil && stepState.Waiting.Message != "" {
-				reason = stepState.Waiting.Message
-			}
-
-			return subPipelineStepStatus{
-				status:       jobModels.StepStatusFailed,
-				statusReason: reason,
-			}
-		default:
-			return subPipelineStepStatus{
-				status:       jobModels.StepStatusFailed,
-				statusReason: taskCondition.Message,
-			}
-		}
+		return subPipelineStepStatusForFailedTask(stepState, previousStepState, taskCondition)
 	default: // When the condition is Unknown, meaning the task is running
-		switch taskCondition.Reason {
-		case string(pipelinev1.TaskRunReasonRunning):
-			if previousStepState == nil || (previousStepState.Terminated != nil && previousStepState.Terminated.Reason == "Completed") {
-				return subPipelineStepStatusFromStepState(stepState)
-			}
+		return subPipelineStepStatusForRunningTask(stepState, previousStepState, taskCondition)
+	}
+}
 
-			return subPipelineStepStatus{
-				status: jobModels.StepStatusWaiting,
-			}
-		default:
-			reason := taskCondition.Reason
-			if stepState.Waiting != nil && stepState.Waiting.Reason != "" {
-				reason = stepState.Waiting.Reason
-			}
+func subPipelineStepStatusForFailedTask(stepState pipelinev1.StepState, previousStepState *pipelinev1.StepState, taskCondition apis.Condition) subPipelineStepStatus {
+	switch taskCondition.Reason {
+	case string(pipelinev1.TaskRunReasonStepFailed):
+		if previousStepState == nil || (previousStepState.Terminated != nil && previousStepState.Terminated.Reason == "Completed") {
+			return subPipelineStepStatusFromStepState(stepState)
+		}
 
-			return subPipelineStepStatus{
-				status:       jobModels.StepStatusWaiting,
-				statusReason: reason,
-			}
+		return subPipelineStepStatus{
+			status: jobModels.StepStatusStopped,
+		}
+	case string(pipelinev1.TaskRunReasonCreateContainerConfigError):
+		reason := taskCondition.Message
+		if stepState.Waiting != nil && stepState.Waiting.Message != "" {
+			reason = stepState.Waiting.Message
+		}
+
+		return subPipelineStepStatus{
+			status:       jobModels.StepStatusFailed,
+			statusReason: reason,
+		}
+	default:
+		return subPipelineStepStatus{
+			status:       jobModels.StepStatusFailed,
+			statusReason: taskCondition.Message,
+		}
+	}
+}
+
+func subPipelineStepStatusForRunningTask(stepState pipelinev1.StepState, previousStepState *pipelinev1.StepState, taskCondition apis.Condition) subPipelineStepStatus {
+	switch taskCondition.Reason {
+	case string(pipelinev1.TaskRunReasonRunning):
+		if previousStepState == nil || (previousStepState.Terminated != nil && previousStepState.Terminated.Reason == "Completed") {
+			return subPipelineStepStatusFromStepState(stepState)
+		}
+
+		return subPipelineStepStatus{
+			status: jobModels.StepStatusWaiting,
+		}
+	default:
+		reason := taskCondition.Reason
+		if stepState.Waiting != nil && stepState.Waiting.Reason != "" {
+			reason = stepState.Waiting.Reason
+		}
+
+		return subPipelineStepStatus{
+			status:       jobModels.StepStatusWaiting,
+			statusReason: reason,
 		}
 	}
 }
