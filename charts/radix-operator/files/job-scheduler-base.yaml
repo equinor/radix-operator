@@ -27,7 +27,6 @@ spec:
       resources:
         limits:
           memory: 500M
-          cpu: 100m
         requests:
           # max(rate(container_cpu_usage_seconds_total{image=~"ghcr.io/equinor/radix/job-scheduler:.+"}[$__rate_interval]))
           cpu: 20m # 2.5m on average in c1
