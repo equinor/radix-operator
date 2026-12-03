@@ -27,9 +27,13 @@ spec:
       resources:
         limits:
           memory: 500M
+          cpu: 100m
         requests:
-          cpu: 20m
-          memory: 500M
+          # max(rate(container_cpu_usage_seconds_total{image=~"ghcr.io/equinor/radix/job-scheduler:.+"}[$__rate_interval]))
+          cpu: 20m # 2.5m on average in c1
+
+          # max(container_memory_working_set_bytes{image=~"ghcr.io/equinor/radix/job-scheduler:.+"})
+          memory: 100M # 50M on average in c1
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:
