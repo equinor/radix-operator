@@ -8562,7 +8562,8 @@
       "description": "Step holds general information about a job step",
       "type": "object",
       "required": [
-        "name"
+        "name",
+        "type"
       ],
       "properties": {
         "components": {

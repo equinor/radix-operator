@@ -47,6 +47,7 @@ type Step struct {
 
 	// Type of the step
 	//
+	// required: true
 	// example: Build
 	Type StepType `json:"type"`
 
