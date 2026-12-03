@@ -113,7 +113,6 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 			radixlabels.ForApplicationID(deploy.registration.Spec.AppID),
 			radixlabels.ForComponentName(component.Name),
 			radixlabels.ForCommitId(getDeployComponentCommitId(&component)),
-			radixlabels.ForPodWithRadixIdentity(component.GetIdentity()),
 			radixlabels.ForPodIsJobScheduler(),
 		),
 		Spec: corev1.PodSpec{

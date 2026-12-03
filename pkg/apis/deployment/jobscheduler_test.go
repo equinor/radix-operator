@@ -125,6 +125,18 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		assert.Equal(t, intstr.FromString("readyz"), c.ReadinessProbe.HTTPGet.Port)
 	})
 
+	t.Run("does not add Azure workload identity label when job has Azure identity", func(t *testing.T) {
+		jobComp := radixv1.RadixDeployJobComponent{
+			Name:     "my-job",
+			Identity: &radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: "client-id"}},
+		}
+
+		got, err := deploy.getDesiredJobSchedulerDeployment(jobComp)
+		require.NoError(t, err)
+		assert.NotContains(t, got.Spec.Template.Labels, "azure.workload.identity/use")
+		assert.Equal(t, defaults.RadixJobSchedulerServiceName, got.Spec.Template.Spec.ServiceAccountName)
+	})
+
 	t.Run("handles nil and zero SchedulerPort without panicking and keeps readyz probe", func(t *testing.T) {
 		for _, port := range []*int32{nil, new(int32(0))} {
 			jobComp := radixv1.RadixDeployJobComponent{Name: "my-job", SchedulerPort: port}
