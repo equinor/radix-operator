@@ -38,6 +38,7 @@ The `TaskRun` failed. The step statuses depend on the condition's `reason`.
 |---|---|---|
 | `StepFailed` | The first step, and steps whose previous step terminated with reason `Completed`, are resolved from the step state. All other steps are `Stopped`. | From the step state |
 | `CreateContainerConfigError` | `Failed` | `waiting.message` of the step if set, otherwise the condition's `message` |
+| `TaskRunCancelled` | Steps that terminated with a reason other than `TaskRunCancelled` are resolved from the step state. All other steps are `Stopped`. | From the step state, or the condition's `message` when `Stopped` |
 | Any other reason, e.g. `TaskRunImagePullFailed`, `PodCreationFailed`, `TaskRunTimeout` | `Failed` | The condition's `message` |
 
 ### Step state resolution
@@ -1830,6 +1831,463 @@ Final step statuses:
     {
       "name": "saygoodbye",
       "provenance": {}
+    }
+  ]
+}
+```
+
+</details>
+
+### Failed TaskRun with reason `TaskRunCancelled`
+
+| Condition status | Condition reason |
+|---|---|
+| `False` | `TaskRunCancelled` |
+
+The `TaskRun` is cancelled while `saygoodbye` is running. The `clone` step has `onError: continue` and exits with code 1, and `sayhello` completes before the cancellation. Steps that terminated with a reason other than `TaskRunCancelled` are resolved from the step state. Steps that terminated with reason `TaskRunCancelled` have status `Stopped` with the condition's `message` as status reason.
+
+Final step statuses:
+
+| Step | Status | Status reason |
+|---|---|---|
+| `clone` | `Failed` | Failed with exit code 1 |
+| `sayhello` | `Succeeded` |  |
+| `saygoodbye` | `Stopped` | Condition message |
+
+<details>
+<summary>TaskRun status progression</summary>
+
+```json
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": null,
+  "steps": null
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": null,
+  "steps": null
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:30Z",
+      "message": "Pending",
+      "reason": "Pending",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "name": "clone",
+      "provenance": {}
+    },
+    {
+      "name": "sayhello",
+      "provenance": {}
+    },
+    {
+      "name": "saygoodbye",
+      "provenance": {}
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:30Z",
+      "message": "pod status \"PodReadyToStartContainers\":\"False\"; message: \"\"",
+      "reason": "Pending",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "name": "clone",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-sayhello",
+      "name": "sayhello",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-saygoodbye",
+      "name": "saygoodbye",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:31Z",
+      "message": "pod status \"Initialized\":\"False\"; message: \"containers with incomplete status: [prepare place-scripts]\"",
+      "reason": "Pending",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "name": "clone",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-sayhello",
+      "name": "sayhello",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-saygoodbye",
+      "name": "saygoodbye",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:32Z",
+      "message": "pod status \"Initialized\":\"False\"; message: \"containers with incomplete status: [place-scripts]\"",
+      "reason": "Pending",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "name": "clone",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-sayhello",
+      "name": "sayhello",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-saygoodbye",
+      "name": "saygoodbye",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:33Z",
+      "message": "pod status \"Ready\":\"False\"; message: \"containers with unready status: [step-clone step-sayhello step-saygoodbye]\"",
+      "reason": "Pending",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "name": "clone",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-sayhello",
+      "name": "sayhello",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    },
+    {
+      "container": "step-saygoodbye",
+      "name": "saygoodbye",
+      "provenance": {},
+      "waiting": {
+        "reason": "PodInitializing"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:35Z",
+      "message": "Not all Steps in the Task have finished executing",
+      "reason": "Running",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "imageID": "docker.io/alpine/git@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7",
+      "name": "clone",
+      "provenance": {},
+      "running": {
+        "startedAt": "2026-12-03T10:38:34Z"
+      }
+    },
+    {
+      "container": "step-sayhello",
+      "imageID": "docker.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "name": "sayhello",
+      "provenance": {},
+      "running": {
+        "startedAt": "2026-12-03T10:38:34Z"
+      }
+    },
+    {
+      "container": "step-saygoodbye",
+      "imageID": "docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+      "name": "saygoodbye",
+      "provenance": {},
+      "running": {
+        "startedAt": "2026-12-03T10:38:35Z"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:35Z",
+      "message": "Not all Steps in the Task have finished executing",
+      "reason": "Running",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "imageID": "docker.io/alpine/git@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7",
+      "name": "clone",
+      "provenance": {},
+      "terminated": {
+        "containerID": "containerd://cffeb19ebc0eba0d9eeddfc247fa4bf3d6d69bb02b527392ee111bc1ad1b48f7",
+        "exitCode": 1,
+        "finishedAt": "2026-12-03T10:38:50Z",
+        "reason": "Completed",
+        "startedAt": "2026-12-03T10:38:34Z"
+      },
+      "terminationReason": "Continued"
+    },
+    {
+      "container": "step-sayhello",
+      "imageID": "docker.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "name": "sayhello",
+      "provenance": {},
+      "running": {
+        "startedAt": "2026-12-03T10:38:34Z"
+      }
+    },
+    {
+      "container": "step-saygoodbye",
+      "imageID": "docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+      "name": "saygoodbye",
+      "provenance": {},
+      "running": {
+        "startedAt": "2026-12-03T10:38:35Z"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:35Z",
+      "message": "Not all Steps in the Task have finished executing",
+      "reason": "Running",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "imageID": "docker.io/alpine/git@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7",
+      "name": "clone",
+      "provenance": {},
+      "terminated": {
+        "containerID": "containerd://cffeb19ebc0eba0d9eeddfc247fa4bf3d6d69bb02b527392ee111bc1ad1b48f7",
+        "exitCode": 1,
+        "finishedAt": "2026-12-03T10:38:50Z",
+        "reason": "Completed",
+        "startedAt": "2026-12-03T10:38:34Z"
+      },
+      "terminationReason": "Continued"
+    },
+    {
+      "container": "step-sayhello",
+      "imageID": "docker.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "name": "sayhello",
+      "provenance": {},
+      "terminated": {
+        "containerID": "containerd://c736dfc929cc46380dfdde2418c930243acc0187996ac472a59aa3e6baa1e050",
+        "exitCode": 0,
+        "finishedAt": "2026-12-03T10:39:00Z",
+        "reason": "Completed",
+        "startedAt": "2026-12-03T10:38:50Z"
+      },
+      "terminationReason": "Completed"
+    },
+    {
+      "container": "step-saygoodbye",
+      "imageID": "docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+      "name": "saygoodbye",
+      "provenance": {},
+      "running": {
+        "startedAt": "2026-12-03T10:38:35Z"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:38:35Z",
+      "message": "Not all Steps in the Task have finished executing",
+      "reason": "Running",
+      "status": "Unknown",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "imageID": "docker.io/alpine/git@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7",
+      "name": "clone",
+      "provenance": {},
+      "terminated": {
+        "containerID": "containerd://cffeb19ebc0eba0d9eeddfc247fa4bf3d6d69bb02b527392ee111bc1ad1b48f7",
+        "exitCode": 1,
+        "finishedAt": "2026-12-03T10:38:50Z",
+        "reason": "Completed",
+        "startedAt": "2026-12-03T10:38:34Z"
+      },
+      "terminationReason": "Continued"
+    },
+    {
+      "container": "step-sayhello",
+      "imageID": "docker.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "name": "sayhello",
+      "provenance": {},
+      "terminated": {
+        "containerID": "containerd://c736dfc929cc46380dfdde2418c930243acc0187996ac472a59aa3e6baa1e050",
+        "exitCode": 0,
+        "finishedAt": "2026-12-03T10:39:00Z",
+        "reason": "Completed",
+        "startedAt": "2026-12-03T10:38:50Z"
+      },
+      "terminationReason": "Completed"
+    },
+    {
+      "container": "step-saygoodbye",
+      "imageID": "docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+      "name": "saygoodbye",
+      "provenance": {},
+      "running": {
+        "startedAt": "2026-12-03T10:38:35Z"
+      }
+    }
+  ]
+}
+{
+  "name": "radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task",
+  "conditions": [
+    {
+      "lastTransitionTime": "2026-12-03T10:39:21Z",
+      "message": "TaskRun \"radix-pipelinerfb9d2a1ae84dd554e9d5f4d0914f23d2-some-build-task\" was cancelled. ",
+      "reason": "TaskRunCancelled",
+      "status": "False",
+      "type": "Succeeded"
+    }
+  ],
+  "steps": [
+    {
+      "container": "step-clone",
+      "imageID": "docker.io/alpine/git@sha256:27279f417b0d0f6267fe22468fb12ecc2dd84783e6b44a6642d1c31f61e174b7",
+      "name": "clone",
+      "provenance": {},
+      "terminated": {
+        "containerID": "containerd://cffeb19ebc0eba0d9eeddfc247fa4bf3d6d69bb02b527392ee111bc1ad1b48f7",
+        "exitCode": 1,
+        "finishedAt": "2026-12-03T10:38:50Z",
+        "reason": "Completed",
+        "startedAt": "2026-12-03T10:38:34Z"
+      },
+      "terminationReason": "Continued"
+    },
+    {
+      "container": "step-sayhello",
+      "imageID": "docker.io/library/alpine@sha256:f59abe656b692d901e184be3445e084786602108599d2a51d229c0f5a48c71bf",
+      "name": "sayhello",
+      "provenance": {},
+      "terminated": {
+        "containerID": "containerd://c736dfc929cc46380dfdde2418c930243acc0187996ac472a59aa3e6baa1e050",
+        "exitCode": 0,
+        "finishedAt": "2026-12-03T10:39:00Z",
+        "reason": "Completed",
+        "startedAt": "2026-12-03T10:38:50Z"
+      },
+      "terminationReason": "Completed"
+    },
+    {
+      "container": "step-saygoodbye",
+      "imageID": "docker.io/library/alpine@sha256:469c9ea410b9215eaee7976ba6c0639039b444be8e5d638f7abbada189971eb2",
+      "name": "saygoodbye",
+      "provenance": {},
+      "terminated": {
+        "exitCode": 1,
+        "finishedAt": "2026-12-03T10:39:21Z",
+        "message": "Step saygoodbye terminated as pod radix-pipelinerfb9d2a1ae84d7aa84a13ffc758dd5f28abbd362c01f7-pod is terminated",
+        "reason": "TaskRunCancelled",
+        "startedAt": "2026-12-03T10:38:35Z"
+      },
+      "terminationReason": "TaskRunCancelled"
     }
   ]
 }

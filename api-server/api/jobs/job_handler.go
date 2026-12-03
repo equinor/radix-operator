@@ -323,6 +323,15 @@ func subPipelineStepStatusForFailedTask(stepState pipelinev1.StepState, previous
 			status:       jobModels.StepStatusFailed,
 			statusReason: reason,
 		}
+	case string(pipelinev1.TaskRunReasonCancelled):
+		if stepState.Terminated != nil && stepState.Terminated.Reason != string(pipelinev1.TaskRunReasonCancelled) {
+			return subPipelineStepStatusFromStepState(stepState)
+		}
+
+		return subPipelineStepStatus{
+			status:       jobModels.StepStatusStopped,
+			statusReason: taskCondition.Message,
+		}
 	default:
 		return subPipelineStepStatus{
 			status:       jobModels.StepStatusFailed,

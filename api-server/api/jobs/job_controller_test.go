@@ -467,6 +467,38 @@ func TestGetApplicationJob_SubPipelineSteps(t *testing.T) {
 					SubPipelineTaskStep: &jobmodels.SubPipelineTaskStep{Name: "no-state", StatusReason: "any condition message"}},
 			},
 		},
+		"Condition False with reason TaskRunCancelled resolves terminated steps from step state and sets other steps to Stopped": {
+			taskRuns: []pipelinev1.TaskRun{
+				{
+					ObjectMeta: metav1.ObjectMeta{Name: "task-run1", Labels: map[string]string{kube.RadixJobNameLabel: jobName}},
+					Status: pipelinev1.TaskRunStatus{
+						Status: duckv1.Status{Conditions: duckv1.Conditions{{Type: apis.ConditionSucceeded, Status: corev1.ConditionFalse, Reason: string(pipelinev1.TaskRunReasonCancelled), Message: "any condition message"}}},
+						TaskRunStatusFields: pipelinev1.TaskRunStatusFields{Steps: []pipelinev1.StepState{
+							{Name: "terminated-completed", ContainerState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 0, Reason: "Completed", StartedAt: metav1.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC), FinishedAt: metav1.Date(2026, time.December, 1, 10, 1, 0, 0, time.UTC)}}},
+							{Name: "terminated-error", ContainerState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: "Error", StartedAt: metav1.Date(2026, time.December, 1, 10, 1, 0, 0, time.UTC), FinishedAt: metav1.Date(2026, time.December, 1, 10, 2, 0, 0, time.UTC)}}},
+							{Name: "terminated-cancelled", ContainerState: corev1.ContainerState{Terminated: &corev1.ContainerStateTerminated{ExitCode: 1, Reason: string(pipelinev1.TaskRunReasonCancelled), StartedAt: metav1.Date(2026, time.December, 1, 10, 2, 0, 0, time.UTC), FinishedAt: metav1.Date(2026, time.December, 1, 10, 3, 0, 0, time.UTC)}}},
+							{Name: "running", ContainerState: corev1.ContainerState{Running: &corev1.ContainerStateRunning{StartedAt: metav1.Date(2026, time.December, 1, 10, 2, 0, 0, time.UTC)}}},
+							{Name: "waiting", ContainerState: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "any-waiting-reason", Message: "any waiting message"}}},
+							{Name: "no-state"},
+						}},
+					},
+				},
+			},
+			expectedSteps: []jobmodels.Step{
+				{Name: "sub-pipeline-step", Type: jobmodels.StepTypeSubPipelineStep, Status: jobmodels.StepStatusSucceeded, Started: new(time.Date(2026, time.December, 1, 10, 0, 0, 0, time.UTC)), Ended: new(time.Date(2026, time.December, 1, 10, 1, 0, 0, time.UTC)),
+					SubPipelineTaskStep: &jobmodels.SubPipelineTaskStep{Name: "terminated-completed"}},
+				{Name: "sub-pipeline-step", Type: jobmodels.StepTypeSubPipelineStep, Status: jobmodels.StepStatusFailed, Started: new(time.Date(2026, time.December, 1, 10, 1, 0, 0, time.UTC)), Ended: new(time.Date(2026, time.December, 1, 10, 2, 0, 0, time.UTC)),
+					SubPipelineTaskStep: &jobmodels.SubPipelineTaskStep{Name: "terminated-error", StatusReason: "Failed with exit code 1"}},
+				{Name: "sub-pipeline-step", Type: jobmodels.StepTypeSubPipelineStep, Status: jobmodels.StepStatusStopped,
+					SubPipelineTaskStep: &jobmodels.SubPipelineTaskStep{Name: "terminated-cancelled", StatusReason: "any condition message"}},
+				{Name: "sub-pipeline-step", Type: jobmodels.StepTypeSubPipelineStep, Status: jobmodels.StepStatusStopped,
+					SubPipelineTaskStep: &jobmodels.SubPipelineTaskStep{Name: "running", StatusReason: "any condition message"}},
+				{Name: "sub-pipeline-step", Type: jobmodels.StepTypeSubPipelineStep, Status: jobmodels.StepStatusStopped,
+					SubPipelineTaskStep: &jobmodels.SubPipelineTaskStep{Name: "waiting", StatusReason: "any condition message"}},
+				{Name: "sub-pipeline-step", Type: jobmodels.StepTypeSubPipelineStep, Status: jobmodels.StepStatusStopped,
+					SubPipelineTaskStep: &jobmodels.SubPipelineTaskStep{Name: "no-state", StatusReason: "any condition message"}},
+			},
+		},
 		"Condition False with unhandled reason sets steps to Failed with condition message": {
 			taskRuns: []pipelinev1.TaskRun{
 				{
