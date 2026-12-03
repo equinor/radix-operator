@@ -7,12 +7,17 @@ import (
 	"github.com/equinor/radix-common/utils/slice"
 	envvarsmodels "github.com/equinor/radix-operator/api-server/api/environmentvariables/models"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
+	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	"github.com/equinor/radix-operator/pkg/apis/envvars"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
+	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	operatorutils "github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func Test_GetEnvVars(t *testing.T) {
@@ -54,6 +59,96 @@ func Test_GetEnvVars(t *testing.T) {
 		_, existsSecret2 := envVarMap["SECRET2"]
 		assert.False(t, existsSecret2, "Unexpected secret SECRET2 among env-vars")
 		assertRadixEnvVars(t, envVarMap)
+	})
+
+	t.Run("Get and change env vars for job component", func(t *testing.T) {
+		t.Parallel()
+		kubeClient, radixClient, _, dynamicClient, commonTestUtils, kubeUtil, _, certClient := setupTest(t)
+
+		const jobName = "compute-job"
+		jobBuilder := operatorutils.NewDeployJobComponentBuilder().
+			WithName(jobName).
+			WithEnvironmentVariables(map[string]string{
+				"VAR1": "val1",
+				"VAR2": "val2",
+				defaults.RadixCommitHashEnvironmentVariable: "abc123",
+			}).
+			WithSecrets([]string{"SECRET1"}).
+			WithSecretRefs(radixv1.RadixSecretRefs{
+				AzureKeyVaults: []radixv1.RadixAzureKeyVault{{
+					Name:  "kv1",
+					Items: []radixv1.RadixAzureKeyVaultItem{{Name: "item1", EnvVar: "KV_SECRET1"}},
+				}},
+			})
+
+		rd, err := commonTestUtils.ApplyDeployment(
+			context.Background(),
+			operatorutils.ARadixDeployment().
+				WithDeploymentName("some-depl").
+				WithAppName(appName).
+				WithEnvironment(environmentName).
+				WithJobComponent(jobBuilder).
+				WithImageTag("1234"))
+		require.NoError(t, err)
+
+		radixRegistration, err := radixClient.RadixV1().RadixRegistrations().Get(context.Background(), rd.Spec.AppName, metav1.GetOptions{}) //nolint:staticcheck
+		require.NoError(t, err)
+
+		deploymentSyncer := deployment.NewDeploymentSyncer(kubeClient, kubeUtil, radixClient, dynamicClient, certClient, radixRegistration, rd, nil, config.Config{
+			Common: config.CommonConfig{
+				ClusterName: clusterName,
+				DNSZone:     "dev.radix.equinor.com",
+				ClusterType: clusterType,
+			},
+			PipelineRunner: config.PipelineRunnerConfig{
+				ContainerRegistry: "any.container.registry",
+			},
+			Runtime: config.RuntimeConfig{
+				JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
+					Base: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{{Name: "scheduler", Image: "job-scheduler:latest"}},
+						},
+					},
+				},
+				JobAuxTemplate: config.RuntimeBaseOverlayPodConfig{
+					Base: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							Containers: []corev1.Container{{Name: "aux", Image: "bash:latest"}},
+						},
+					},
+				},
+			},
+		})
+		require.NoError(t, deploymentSyncer.OnSync(context.Background()))
+
+		handler := envVarsHandler{
+			kubeUtil:        kubeUtil,
+			inClusterClient: nil,
+			accounts:        accounts.Accounts{UserAccount: accounts.Account{Client: kubeClient}},
+		}
+
+		envVars, err := handler.GetComponentEnvVars(context.Background(), appName, environmentName, jobName)
+		require.NoError(t, err)
+		envVarMap := convertToMap(envVars)
+		assert.Equal(t, "val1", envVarMap["VAR1"])
+		assert.Equal(t, "val2", envVarMap["VAR2"])
+		assert.Equal(t, "abc123", envVarMap[defaults.RadixCommitHashEnvironmentVariable])
+		assert.NotContains(t, envVarMap, "SECRET1")
+		assert.NotContains(t, envVarMap, "KV_SECRET1")
+
+		err = handler.ChangeEnvVar(context.Background(), appName, environmentName, jobName, []envvarsmodels.EnvVarParameter{
+			{Name: "VAR2", Value: "new-val2"},
+		})
+		require.NoError(t, err)
+
+		envVars, err = handler.GetComponentEnvVars(context.Background(), appName, environmentName, jobName)
+		require.NoError(t, err)
+		var2, found := slice.FindFirst(envVars, func(ev envvarsmodels.EnvVar) bool { return ev.Name == "VAR2" })
+		require.True(t, found)
+		assert.Equal(t, "new-val2", var2.Value)
+		require.NotNil(t, var2.Metadata)
+		assert.Equal(t, "val2", var2.Metadata.RadixConfigValue)
 	})
 }
 

@@ -70,13 +70,25 @@ func (eh *envVarsHandler) GetComponentEnvVars(ctx context.Context, appName strin
 	if err != nil {
 		return nil, err
 	}
-	envVars, err := eh.getDeploymentEnvironmentVariables(ctx, appName, rd.Spec.Environment, radixDeployComponent)
-	if err != nil {
-		return nil, err
-	}
 	secretNamesMap := make(map[string]any)
 	secretNamesMap = appendKeysToMap(secretNamesMap, radixDeployComponent.GetSecrets())
 	secretNamesMap = appendSecretRefsKeysToMap(secretNamesMap, radixDeployComponent.GetSecretRefs())
+
+	var apiEnvVars []envvarsmodels.EnvVar
+	if radixDeployComponent.GetType() == v1.RadixComponentTypeJob {
+		apiEnvVars = getJobEnvVars(radixDeployComponent, envVarsConfigMap, envVarsMetadataMap, secretNamesMap)
+	} else {
+		envVars, err := eh.getDeploymentEnvironmentVariables(ctx, appName, rd.Spec.Environment, radixDeployComponent)
+		if err != nil {
+			return nil, err
+		}
+		apiEnvVars = getComponentEnvVars(envVars, envVarsConfigMap, envVarsMetadataMap, secretNamesMap)
+	}
+	sort.Slice(apiEnvVars, func(i, j int) bool { return apiEnvVars[i].Name < apiEnvVars[j].Name })
+	return apiEnvVars, nil
+}
+
+func getComponentEnvVars(envVars []corev1.EnvVar, envVarsConfigMap *corev1.ConfigMap, envVarsMetadataMap map[string]kube.EnvVarMetadata, secretNamesMap map[string]any) []envvarsmodels.EnvVar {
 	var apiEnvVars []envvarsmodels.EnvVar
 	for _, envVar := range envVars {
 		apiEnvVar := envvarsmodels.EnvVar{Name: envVar.Name}
@@ -101,8 +113,49 @@ func (eh *envVarsHandler) GetComponentEnvVars(ctx context.Context, appName strin
 		}
 		apiEnvVars = append(apiEnvVars, apiEnvVar)
 	}
-	sort.Slice(apiEnvVars, func(i, j int) bool { return apiEnvVars[i].Name < apiEnvVars[j].Name })
-	return apiEnvVars, nil
+	return apiEnvVars
+}
+
+func getJobEnvVars(jobComponent v1.RadixCommonDeployComponent, envVarsConfigMap *corev1.ConfigMap, envVarsMetadataMap map[string]kube.EnvVarMetadata, secretNamesMap map[string]any) []envvarsmodels.EnvVar {
+	var apiEnvVars []envvarsmodels.EnvVar
+	usedNames := make(map[string]struct{})
+
+	if envVarsConfigMap != nil && envVarsConfigMap.Data != nil {
+		for name, value := range envVarsConfigMap.Data {
+			if crdUtils.IsRadixEnvVar(name) {
+				continue
+			}
+			if _, ok := secretNamesMap[name]; ok {
+				continue // skip secrets
+			}
+			apiEnvVar := envvarsmodels.EnvVar{
+				Name:  name,
+				Value: value,
+			}
+			if envVarsMetadataMap != nil {
+				if envVarMetadata, foundMetadata := envVarsMetadataMap[name]; foundMetadata {
+					apiEnvVar.Metadata = &envvarsmodels.EnvVarMetadata{RadixConfigValue: envVarMetadata.RadixConfigValue}
+				}
+			}
+			apiEnvVars = append(apiEnvVars, apiEnvVar)
+			usedNames[name] = struct{}{}
+		}
+	}
+
+	for name, value := range jobComponent.GetEnvironmentVariables() {
+		if _, used := usedNames[name]; used {
+			continue
+		}
+		if _, ok := secretNamesMap[name]; ok {
+			continue
+		}
+		apiEnvVars = append(apiEnvVars, envvarsmodels.EnvVar{
+			Name:  name,
+			Value: value,
+		})
+	}
+
+	return apiEnvVars
 }
 
 func appendKeysToMap(namesMap map[string]any, values []string) map[string]any {
