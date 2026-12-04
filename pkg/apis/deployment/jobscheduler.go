@@ -69,7 +69,7 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component *v1.RadixDe
 			Value: deploy.radixDeployment.Spec.Environment,
 		},
 		{
-			Name:  defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable,
+			Name:  defaults.JobSchedulerHistoryLimit,
 			Value: fmt.Sprintf("%d", deploy.cfg.Operator.JobPerEnvironmentHistoryLimit),
 		},
 	}

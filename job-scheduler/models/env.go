@@ -35,7 +35,7 @@ func NewEnv() *Env {
 		radixEnv           = strings.TrimSpace(os.Getenv(defaults.EnvironmentnameEnvironmentVariable))
 		radixComponentName = strings.TrimSpace(os.Getenv(defaults.RadixComponentEnvironmentVariable))
 		radixDeployment    = strings.TrimSpace(os.Getenv(defaults.RadixDeploymentEnvironmentVariable))
-		jobHistoryLimit    = strings.TrimSpace(os.Getenv(defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable))
+		jobHistoryLimit    = strings.TrimSpace(os.Getenv(defaults.JobSchedulerHistoryLimit))
 		readyPort          = strings.TrimSpace(os.Getenv("READY_PORT"))
 		logLevel           = os.Getenv("LOG_LEVEL")
 	)

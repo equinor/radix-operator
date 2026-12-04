@@ -118,7 +118,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixComponentEnvironmentVariable, Value: "my-job"})
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixDeploymentEnvironmentVariable, Value: "my-rd"})
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.EnvironmentnameEnvironmentVariable, Value: "dev"})
-		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "15"})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.JobSchedulerHistoryLimit, Value: "15"})
 		assert.ElementsMatch(t, []corev1.ContainerPort{
 			{Name: "readyz", ContainerPort: 18081},
 			{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080},
@@ -134,7 +134,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 			Name: "my-job",
 			EnvironmentVariables: radixv1.EnvVarsMap{
 				defaults.RadixRestartEnvironmentVariable:                                 "2026-12-03T12:00:00Z",
-				defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable: "100",
+				defaults.JobSchedulerHistoryLimit: "100",
 				"JOB_ONLY_VAR": "secret-or-job-value",
 			},
 		}
@@ -144,8 +144,8 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		require.Len(t, got.Spec.Template.Spec.Containers, 1)
 		env := got.Spec.Template.Spec.Containers[0].Env
 		assert.Contains(t, env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: "2026-12-03T12:00:00Z"})
-		assert.Contains(t, env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "15"})
-		assert.NotContains(t, env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "100"})
+		assert.Contains(t, env, corev1.EnvVar{Name: defaults.JobSchedulerHistoryLimit, Value: "15"})
+		assert.NotContains(t, env, corev1.EnvVar{Name: defaults.JobSchedulerHistoryLimit, Value: "100"})
 		for _, e := range env {
 			assert.NotEqual(t, "JOB_ONLY_VAR", e.Name)
 		}

@@ -649,7 +649,7 @@ func TestObjectSynced_MultiJob_ContainsAllElements(t *testing.T) {
 				assert.Equal(t, appName, getEnvVariableByName(defaults.RadixAppEnvironmentVariable, envVars, nil))
 				assert.Equal(t, jobName, getEnvVariableByName(defaults.RadixComponentEnvironmentVariable, envVars, nil))
 				assert.Equal(t, environment, getEnvVariableByName(defaults.EnvironmentnameEnvironmentVariable, envVars, nil))
-				assert.Equal(t, "10", getEnvVariableByName(defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, envVars, nil))
+				assert.Equal(t, "10", getEnvVariableByName(defaults.JobSchedulerHistoryLimit, envVars, nil))
 
 				if jobsExist {
 					assert.Equal(t, "deploy-update", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))
