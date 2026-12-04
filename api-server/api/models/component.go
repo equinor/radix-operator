@@ -36,7 +36,7 @@ func BuildComponents(
 	certRequests []cmv1.CertificateRequest, tlsValidator tlsvalidation.Validator, scaledObjects []v1alpha1.ScaledObject,
 ) []*deploymentModels.Component {
 	lastEventWarnings := event.ConvertToEventWarnings(eventList)
-	var components []*deploymentModels.Component
+	components := make([]*deploymentModels.Component, 0, len(rd.Spec.Components)+len(rd.Spec.Jobs))
 	for _, component := range rd.Spec.Components {
 		components = append(components, buildComponent(&component, ra, rd, deploymentList, podList, hpaList, secretList, certs, certRequests, lastEventWarnings, tlsValidator, scaledObjects))
 	}
