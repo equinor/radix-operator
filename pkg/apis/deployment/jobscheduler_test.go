@@ -88,7 +88,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 			SchedulerPort: new(int32(8080)),
 		}
 
-		got, err := deploy.getDesiredJobSchedulerDeployment(jobComp)
+		got, err := deploy.getDesiredJobSchedulerDeployment(&jobComp)
 		require.NoError(t, err)
 
 		assert.Equal(t, "my-job", got.Name)
@@ -137,7 +137,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 			},
 		}
 
-		got, err := deploy.getDesiredJobSchedulerDeployment(jobComp)
+		got, err := deploy.getDesiredJobSchedulerDeployment(&jobComp)
 		require.NoError(t, err)
 		require.Len(t, got.Spec.Template.Spec.Containers, 1)
 		env := got.Spec.Template.Spec.Containers[0].Env
@@ -154,7 +154,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 			Identity: &radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: "client-id"}},
 		}
 
-		got, err := deploy.getDesiredJobSchedulerDeployment(jobComp)
+		got, err := deploy.getDesiredJobSchedulerDeployment(&jobComp)
 		require.NoError(t, err)
 		assert.NotContains(t, got.Spec.Template.Labels, "azure.workload.identity/use")
 		assert.Equal(t, defaults.RadixJobSchedulerServiceName, got.Spec.Template.Spec.ServiceAccountName)
@@ -163,7 +163,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 	t.Run("handles nil and zero SchedulerPort without panicking and keeps readyz probe", func(t *testing.T) {
 		for _, port := range []*int32{nil, new(int32(0))} {
 			jobComp := radixv1.RadixDeployJobComponent{Name: "my-job", SchedulerPort: port}
-			got, err := deploy.getDesiredJobSchedulerDeployment(jobComp)
+			got, err := deploy.getDesiredJobSchedulerDeployment(&jobComp)
 			require.NoError(t, err)
 			require.Len(t, got.Spec.Template.Spec.Containers, 1)
 			assert.Equal(t, []corev1.ContainerPort{{Name: "readyz", ContainerPort: 18081}}, got.Spec.Template.Spec.Containers[0].Ports)
@@ -178,7 +178,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 			Name:          "my-job",
 			SchedulerPort: new(int32(8080)),
 		}
-		require.NoError(t, deploy.createOrUpdateServiceForJobScheduler(context.Background(), jobComp))
+		require.NoError(t, deploy.createOrUpdateServiceForJobScheduler(context.Background(), &jobComp))
 
 		svc, err := kubeclient.CoreV1().Services(rd.Namespace).Get(context.Background(), "my-job", metav1.GetOptions{})
 		require.NoError(t, err)
@@ -190,7 +190,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 	t.Run("does not create service when SchedulerPort is nil or zero", func(t *testing.T) {
 		for _, port := range []*int32{nil, new(int32(0))} {
 			jobComp := radixv1.RadixDeployJobComponent{Name: "cron-only-job", SchedulerPort: port}
-			require.NoError(t, deploy.createOrUpdateServiceForJobScheduler(context.Background(), jobComp))
+			require.NoError(t, deploy.createOrUpdateServiceForJobScheduler(context.Background(), &jobComp))
 			_, err := kubeclient.CoreV1().Services(rd.Namespace).Get(context.Background(), "cron-only-job", metav1.GetOptions{})
 			assert.Error(t, err)
 		}
@@ -256,7 +256,7 @@ func TestGetCurrentAndDesiredJobAuxDeployment_MergesJobAuxTemplate(t *testing.T)
 		volumes := []corev1.Volume{{Name: "vol-1", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
 		mounts := []corev1.VolumeMount{{Name: "vol-1", MountPath: "/data"}}
 
-		current, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), jobComp, volumes, mounts)
+		current, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), &jobComp, volumes, mounts)
 		require.NoError(t, err)
 		assert.Nil(t, current)
 		require.NotNil(t, desired)
@@ -285,7 +285,7 @@ func TestGetCurrentAndDesiredJobAuxDeployment_MergesJobAuxTemplate(t *testing.T)
 			Identity: &radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: "client-id"}},
 		}
 
-		_, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), jobComp, nil, nil)
+		_, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), &jobComp, nil, nil)
 		require.NoError(t, err)
 		assert.Equal(t, utils.GetComponentServiceAccountName("my-job"), desired.Spec.Template.Spec.ServiceAccountName)
 		assert.Equal(t, new(false), desired.Spec.Template.Spec.AutomountServiceAccountToken)
@@ -293,7 +293,7 @@ func TestGetCurrentAndDesiredJobAuxDeployment_MergesJobAuxTemplate(t *testing.T)
 	})
 }
 
-func TestReconcileJobSchedulerComponent_ServiceMonitor(t *testing.T) {
+func TestSyncJob_ServiceMonitor(t *testing.T) {
 	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
 
 	rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
@@ -307,6 +307,13 @@ func TestReconcileJobSchedulerComponent_ServiceMonitor(t *testing.T) {
 				Base: corev1.PodTemplateSpec{
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{{Name: schedulerContainerName, Image: "scheduler:base"}},
+					},
+				},
+			},
+			JobAuxTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{Name: auxContainerName, Image: "aux:base"}},
 					},
 				},
 			},
@@ -326,7 +333,7 @@ func TestReconcileJobSchedulerComponent_ServiceMonitor(t *testing.T) {
 		},
 	}
 
-	require.NoError(t, deploy.reconcileJobSchedulerComponent(ctx, jobComp))
+	require.NoError(t, deploy.syncJob(ctx, &jobComp))
 
 	serviceMonitors := &monitoringv1.ServiceMonitorList{}
 	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
@@ -340,7 +347,7 @@ func TestReconcileJobSchedulerComponent_ServiceMonitor(t *testing.T) {
 
 	// Update monitoring config and verify existing ServiceMonitor is updated
 	jobComp.MonitoringConfig.Path = "/custom-metrics"
-	require.NoError(t, deploy.reconcileJobSchedulerComponent(ctx, jobComp))
+	require.NoError(t, deploy.syncJob(ctx, &jobComp))
 
 	serviceMonitors = &monitoringv1.ServiceMonitorList{}
 	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
@@ -349,7 +356,7 @@ func TestReconcileJobSchedulerComponent_ServiceMonitor(t *testing.T) {
 
 	// Disable monitoring and verify ServiceMonitor is deleted
 	jobComp.Monitoring = false
-	require.NoError(t, deploy.reconcileJobSchedulerComponent(ctx, jobComp))
+	require.NoError(t, deploy.syncJob(ctx, &jobComp))
 
 	serviceMonitors = &monitoringv1.ServiceMonitorList{}
 	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))

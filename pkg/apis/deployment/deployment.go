@@ -17,7 +17,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/volumemount"
 	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	"github.com/rs/zerolog/log"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -191,12 +190,8 @@ func (deploy *Deployment) syncDeployment(ctx context.Context) error {
 	}
 	for _, jobComponent := range deploy.radixDeployment.Spec.Jobs {
 		ctx := log.Ctx(ctx).With().Str("jobComponent", jobComponent.Name).Logger().WithContext(ctx)
-
-		if err := deploy.reconcileJobSchedulerComponent(ctx, jobComponent); err != nil {
-			errs = append(errs, fmt.Errorf("failed to reconcile job %s: %w", jobComponent.GetName(), err))
-		}
-		if err := deploy.reconcileJobAuxComponent(ctx, jobComponent); err != nil {
-			errs = append(errs, fmt.Errorf("failed to reconcile job aux component %s: %w", jobComponent.GetName(), err))
+		if err := deploy.syncJob(ctx, &jobComponent); err != nil {
+			errs = append(errs, fmt.Errorf("failed to sync job %s: %w", jobComponent.Name, err))
 		}
 	}
 	// If any error occurred when syncing of components
@@ -406,13 +401,8 @@ func (deploy *Deployment) syncComponent(ctx context.Context, component *v1.Radix
 	if err != nil {
 		return fmt.Errorf("failed to reconcile volumes: %w", err)
 	}
-	return deploy.syncDeploymentForRadixComponent(ctx, component, volumes, volumeMounts)
-}
 
-// syncDeploymentForRadixComponent syncs the Deployment and related resources of the component.
-// For a job scheduler, volumes and volumeMounts are set on the job-aux Deployment.
-func (deploy *Deployment) syncDeploymentForRadixComponent(ctx context.Context, component v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
-	err := deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, component)
+	err = deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, component)
 	if err != nil {
 		return err
 	}
@@ -457,6 +447,45 @@ func (deploy *Deployment) syncDeploymentForRadixComponent(ctx context.Context, c
 	}
 
 	if err := deploy.reconcileServiceMonitor(ctx, component); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+// syncJob reconciles shared job resources (volumes, configmaps, service account, service monitor)
+// as well as the job scheduler and job aux components.
+func (deploy *Deployment) syncJob(ctx context.Context, job *v1.RadixDeployJobComponent) error {
+	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, job)
+	if err != nil {
+		return fmt.Errorf("failed to reconcile volumes: %w", err)
+	}
+
+	if err := deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, job); err != nil {
+		return err
+	}
+
+	if err := deploy.createOrUpdateServiceAccount(ctx, job); err != nil {
+		return fmt.Errorf("failed to create service account: %w", err)
+	}
+
+	if err := deploy.createOrUpdateJobSchedulerDeployment(ctx, job); err != nil {
+		return fmt.Errorf("failed to create deployment: %w", err)
+	}
+
+	if err := deploy.createOrUpdateServiceForJobScheduler(ctx, job); err != nil {
+		return fmt.Errorf("failed to create service: %w", err)
+	}
+
+	if err := deploy.createOrUpdateJobAuxDeployment(ctx, job, volumes, volumeMounts); err != nil {
+		return err
+	}
+
+	if err := deploy.garbageCollectServiceAccountNoLongerInSpecForComponent(ctx, job); err != nil {
+		return fmt.Errorf("failed to garbage collect service account: %w", err)
+	}
+
+	if err := deploy.reconcileServiceMonitor(ctx, job); err != nil {
 		return err
 	}
 

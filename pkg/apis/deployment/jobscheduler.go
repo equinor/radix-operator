@@ -22,37 +22,7 @@ const (
 	schedulerContainerName = "scheduler"
 )
 
-func (deploy *Deployment) reconcileJobSchedulerComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent) error {
-	if err := deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, &jobComp); err != nil {
-		return err
-	}
-
-	// Create service account to be used by batch job, if nessecary
-	if err := deploy.createOrUpdateServiceAccount(ctx, &jobComp); err != nil {
-		return fmt.Errorf("failed to create service account: %w", err)
-	}
-
-	if err := deploy.createOrUpdateJobSchedulerDeployment(ctx, jobComp); err != nil {
-		return fmt.Errorf("failed to create deployment: %w", err)
-	}
-
-	if err := deploy.createOrUpdateServiceForJobScheduler(ctx, jobComp); err != nil {
-		return fmt.Errorf("failed to create service: %w", err)
-	}
-
-	// Delete service account for batch jobs if no longer defined in the spec
-	if err := deploy.garbageCollectServiceAccountNoLongerInSpecForComponent(ctx, &jobComp); err != nil {
-		return fmt.Errorf("failed to garbage collect service account: %w", err)
-	}
-
-	if err := deploy.reconcileServiceMonitor(ctx, &jobComp); err != nil {
-		return err
-	}
-
-	return nil
-}
-
-func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Context, component v1.RadixDeployJobComponent) error {
+func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Context, component *v1.RadixDeployJobComponent) error {
 	current, desired, err := deploy.getCurrentAndDesiredJobSchedulerDeployment(ctx, component)
 	if err != nil {
 		return err
@@ -61,7 +31,7 @@ func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Conte
 	return deploy.kubeutil.ApplyDeployment(ctx, deploy.radixDeployment.Namespace, current, desired)
 }
 
-func (deploy *Deployment) getCurrentAndDesiredJobSchedulerDeployment(ctx context.Context, component v1.RadixDeployJobComponent) (*appsv1.Deployment, *appsv1.Deployment, error) {
+func (deploy *Deployment) getCurrentAndDesiredJobSchedulerDeployment(ctx context.Context, component *v1.RadixDeployJobComponent) (*appsv1.Deployment, *appsv1.Deployment, error) {
 	currentDeployment, err := deploy.kubeutil.GetDeployment(ctx, deploy.radixDeployment.Namespace, component.GetName())
 	if err != nil && !kubeerrors.IsNotFound(err) {
 		return nil, nil, err
@@ -74,7 +44,7 @@ func (deploy *Deployment) getCurrentAndDesiredJobSchedulerDeployment(ctx context
 	return currentDeployment, desiredDeployment, nil
 }
 
-func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDeployJobComponent) (*appsv1.Deployment, error) {
+func (deploy *Deployment) getDesiredJobSchedulerDeployment(component *v1.RadixDeployJobComponent) (*appsv1.Deployment, error) {
 
 	var imagePullSecrets []corev1.LocalObjectReference
 	if deploy.cfg.Common.ExternalRegistryAuthSecret != "" {
@@ -121,7 +91,7 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 			radixlabels.ForApplicationName(deploy.registration.Name),
 			radixlabels.ForApplicationID(deploy.registration.Spec.AppID),
 			radixlabels.ForComponentName(component.Name),
-			radixlabels.ForCommitId(getDeployComponentCommitId(&component)),
+			radixlabels.ForCommitId(getDeployComponentCommitId(component)),
 			radixlabels.ForPodIsJobScheduler(),
 		),
 		Spec: corev1.PodSpec{
@@ -143,7 +113,7 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component v1.RadixDep
 
 	desiredDeployment := &appsv1.Deployment{
 		Name:            component.GetName(),
-		Labels:          deploy.getDeploymentLabels(&component),
+		Labels:          deploy.getDeploymentLabels(component),
 		Annotations:     annotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment),
 		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(deploy.radixDeployment)},
 		Spec: appsv1.DeploymentSpec{
@@ -194,7 +164,7 @@ func (deploy *Deployment) garbageCollectScheduledJobsNoLongerInSpec(ctx context.
 	return nil
 }
 
-func (deploy *Deployment) createOrUpdateServiceForJobScheduler(ctx context.Context, job v1.RadixDeployJobComponent) error {
+func (deploy *Deployment) createOrUpdateServiceForJobScheduler(ctx context.Context, job *v1.RadixDeployJobComponent) error {
 
 	if job.SchedulerPort == nil || *job.SchedulerPort == 0 {
 		return nil

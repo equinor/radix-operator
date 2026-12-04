@@ -12,27 +12,12 @@ import (
 	radixannotations "github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
-	"github.com/equinor/radix-operator/pkg/apis/volumemount"
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
-
-func (deploy *Deployment) reconcileJobAuxComponent(ctx context.Context, jobComp v1.RadixDeployJobComponent) error {
-
-	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, &jobComp)
-	if err != nil {
-		return fmt.Errorf("failed to reconcile volumes: %w", err)
-	}
-
-	if err := deploy.handleJobAuxDeployment(ctx, jobComp, volumes, volumeMounts); err != nil {
-		return err
-	}
-
-	return nil
-}
 
 func (deploy *Deployment) garbageCollectScheduledJobAuxDeploymentsNoLongerInSpec(ctx context.Context) error {
 	jobAuxDeployments, err := deploy.kubeutil.ListDeploymentsWithSelector(ctx, deploy.radixDeployment.GetNamespace(), radixlabels.IsJobAuxObjectSelector(kube.RadixJobTypeManagerAux).String())
@@ -57,7 +42,7 @@ func (deploy *Deployment) garbageCollectScheduledJobAuxDeploymentsNoLongerInSpec
 	return stderrors.Join(errs...)
 }
 
-func (deploy *Deployment) handleJobAuxDeployment(ctx context.Context, jobComp v1.RadixDeployJobComponent, volumes []corev1.Volume, mounts []corev1.VolumeMount) error {
+func (deploy *Deployment) createOrUpdateJobAuxDeployment(ctx context.Context, jobComp *v1.RadixDeployJobComponent, volumes []corev1.Volume, mounts []corev1.VolumeMount) error {
 
 	currentJobAuxDeployment, desiredJobAuxDeployment, err := deploy.getCurrentAndDesiredJobAuxDeployment(ctx, jobComp, volumes, mounts)
 	if err != nil {
@@ -76,7 +61,7 @@ func (deploy *Deployment) handleJobAuxDeployment(ctx context.Context, jobComp v1
 	return deploy.kubeutil.ApplyDeployment(ctx, deploy.radixDeployment.Namespace, currentJobAuxDeployment, desiredJobAuxDeployment)
 }
 
-func (deploy *Deployment) getCurrentAndDesiredJobAuxDeployment(ctx context.Context, jobComp v1.RadixDeployJobComponent, volumes []corev1.Volume, mounts []corev1.VolumeMount) (*appsv1.Deployment, *appsv1.Deployment, error) {
+func (deploy *Deployment) getCurrentAndDesiredJobAuxDeployment(ctx context.Context, jobComp *v1.RadixDeployJobComponent, volumes []corev1.Volume, mounts []corev1.VolumeMount) (*appsv1.Deployment, *appsv1.Deployment, error) {
 	jobAuxKubeDeploymentName := defaults.GetJobAuxKubeDeployName(jobComp.GetName())
 
 	var imagePullSecrets []corev1.LocalObjectReference
@@ -98,7 +83,7 @@ func (deploy *Deployment) getCurrentAndDesiredJobAuxDeployment(ctx context.Conte
 		),
 		Spec: corev1.PodSpec{
 			ImagePullSecrets:             imagePullSecrets,
-			ServiceAccountName:           GetComponentServiceAccountName(&jobComp),
+			ServiceAccountName:           GetComponentServiceAccountName(jobComp),
 			AutomountServiceAccountToken: new(false),
 			Volumes:                      volumes,
 			Containers: []corev1.Container{
