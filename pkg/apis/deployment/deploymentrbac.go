@@ -6,11 +6,10 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
-	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 )
 
-func configureRbacForRadixJobComponents(ctx context.Context, deploy *Deployment) error {
+func configureRbacForRadixJobSchedulers(ctx context.Context, deploy *Deployment) error {
 	namespace := deploy.radixDeployment.Namespace
 	appName := deploy.radixDeployment.Spec.AppName //nolint:staticcheck
 
@@ -27,8 +26,4 @@ func configureRbacForRadixJobComponents(ctx context.Context, deploy *Deployment)
 
 	envRoleBinding := kube.GetRolebindingToClusterRoleForSubjects(appName, defaults.RadixJobSchedulerRoleName, subjects)
 	return deploy.kubeutil.ApplyRoleBinding(ctx, namespace, envRoleBinding)
-}
-
-func hasJobComponent(rd *v1.RadixDeployment) bool {
-	return len(rd.Spec.Jobs) > 0
 }

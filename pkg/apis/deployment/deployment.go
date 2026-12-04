@@ -165,10 +165,6 @@ func (deploy *Deployment) syncDeployment(ctx context.Context) error {
 		return fmt.Errorf("failed to perform auxiliary resource garbage collection: %w", err)
 	}
 
-	if err := deploy.configureRbac(ctx); err != nil {
-		return fmt.Errorf("failed to configure rbac: %w", err)
-	}
-
 	if err := deploy.syncSecrets(ctx); err != nil {
 		return fmt.Errorf("failed to provision secrets: %w", err)
 	}
@@ -186,6 +182,12 @@ func (deploy *Deployment) syncDeployment(ctx context.Context) error {
 		ctx := log.Ctx(ctx).With().Str("component", component.Name).Logger().WithContext(ctx)
 		if err := deploy.syncComponent(ctx, &component); err != nil {
 			errs = append(errs, fmt.Errorf("failed to sync component %s: %w", component.Name, err))
+		}
+	}
+
+	if len(deploy.radixDeployment.Spec.Jobs) > 0 {
+		if err := configureRbacForRadixJobSchedulers(ctx, deploy); err != nil {
+			return err
 		}
 	}
 	for _, jobComponent := range deploy.radixDeployment.Spec.Jobs {
@@ -217,16 +219,6 @@ func (deploy *Deployment) syncAuxiliaryResources(ctx context.Context) error {
 			return err
 		}
 	}
-	return nil
-}
-
-func (deploy *Deployment) configureRbac(ctx context.Context) error {
-	if hasJobComponent(deploy.radixDeployment) {
-		if err := configureRbacForRadixJobComponents(ctx, deploy); err != nil {
-			return err
-		}
-	}
-
 	return nil
 }
 
