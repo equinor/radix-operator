@@ -447,6 +447,7 @@ func setupVolumeTestApp(t *testing.T, c client.Client, appName, container string
 				Name:         volumeTestComponentName,
 				Image:        volumeTestImage,
 				Runtime:      volumeTestRuntime(),
+				Resources:    volumeTestResurces(),
 				VolumeMounts: []v1.RadixVolumeMount{volumeTestVolumeMount(container)},
 			}},
 		},
@@ -485,9 +486,23 @@ func volumeTestComponent(volumeMounts []v1.RadixVolumeMount) v1.RadixDeployCompo
 		Image:        volumeTestImage,
 		Replicas:     new(1),
 		RunAsUser:    new(int64(101)),
+		Resources:    volumeTestResurces(),
 		Runtime:      volumeTestRuntime(),
 		Command:      volumeTestCommand(volumeMounts),
 		VolumeMounts: volumeMounts,
+	}
+}
+
+func volumeTestResurces() v1.ResourceRequirements {
+	return v1.ResourceRequirements{
+		Requests: v1.ResourceList{
+			"cpu":    "10m",
+			"memory": "10M",
+		},
+		Limits: v1.ResourceList{
+			"cpu":    "20m",
+			"memory": "20M",
+		},
 	}
 }
 
@@ -499,6 +514,7 @@ func volumeTestJobComponent(name, container string) v1.RadixDeployJobComponent {
 		Image:        volumeTestImage,
 		RunAsUser:    new(int64(101)),
 		Runtime:      volumeTestRuntime(),
+		Resources:    volumeTestResurces(),
 		Command:      volumeTestCommand(volumeMounts),
 		VolumeMounts: volumeMounts,
 	}
