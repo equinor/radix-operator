@@ -880,7 +880,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		expectedJobDeployments := getDeploymentsForRadixComponents(allDeployments.Items)
 		require.Equal(t, 1, len(expectedJobDeployments))
 		assert.Equal(t, new(true), expectedJobDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
-		assert.Equal(t, defaults.RadixJobSchedulerServiceName, expectedJobDeployments[0].Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, expectedJobDeployments[0].Spec.Template.Spec.ServiceAccountName)
 		expectedJobAuxDeployments := getDeploymentsForRadixJobAux(allDeployments.Items)
 		require.Equal(t, 1, len(expectedJobAuxDeployments))
 		assert.Equal(t, new(false), expectedJobAuxDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)

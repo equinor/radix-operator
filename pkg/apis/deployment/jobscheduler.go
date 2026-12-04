@@ -96,7 +96,7 @@ func (deploy *Deployment) getDesiredJobSchedulerDeployment(component *v1.RadixDe
 		),
 		Spec: corev1.PodSpec{
 			ImagePullSecrets:             imagePullSecrets,
-			ServiceAccountName:           defaults.RadixJobSchedulerServiceName,
+			ServiceAccountName:           defaults.RadixJobSchedulerServiceAccountName,
 			AutomountServiceAccountToken: new(true),
 			Containers: []corev1.Container{
 				{

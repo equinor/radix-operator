@@ -37,6 +37,6 @@ const (
 	// RadixJobSchedulerRoleName Name of the cluster role with RBAC for radix-job-scheduler service account
 	RadixJobSchedulerRoleName = "radix-job-scheduler"
 
-	// RadixJobSchedulerServiceName Name of the service account representing the Radix Job Scheduler
-	RadixJobSchedulerServiceName = "radix-job-scheduler"
+	// RadixJobSchedulerServiceAccountName Name of the service account representing the Radix Job Scheduler
+	RadixJobSchedulerServiceAccountName = "radix-job-scheduler"
 )

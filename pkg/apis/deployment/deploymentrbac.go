@@ -13,7 +13,7 @@ func configureRbacForRadixJobSchedulers(ctx context.Context, deploy *Deployment)
 	namespace := deploy.radixDeployment.Namespace
 	appName := deploy.radixDeployment.Spec.AppName //nolint:staticcheck
 
-	serviceAccount, err := deploy.kubeutil.CreateServiceAccount(ctx, namespace, defaults.RadixJobSchedulerServiceName)
+	serviceAccount, err := deploy.kubeutil.CreateServiceAccount(ctx, namespace, defaults.RadixJobSchedulerServiceAccountName)
 	if err != nil {
 		return fmt.Errorf("failed to create service account for radix job scheduler: %w", err)
 	}
