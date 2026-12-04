@@ -23,8 +23,8 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 
 	rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 	rd := &radixv1.RadixDeployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-rd", Namespace: "my-app-dev"},
-		Spec:       radixv1.RadixDeploymentSpec{Environment: "dev"},
+		Name: "my-rd", Namespace: "my-app-dev",
+		Spec: radixv1.RadixDeploymentSpec{Environment: "dev"},
 	}
 
 	cfg := config.Config{
@@ -58,11 +58,9 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 							Env:             []corev1.EnvVar{{Name: "READY_PORT", Value: "8081"}},
 							Ports:           []corev1.ContainerPort{{Name: "readyz", ContainerPort: 18081}},
 							ReadinessProbe: &corev1.Probe{
-								ProbeHandler: corev1.ProbeHandler{
-									HTTPGet: &corev1.HTTPGetAction{
-										Path: "/readyz",
-										Port: intstr.FromString("readyz"),
-									},
+								HTTPGet: &corev1.HTTPGetAction{
+									Path: "/readyz",
+									Port: intstr.FromString("readyz"),
 								},
 							},
 						}},
@@ -133,9 +131,9 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		jobComp := radixv1.RadixDeployJobComponent{
 			Name: "my-job",
 			EnvironmentVariables: radixv1.EnvVarsMap{
-				defaults.RadixRestartEnvironmentVariable:                                 "2026-12-03T12:00:00Z",
-				defaults.JobSchedulerHistoryLimit: "100",
-				"JOB_ONLY_VAR": "secret-or-job-value",
+				defaults.RadixRestartEnvironmentVariable: "2026-12-03T12:00:00Z",
+				defaults.JobSchedulerHistoryLimit:        "100",
+				"JOB_ONLY_VAR":                           "secret-or-job-value",
 			},
 		}
 
@@ -205,8 +203,8 @@ func TestGetCurrentAndDesiredJobAuxDeployment_MergesJobAuxTemplate(t *testing.T)
 
 	rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 	rd := &radixv1.RadixDeployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-rd", Namespace: "my-app-dev"},
-		Spec:       radixv1.RadixDeploymentSpec{Environment: "dev"},
+		Name: "my-rd", Namespace: "my-app-dev",
+		Spec: radixv1.RadixDeploymentSpec{Environment: "dev"},
 	}
 
 	cfg := config.Config{
@@ -256,7 +254,7 @@ func TestGetCurrentAndDesiredJobAuxDeployment_MergesJobAuxTemplate(t *testing.T)
 
 	t.Run("merges base, overlay and runtime fields", func(t *testing.T) {
 		jobComp := radixv1.RadixDeployJobComponent{Name: "my-job"}
-		volumes := []corev1.Volume{{Name: "vol-1", VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}}}}
+		volumes := []corev1.Volume{{Name: "vol-1", EmptyDir: &corev1.EmptyDirVolumeSource{}}}
 		mounts := []corev1.VolumeMount{{Name: "vol-1", MountPath: "/data"}}
 
 		current, desired, err := deploy.getCurrentAndDesiredJobAuxDeployment(context.Background(), &jobComp, volumes, mounts)
@@ -301,8 +299,8 @@ func TestSyncJob_ServiceMonitor(t *testing.T) {
 
 	rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 	rd := &radixv1.RadixDeployment{
-		ObjectMeta: metav1.ObjectMeta{Name: "my-rd", Namespace: "my-app-dev"},
-		Spec:       radixv1.RadixDeploymentSpec{Environment: "dev"},
+		Name: "my-rd", Namespace: "my-app-dev",
+		Spec: radixv1.RadixDeploymentSpec{Environment: "dev"},
 	}
 	cfg := config.Config{
 		Runtime: config.RuntimeConfig{
