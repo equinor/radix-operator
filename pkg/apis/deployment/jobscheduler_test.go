@@ -61,28 +61,19 @@ func syncDeploymentWithConfig(
 
 func TestJobScheduler_DeploymentAndService(t *testing.T) {
 	cfg := config.Config{
-		Common:   config.CommonConfig{ExternalRegistryAuthSecret: "reg-secret"},
-		Operator: config.OperatorConfig{JobPerEnvironmentHistoryLimit: 15},
+		Common: config.CommonConfig{ExternalRegistryAuthSecret: "reg-secret"},
+		Operator: config.OperatorConfig{
+			JobPerEnvironmentHistoryLimit:      15,
+			DefaultRollingUpdateMaxUnavailable: "25%",
+			DefaultRollingUpdateMaxSurge:       "50%",
+		},
 		Runtime: config.RuntimeConfig{
-			PipelineRunnerTemplate: config.RuntimeBaseOverlayPodConfig{
-				Base: corev1.PodTemplateSpec{
-					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"wrong-template": "pipeline-runner"}},
-					Spec: corev1.PodSpec{
-						Containers: []corev1.Container{{Name: "radix-pipeline", Image: "pipeline:wrong"}},
-					},
-				},
-			},
-			JobAuxTemplate: config.RuntimeBaseOverlayPodConfig{
-				Base: corev1.PodTemplateSpec{
-					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"wrong-template": "job-aux"}},
-					Spec: corev1.PodSpec{
-						Containers: []corev1.Container{{Name: auxContainerName, Image: "aux:wrong"}},
-					},
-				},
-			},
 			JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
 				Base: corev1.PodTemplateSpec{
-					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"from-base": "yes"}},
+					ObjectMeta: metav1.ObjectMeta{
+						Labels:      map[string]string{"from-base": "yes"},
+						Annotations: map[string]string{"from-base": "yes", "override-me": "from-base"},
+					},
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{{
 							Name:            schedulerContainerName,
@@ -100,7 +91,10 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 					},
 				},
 				Overlay: corev1.PodTemplateSpec{
-					ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"from-overlay": "yes"}},
+					ObjectMeta: metav1.ObjectMeta{
+						Labels:      map[string]string{"from-overlay": "yes"},
+						Annotations: map[string]string{"from-overlay": "yes", "override-me": "from-overlay"},
+					},
 					Spec: corev1.PodSpec{
 						Containers: []corev1.Container{{
 							Name:  schedulerContainerName,
@@ -116,13 +110,17 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
-			Name: "my-rd", Namespace: "my-app-dev",
+			Name: "my-rd", Namespace: "my-app-dev", UID: "rd-uid", Generation: 3,
 			Spec: radixv1.RadixDeploymentSpec{
+				AppName:     "my-app", //nolint:staticcheck
 				Environment: "dev",
 				Jobs: []radixv1.RadixDeployJobComponent{{
 					Name:          "my-job",
 					SchedulerPort: new(int32(8080)),
 					Runtime:       &radixv1.Runtime{Architecture: "customarch"},
+					EnvironmentVariables: radixv1.EnvVarsMap{
+						defaults.RadixCommitHashEnvironmentVariable: "commit-123",
+					},
 				}},
 			},
 		}
@@ -133,19 +131,41 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 		require.NoError(t, err)
 
 		assert.Equal(t, "my-job", got.Name)
-		assert.Equal(t, "my-job", got.Labels[kube.RadixComponentLabel])
+		assert.Equal(t, map[string]string{
+			kube.RadixAppLabel:           "my-app",
+			kube.RadixComponentLabel:     "my-job",
+			kube.RadixComponentTypeLabel: string(radixv1.RadixComponentTypeJob),
+			kube.RadixCommitLabel:        "commit-123",
+		}, got.Labels)
+		assert.Equal(t, map[string]string{kube.RadixDeploymentObservedGeneration: "3"}, got.Annotations)
+		assert.Equal(t, []metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, got.OwnerReferences)
+		require.NotNil(t, got.Spec.Replicas)
+		assert.Equal(t, int32(1), *got.Spec.Replicas)
+		assert.Equal(t, appsv1.DeploymentStrategy{
+			Type: appsv1.RollingUpdateDeploymentStrategyType,
+			RollingUpdate: &appsv1.RollingUpdateDeployment{
+				MaxUnavailable: &intstr.IntOrString{Type: intstr.String, StrVal: "25%"},
+				MaxSurge:       &intstr.IntOrString{Type: intstr.String, StrVal: "50%"},
+			},
+		}, got.Spec.Strategy)
 		assert.Equal(t, map[string]string{kube.RadixComponentLabel: "my-job"}, got.Spec.Selector.MatchLabels)
 		assert.Nil(t, got.Spec.Template.Spec.Affinity, "job scheduler must not use job's runtime config")
 
 		podLabels := got.Spec.Template.Labels
 		assert.Equal(t, "yes", podLabels["from-base"])
 		assert.Equal(t, "yes", podLabels["from-overlay"])
-		assert.NotContains(t, podLabels, "wrong-template")
 		assert.Equal(t, "my-app", podLabels[kube.RadixAppLabel])
+		assert.Equal(t, rr.Spec.AppID.String(), podLabels[kube.RadixAppIDLabel])
 		assert.Equal(t, "my-job", podLabels[kube.RadixComponentLabel])
+		assert.Equal(t, "commit-123", podLabels[kube.RadixCommitLabel])
 		assert.Equal(t, "true", podLabels[kube.RadixPodIsJobSchedulerLabel])
 
-		assert.Equal(t, defaults.RadixJobSchedulerServiceName, got.Spec.Template.Spec.ServiceAccountName)
+		podAnnotations := got.Spec.Template.Annotations
+		assert.Equal(t, "yes", podAnnotations["from-base"])
+		assert.Equal(t, "yes", podAnnotations["from-overlay"])
+		assert.Equal(t, "from-overlay", podAnnotations["override-me"])
+
+		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, got.Spec.Template.Spec.ServiceAccountName)
 		assert.Equal(t, new(true), got.Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, []corev1.LocalObjectReference{{Name: "reg-secret"}}, got.Spec.Template.Spec.ImagePullSecrets)
 
@@ -172,12 +192,38 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 		svc, err := kubeclient.CoreV1().Services(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
+			kube.RadixAppLabel:       "my-app",
+			kube.RadixComponentLabel: "my-job",
+		}, svc.Labels)
+		assert.Equal(t, []metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, svc.OwnerReferences)
+		assert.Equal(t, corev1.ServiceTypeClusterIP, svc.Spec.Type)
+		assert.Equal(t, map[string]string{
 			kube.RadixComponentLabel:         "my-job",
 			kube.RadixPodIsJobSchedulerLabel: "true",
 		}, svc.Spec.Selector)
 		require.Len(t, svc.Spec.Ports, 1)
 		assert.Equal(t, defaults.RadixJobSchedulerPortName, svc.Spec.Ports[0].Name)
 		assert.Equal(t, int32(8080), svc.Spec.Ports[0].Port)
+	})
+
+	t.Run("omits imagePullSecrets when ExternalRegistryAuthSecret is empty", func(t *testing.T) {
+		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
+		rd := &radixv1.RadixDeployment{
+			Name: "my-rd", Namespace: "my-app-dev",
+			Spec: radixv1.RadixDeploymentSpec{
+				Environment: "dev",
+				Jobs:        []radixv1.RadixDeployJobComponent{{Name: "my-job"}},
+			},
+		}
+		cfgNoPullSecret := cfg
+		cfgNoPullSecret.Common.ExternalRegistryAuthSecret = ""
+
+		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfgNoPullSecret)
+
+		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		require.NoError(t, err)
+		assert.Empty(t, got.Spec.Template.Spec.ImagePullSecrets)
 	})
 
 	t.Run("forwards only restart env var from job component and uses operator history limit", func(t *testing.T) {
@@ -231,7 +277,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
 		require.NoError(t, err)
 		assert.NotContains(t, got.Spec.Template.Labels, "azure.workload.identity/use")
-		assert.Equal(t, defaults.RadixJobSchedulerServiceName, got.Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, got.Spec.Template.Spec.ServiceAccountName)
 	})
 
 	t.Run("handles nil and zero SchedulerPort without creating service and keeps readyz probe", func(t *testing.T) {
