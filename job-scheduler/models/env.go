@@ -13,17 +13,17 @@ const defaultReadyPort = "18081"
 
 // Env instance variables
 type Env struct {
-	UseSwagger                                   bool
-	UseProfiler                                  bool
-	RadixComponentName                           string
-	RadixDeploymentName                          string
-	RadixDeploymentNamespace                     string
-	HistoryLimit int
-	RadixPort                                    *string
-	ReadyPort                                    string
-	LogLevel                                     string
-	RadixAppName                                 string
-	RadixEnvironmentName                         string
+	UseSwagger               bool
+	UseProfiler              bool
+	RadixComponentName       string
+	RadixDeploymentName      string
+	RadixDeploymentNamespace string
+	HistoryLimit             int
+	RadixPort                *string
+	ReadyPort                string
+	LogLevel                 string
+	RadixAppName             string
+	RadixEnvironmentName     string
 }
 
 // NewEnv Constructor
@@ -49,10 +49,10 @@ func NewEnv() *Env {
 		RadixDeploymentName:      radixDeployment,
 		RadixDeploymentNamespace: utils.GetEnvironmentNamespace(radixAppName, radixEnv),
 		UseSwagger:               useSwagger,
-		HistoryLimit: 10,
-		ReadyPort:   readyPort,
-		LogLevel:    logLevel,
-		UseProfiler: useProfiler,
+		HistoryLimit:             10,
+		ReadyPort:                readyPort,
+		LogLevel:                 logLevel,
+		UseProfiler:              useProfiler,
 	}
 	setHistoryLimit(jobHistoryLimit, &env)
 	return &env
