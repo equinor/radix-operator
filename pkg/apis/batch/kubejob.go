@@ -169,7 +169,6 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 		failurePolicy = operatorUtils.GetPodFailurePolicy(batchJob.FailurePolicy)
 	}
 
-	serviceAccountSpec := deployment.NewServiceAccountSpec(jobComponent)
 	volumes = s.appendPayloadSecretVolumes(batchJob, jobComponent, slices.Clone(volumes))
 
 	job := &batchv1.Job{
@@ -195,8 +194,8 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 					Affinity:                     operatorUtils.GetAffinityForBatchJob(ctx, node, nodeType, nodeArch),
 					Tolerations:                  operatorUtils.GetScheduledJobPodSpecTolerations(node, nodeType),
 					ActiveDeadlineSeconds:        timeLimitSeconds,
-					ServiceAccountName:           serviceAccountSpec.ServiceAccountName(),
-					AutomountServiceAccountToken: serviceAccountSpec.AutomountServiceAccountToken(),
+					ServiceAccountName:           deployment.GetComponentServiceAccountName(jobComponent),
+					AutomountServiceAccountToken: new(false),
 				},
 			},
 		},

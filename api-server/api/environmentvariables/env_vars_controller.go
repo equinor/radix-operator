@@ -7,6 +7,7 @@ import (
 	envvarsmodels "github.com/equinor/radix-operator/api-server/api/environmentvariables/models"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	"github.com/equinor/radix-operator/api-server/internal/controller"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/gorilla/mux"
 	"github.com/rs/zerolog/log"
 )
@@ -15,19 +16,16 @@ const rootPath = "/applications/{appName}"
 
 type envVarsController struct {
 	*controller.DefaultController
-	handlerFactory envVarsHandlerFactory
+	newHandler func(accounts.Accounts) EnvVarsHandler
 }
 
 // NewEnvVarsController Constructor
-func NewEnvVarsController() controller.Controller {
+func NewEnvVarsController(cfg config.Config) controller.Controller {
 	return &envVarsController{
-		handlerFactory: &defaultEnvVarsHandlerFactory{},
+		newHandler: func(acc accounts.Accounts) EnvVarsHandler {
+			return NewEnvVarsHandler(acc, cfg)
+		},
 	}
-}
-
-func (controller *envVarsController) withHandlerFactory(factory envVarsHandlerFactory) *envVarsController {
-	controller.handlerFactory = factory
-	return controller
 }
 
 // GetRoutes List the supported routes of this handler
@@ -90,7 +88,7 @@ func (controller *envVarsController) GetComponentEnvVars(accounts accounts.Accou
 	//     description: "Not found"
 	appName, envName, componentName := mux.Vars(r)["appName"], mux.Vars(r)["envName"], mux.Vars(r)["componentName"]
 
-	eh := controller.handlerFactory.createHandler(accounts)
+	eh := controller.newHandler(accounts)
 	envVars, err := eh.GetComponentEnvVars(r.Context(), appName, envName, componentName)
 
 	if err != nil {
@@ -165,7 +163,7 @@ func (controller *envVarsController) ChangeEnvVar(accounts accounts.Accounts, w 
 
 	log.Ctx(r.Context()).Debug().Msgf("Update %d environment variables for app: %s, env: %s, component: %s", len(envVarParameters), appName, envName, componentName)
 
-	envVarsHandler := controller.handlerFactory.createHandler(accounts)
+	envVarsHandler := controller.newHandler(accounts)
 
 	err := envVarsHandler.ChangeEnvVar(r.Context(), appName, envName, componentName, envVarParameters)
 	if err != nil {
