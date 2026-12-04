@@ -47,6 +47,8 @@ func main() {
 	env := models.NewEnv()
 	initLogger(env)
 
+	log.Info().Interface("config", env).Msg("Starting job scheduler")
+
 	kubeUtil := getKubeUtil()
 
 	radixDeployJobComponent, err := getRadixDeployJobComponentByName(ctx, kubeUtil, env)

@@ -344,6 +344,7 @@ func TestParse_HappyPath(t *testing.T) {
 			OrphanedEnvironmentsCleanupCron:     "0 0 * * *",
 			PipelineJobsHistoryLimit:            5,
 			PipelineJobsHistoryPeriodLimit:      720 * time.Hour,
+			JobPerEnvironmentHistoryLimit:       10,
 		},
 		Webhook: config.WebhookConfig{
 			LogLevel:                 "info",
@@ -580,6 +581,44 @@ func TestParse_DeploymentHistoryLimitValidation(t *testing.T) {
 		})
 	}
 
+}
+
+func TestParse_JobPerEnvironmentHistoryLimitValidation(t *testing.T) {
+	tests := map[string]struct {
+		mutateConfig  MutateConfigFunc
+		expectedError string
+	}{
+		"below 3 should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Operator.JobPerEnvironmentHistoryLimit = 2
+			},
+			expectedError: `failed to validate config: field "Operator.JobPerEnvironmentHistoryLimit" did not pass validation expression`,
+		},
+		"equal to 3 should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Operator.JobPerEnvironmentHistoryLimit = 3
+			},
+			expectedError: ``,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			configYaml := []byte(mutateConfig(t, test.mutateConfig))
+
+			var cfg config.Config
+			err := configcodec.Decode(configYaml, &cfg)
+
+			if test.expectedError == "" {
+				require.NoError(t, err)
+				return
+			} else {
+				require.Error(t, err)
+				assert.Empty(t, cfg)
+				assert.ErrorContains(t, err, test.expectedError)
+			}
+		})
+	}
 }
 func TestParse_OrphanedEnvironmentsValidation(t *testing.T) {
 	tests := map[string]struct {

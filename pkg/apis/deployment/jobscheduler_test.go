@@ -28,7 +28,8 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 	}
 
 	cfg := config.Config{
-		Common: config.CommonConfig{ExternalRegistryAuthSecret: "reg-secret"},
+		Common:   config.CommonConfig{ExternalRegistryAuthSecret: "reg-secret"},
+		Operator: config.OperatorConfig{JobPerEnvironmentHistoryLimit: 15},
 		Runtime: config.RuntimeConfig{
 			PipelineRunnerTemplate: config.RuntimeBaseOverlayPodConfig{
 				Base: corev1.PodTemplateSpec{
@@ -117,6 +118,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixComponentEnvironmentVariable, Value: "my-job"})
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixDeploymentEnvironmentVariable, Value: "my-rd"})
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.EnvironmentnameEnvironmentVariable, Value: "dev"})
+		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "15"})
 		assert.ElementsMatch(t, []corev1.ContainerPort{
 			{Name: "readyz", ContainerPort: 18081},
 			{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080},
@@ -127,7 +129,7 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		assert.Equal(t, intstr.FromString("readyz"), c.ReadinessProbe.HTTPGet.Port)
 	})
 
-	t.Run("forwards only scheduler-specific environment variables from job component", func(t *testing.T) {
+	t.Run("forwards only restart env var from job component and uses operator history limit", func(t *testing.T) {
 		jobComp := radixv1.RadixDeployJobComponent{
 			Name: "my-job",
 			EnvironmentVariables: radixv1.EnvVarsMap{
@@ -142,7 +144,8 @@ func TestGetDesiredJobSchedulerDeployment_MergesJobSchedulerTemplate(t *testing.
 		require.Len(t, got.Spec.Template.Spec.Containers, 1)
 		env := got.Spec.Template.Spec.Containers[0].Env
 		assert.Contains(t, env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: "2026-12-03T12:00:00Z"})
-		assert.Contains(t, env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "100"})
+		assert.Contains(t, env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "15"})
+		assert.NotContains(t, env, corev1.EnvVar{Name: defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, Value: "100"})
 		for _, e := range env {
 			assert.NotEqual(t, "JOB_ONLY_VAR", e.Name)
 		}

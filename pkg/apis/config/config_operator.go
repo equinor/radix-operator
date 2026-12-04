@@ -46,6 +46,8 @@ type OperatorConfig struct {
 
 	PipelineJobsHistoryLimit       int           `json:"pipelineJobsHistoryLimit" required:"true" validate:"self >= 3"`
 	PipelineJobsHistoryPeriodLimit time.Duration `json:"pipelineJobsHistoryPeriodLimit" required:"true" validate:"compareDuration(self, '24h') >= 0"`
+
+	JobPerEnvironmentHistoryLimit int `json:"jobPerEnvironmentHistoryLimit" required:"true" validate:"self >= 3"`
 }
 
 type PodSecurityStandardConfig struct {

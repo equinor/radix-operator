@@ -84,6 +84,7 @@ var testConfig = config.Config{
 		AzureKeyVaultTenantID:              "123456789",
 		KubernetesAPIPort:                  543,
 		DeploymentHistoryLimit:             10,
+		JobPerEnvironmentHistoryLimit:      10,
 	},
 	Runtime: config.RuntimeConfig{
 		JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
@@ -644,10 +645,11 @@ func TestObjectSynced_MultiJob_ContainsAllElements(t *testing.T) {
 				require.NotNil(t, jobContainer)
 				assert.Equal(t, "docker.io/radix-job-scheduler:main-latest", jobContainer.Image)
 				envVars := jobContainer.Env
-				assert.Len(t, envVars, 4, "number of environment variables was unexpected for job scheduler")
+				assert.Len(t, envVars, 5, "number of environment variables was unexpected for job scheduler")
 				assert.Equal(t, appName, getEnvVariableByName(defaults.RadixAppEnvironmentVariable, envVars, nil))
 				assert.Equal(t, jobName, getEnvVariableByName(defaults.RadixComponentEnvironmentVariable, envVars, nil))
 				assert.Equal(t, environment, getEnvVariableByName(defaults.EnvironmentnameEnvironmentVariable, envVars, nil))
+				assert.Equal(t, "10", getEnvVariableByName(defaults.RadixJobSchedulersPerEnvironmentHistoryLimitEnvironmentVariable, envVars, nil))
 
 				if jobsExist {
 					assert.Equal(t, "deploy-update", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))

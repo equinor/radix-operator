@@ -233,6 +233,7 @@ operator:
   orphanedEnvironmentsCleanupCron: "0 0 * * *"
   pipelineJobsHistoryLimit: 5
   pipelineJobsHistoryPeriodLimit: "720h"
+  jobPerEnvironmentHistoryLimit: 10
 
 webhook:
   logLevel: info

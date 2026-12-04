@@ -18,7 +18,7 @@ type Env struct {
 	RadixComponentName                           string
 	RadixDeploymentName                          string
 	RadixDeploymentNamespace                     string
-	RadixJobSchedulersPerEnvironmentHistoryLimit int
+	HistoryLimit int
 	RadixPort                                    *string
 	ReadyPort                                    string
 	LogLevel                                     string
@@ -49,7 +49,7 @@ func NewEnv() *Env {
 		RadixDeploymentName:      radixDeployment,
 		RadixDeploymentNamespace: utils.GetEnvironmentNamespace(radixAppName, radixEnv),
 		UseSwagger:               useSwagger,
-		RadixJobSchedulersPerEnvironmentHistoryLimit: 10,
+		HistoryLimit: 10,
 		ReadyPort:   readyPort,
 		LogLevel:    logLevel,
 		UseProfiler: useProfiler,
@@ -61,7 +61,7 @@ func NewEnv() *Env {
 func setHistoryLimit(radixJobSchedulersPerEnvironmentHistoryLimit string, env *Env) {
 	if len(radixJobSchedulersPerEnvironmentHistoryLimit) > 0 {
 		if historyLimit, err := strconv.Atoi(radixJobSchedulersPerEnvironmentHistoryLimit); err == nil && historyLimit > 0 {
-			env.RadixJobSchedulersPerEnvironmentHistoryLimit = historyLimit
+			env.HistoryLimit = historyLimit
 		}
 	}
 }
