@@ -76,6 +76,7 @@ config:
     orphanedEnvironmentsCleanupCron: "0 0 * * *"
     pipelineJobsHistoryLimit: 5
     pipelineJobsHistoryPeriodLimit: "720h"
+    jobPerEnvironmentHistoryLimit: 10
 
     podSecurityStandard:
       appNamespace:
@@ -108,14 +109,6 @@ config:
       defaultMemory: 500M
       defaultRequestMemory: 500M
       defaultRequestCPU: 100m
-
-    jobSchedulerImage:
-      repository: ghcr.io/equinor/radix/job-scheduler
-      tag: "" # Fallback to .Chart.AppVersion
-
-    jobSchedulerAuxImage:
-      repository: docker.io/bash
-      tag: "latest"
 
     gateway:
       name: ""
@@ -166,55 +159,61 @@ config:
       overlay: null
 
     # defaultArchitecture: amd64
-    # jobSchedulerTemplate: {}
-    # jobSchedulerAuxTemplate: {}
+    jobSchedulerTemplate:
+      base: null # Defaults to content in file ./files/job-scheduler-base.yaml
+      overlay: null
+
+    jobAuxTemplate:
+      base: null # Defaults to content in file ./files/job-aux-base.yaml
+      overlay: null
+
     # specialNodeTypes: {}
-      # gpu-nvidia-v1:
-      #   description: "Nvidia GPU node"
-      #   architecture: amd64
-      #   template:
-      #     spec:
-      #       nodeSelector:
-      #         nodetype: gpu-nvidia-v1
-      #   builderTemplate:
-      #     spec:
-      #       nodeSelector:
-      #         nodetype: gpu-nvidia-v1
+    # gpu-nvidia-v1:
+    #   description: "Nvidia GPU node"
+    #   architecture: amd64
+    #   template:
+    #     spec:
+    #       nodeSelector:
+    #         nodetype: gpu-nvidia-v1
+    #   builderTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         nodetype: gpu-nvidia-v1
     # architectures: {}
-      # amd64:
-      #   enabled: true
-      #   builderTemplate:
-      #     spec:
-      #       nodeSelector:
-      #         kubernetes.io/arch: amd64
-      #         kubernetes.io/os: linux
-      #   jobTemplate:
-      #     spec:
-      #       nodeSelector:
-      #         kubernetes.io/arch: amd64
-      #         kubernetes.io/os: linux
-      #   componentTemplate:
-      #     spec:
-      #       nodeSelector:
-      #         kubernetes.io/arch: amd64
-      #         kubernetes.io/os: linux
-      # arm64:
-      #   enabled: true
-      #   builderTemplate:
-      #     spec:
-      #       nodeSelector:
-      #         kubernetes.io/arch: arm64
-      #         kubernetes.io/os: linux
-      #   jobTemplate:
-      #     spec:
-      #       nodeSelector:
-      #         kubernetes.io/arch: arm64
-      #         kubernetes.io/os: linux
-      #   componentTemplate:
-      #     spec:
-      #       nodeSelector:
-      #         kubernetes.io/arch: arm64
-      #         kubernetes.io/os: linux
+    # amd64:
+    #   enabled: true
+    #   builderTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: amd64
+    #         kubernetes.io/os: linux
+    #   jobTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: amd64
+    #         kubernetes.io/os: linux
+    #   componentTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: amd64
+    #         kubernetes.io/os: linux
+    # arm64:
+    #   enabled: true
+    #   builderTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: arm64
+    #         kubernetes.io/os: linux
+    #   jobTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: arm64
+    #         kubernetes.io/os: linux
+    #   componentTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: arm64
+    #         kubernetes.io/os: linux
 
 replicaCount: 1
 

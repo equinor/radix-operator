@@ -1,0 +1,15 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixApplication
+metadata:
+  name: job-scheduler-test
+spec:
+  environments:
+    - name: dev
+  jobs:
+    - name: compute
+      image: docker.io/busybox:1.36
+      schedulerPort: 8000
+      payload:
+        path: /compute/payload
+      runtime:
+        architecture: "{{ARCH}}"

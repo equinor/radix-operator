@@ -180,8 +180,8 @@ func (deploy *Deployment) createOrUpdateListenerSetForExternalDns(ctx context.Co
 			ParentRef: gatewayapiv1.ParentGatewayReference{
 				Group:     new(gatewayapiv1.Group(gatewayapiv1.GroupName)),
 				Kind:      new(gatewayapiv1.Kind("Gateway")),
-				Name:      gatewayapiv1.ObjectName(deploy.config.Operator.Gateway.Name),
-				Namespace: new(gatewayapiv1.Namespace(deploy.config.Operator.Gateway.Namespace)),
+				Name:      gatewayapiv1.ObjectName(deploy.cfg.Operator.Gateway.Name),
+				Namespace: new(gatewayapiv1.Namespace(deploy.cfg.Operator.Gateway.Namespace)),
 			},
 			Listeners: []gatewayapiv1.ListenerEntry{{
 				Name:     gatewayapiv1.SectionName("https"),
@@ -324,19 +324,19 @@ func (deploy *Deployment) garbageCollectExternalDnsCertificate(ctx context.Conte
 }
 
 func (deploy *Deployment) createOrUpdateExternalDnsCertificate(ctx context.Context, externalDns radixv1.RadixDeployExternalDNS) error {
-	if len(deploy.config.Common.CertificateAutomation.Issuers) == 0 {
+	if len(deploy.cfg.Common.CertificateAutomation.Issuers) == 0 {
 		return fmt.Errorf("external DNS %s: list of issuers is empty in certificate automation config", externalDns.FQDN)
 	}
-	if externalDns.CertificateAutomation == nil && deploy.config.Common.CertificateAutomation.DefaultIssuer == "" {
+	if externalDns.CertificateAutomation == nil && deploy.cfg.Common.CertificateAutomation.DefaultIssuer == "" {
 		return fmt.Errorf("external DNS %s: issuer is not set and no default issuer is available in certificate automation config", externalDns.FQDN)
 	}
 
-	issuer := deploy.config.Common.CertificateAutomation.DefaultIssuer
+	issuer := deploy.cfg.Common.CertificateAutomation.DefaultIssuer
 	if externalDns.CertificateAutomation != nil {
 		issuer = externalDns.CertificateAutomation.Issuer
 	}
 
-	selectedIssuer, ok := deploy.config.Common.CertificateAutomation.Issuers[issuer]
+	selectedIssuer, ok := deploy.cfg.Common.CertificateAutomation.Issuers[issuer]
 	if !ok {
 		return fmt.Errorf("external DNS %s: selected issuer %q is not found in the list of issuers in certificate automation config", externalDns.FQDN, issuer)
 	}

@@ -191,6 +191,58 @@ func TestParse_HappyPath(t *testing.T) {
 					},
 				},
 			},
+			JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name:  "scheduler",
+								Image: "ghcr.io/equinor/radix/job-scheduler:latest",
+							},
+						},
+					},
+				},
+				Overlay: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						SecurityContext: &corev1.PodSecurityContext{
+							RunAsUser: new(int64(1000)),
+						},
+						Containers: []corev1.Container{
+							{
+								Name:  "scheduler",
+								Image: "ghcr.io/equinor/radix/job-scheduler:1.2.0",
+							},
+						},
+					},
+				},
+			},
+			JobAuxTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name:  "aux",
+								Image: "docker.io/bash:latest",
+							},
+						},
+					},
+				},
+				Overlay: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						SecurityContext: &corev1.PodSecurityContext{
+							RunAsUser: new(int64(1000)),
+						},
+						Containers: []corev1.Container{
+							{
+								Name:  "aux",
+								Image: "docker.io/bash:5.3.20-alpine3.24",
+							},
+						},
+					},
+				},
+			},
 		},
 		PipelineRunner: config.PipelineRunnerConfig{
 			ContainerRegistry:      "any.registry.com",
@@ -250,15 +302,6 @@ func TestParse_HappyPath(t *testing.T) {
 				DefaultRequestMemory: new(resource.MustParse("444M")),
 				DefaultRequestCPU:    new(resource.MustParse("111m")),
 			},
-
-			JobSchedulerImage: config.ContainerImage{
-				Repository: "ghcr.io/equinor/radix-job-scheduler",
-				Tag:        "v1.2.3",
-			},
-			JobSchedulerAuxImage: config.ContainerImage{
-				Repository: "docker.io/bash",
-				Tag:        "latest",
-			},
 			PodSecurityStandard: config.PodSecurityStandardConfig{
 				AppNamespace: config.PodSecurityStandardPolicyConfig{
 					Enforce: config.PodSecurityStandardModeConfig{
@@ -301,6 +344,7 @@ func TestParse_HappyPath(t *testing.T) {
 			OrphanedEnvironmentsCleanupCron:     "0 0 * * *",
 			PipelineJobsHistoryLimit:            5,
 			PipelineJobsHistoryPeriodLimit:      720 * time.Hour,
+			JobPerEnvironmentHistoryLimit:       10,
 		},
 		Webhook: config.WebhookConfig{
 			LogLevel:                 "info",
@@ -538,6 +582,44 @@ func TestParse_DeploymentHistoryLimitValidation(t *testing.T) {
 	}
 
 }
+
+func TestParse_JobPerEnvironmentHistoryLimitValidation(t *testing.T) {
+	tests := map[string]struct {
+		mutateConfig  MutateConfigFunc
+		expectedError string
+	}{
+		"below 3 should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Operator.JobPerEnvironmentHistoryLimit = 2
+			},
+			expectedError: `failed to validate config: field "Operator.JobPerEnvironmentHistoryLimit" did not pass validation expression`,
+		},
+		"equal to 3 should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Operator.JobPerEnvironmentHistoryLimit = 3
+			},
+			expectedError: ``,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			configYaml := []byte(mutateConfig(t, test.mutateConfig))
+
+			var cfg config.Config
+			err := configcodec.Decode(configYaml, &cfg)
+
+			if test.expectedError == "" {
+				require.NoError(t, err)
+				return
+			} else {
+				require.Error(t, err)
+				assert.Empty(t, cfg)
+				assert.ErrorContains(t, err, test.expectedError)
+			}
+		})
+	}
+}
 func TestParse_OrphanedEnvironmentsValidation(t *testing.T) {
 	tests := map[string]struct {
 		mutateConfig  MutateConfigFunc
@@ -689,13 +771,13 @@ func TestParse_CertificateAutomationDefaultIssuerValidation(t *testing.T) {
 
 func TestParse_RequiredStructMustNotBeZero(t *testing.T) {
 	configYaml := []byte(mutateConfig(t, func(cfg *config.Config) {
-		cfg.Operator.JobSchedulerImage = config.ContainerImage{}
+		cfg.Operator.AppNsLimitRange = config.LimitRangeConfig{}
 	}))
 	var cfg config.Config
 	err := configcodec.Decode(configYaml, &cfg)
 
 	require.Error(t, err)
-	assert.ErrorContains(t, err, `field "Operator.JobSchedulerImage" is required but not set`)
+	assert.ErrorContains(t, err, `field "Operator.AppNsLimitRange" is required but not set`)
 }
 
 func TestParse_FieldValidator(t *testing.T) {
@@ -705,15 +787,15 @@ func TestParse_FieldValidator(t *testing.T) {
 	}{
 		"repository is required": {
 			mutateConfig: func(cfg *config.Config) {
-				cfg.Operator.JobSchedulerImage.Repository = ""
+				cfg.PipelineRunner.GitCloneImage.Repository = ""
 			},
-			expectedError: `field "Operator.JobSchedulerImage" validation failed: repository is required`,
+			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: repository is required`,
 		},
 		"tag is required": {
 			mutateConfig: func(cfg *config.Config) {
-				cfg.Operator.JobSchedulerImage.Tag = ""
+				cfg.PipelineRunner.GitCloneImage.Tag = ""
 			},
-			expectedError: `field "Operator.JobSchedulerImage" validation failed: tag is required`,
+			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: tag is required`,
 		},
 	}
 

@@ -10,6 +10,7 @@ import (
 	envvarsmodels "github.com/equinor/radix-operator/api-server/api/environmentvariables/models"
 	controllertest "github.com/equinor/radix-operator/api-server/api/test"
 	authnmock "github.com/equinor/radix-operator/api-server/api/utils/token/mock"
+	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	config "github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -40,9 +41,9 @@ func setupTestWithMockHandler(t *testing.T, mockCtrl *gomock.Controller) (*commo
 	kubeclient, radixclient, kedaClient, dynamicClient, commonTestUtils, _, secretproviderclient, certClient := setupTest(t)
 
 	handler := NewMockEnvVarsHandler(mockCtrl)
-	handlerFactory := NewMockenvVarsHandlerFactory(mockCtrl)
-	handlerFactory.EXPECT().createHandler(gomock.Any()).Return(handler)
-	controller := (&envVarsController{}).withHandlerFactory(handlerFactory)
+	controller := &envVarsController{
+		newHandler: func(accounts.Accounts) EnvVarsHandler { return handler },
+	}
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
 	// controllerTestUtils is used for issuing HTTP request and processing responses

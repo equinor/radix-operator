@@ -1894,6 +1894,9 @@ spec:
                       maximum: 65535
                       minimum: 1024
                       type: integer
+                      x-kubernetes-validations:
+                      - message: port 18081 is reserved for job-scheduler health checks
+                        rule: self != 18081
                     secretRefs:
                       description: RadixSecretRefs defines secret vault
                       properties:
