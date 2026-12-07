@@ -1,0 +1,45 @@
+spec:
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  automountServiceAccountToken: true
+  containers:
+    - image: ghcr.io/equinor/radix/job-scheduler:{{ .Chart.AppVersion }}
+      imagePullPolicy: Always
+      name: scheduler
+      env:
+        - name: READY_PORT
+          value: "18081"
+      ports:
+        # Port 18081 is reserved for readiness checks in CRD
+        - containerPort: 18081
+          name: readyz
+      readinessProbe:
+        failureThreshold: 3
+        httpGet:
+          path: /readyz
+          port: readyz
+        initialDelaySeconds: 5
+        periodSeconds: 10
+        successThreshold: 1
+        timeoutSeconds: 1
+      resources:
+        limits:
+          memory: 500M
+        requests:
+          # max(rate(container_cpu_usage_seconds_total{image=~"ghcr.io/equinor/radix/job-scheduler:.+"}[$__rate_interval]))
+          cpu: 20m # 2.5m on average in c1
+
+          # max(container_memory_working_set_bytes{image=~"ghcr.io/equinor/radix/job-scheduler:.+"})
+          memory: 100M # 50M on average in c1
+      securityContext:
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop:
+            - ALL
+        privileged: false
+        readOnlyRootFilesystem: true
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault

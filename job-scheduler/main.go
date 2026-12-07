@@ -9,7 +9,6 @@ import (
 	_ "net/http/pprof"
 	"os"
 	"os/signal"
-	"sync"
 	"syscall"
 	"time"
 
@@ -40,11 +39,15 @@ const (
 )
 
 func main() {
+	parseFlagsFromArgs(initializeFlagSet())
+
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 	defer stop()
 
 	env := models.NewEnv()
 	initLogger(env)
+
+	log.Info().Interface("config", env).Msg("Starting job scheduler")
 
 	kubeUtil := getKubeUtil()
 
@@ -62,23 +65,71 @@ func main() {
 	defer radixBatchWatcher.Stop()
 
 	jobHandler := jobApi.New(kubeUtil, env, radixDeployJobComponent)
-	cs := cronserver.New(kubeUtil, env, radixDeployJobComponent, jobHandler)
 
 	g, gctx := errgroup.WithContext(ctx)
+	g.Go(func() error {
+		return runHTTPServer(gctx, "readiness", fmt.Sprintf(":%s", env.ReadyPort), newReadyHandler())
+	})
+	if env.UseProfiler {
+		g.Go(func() error {
+			return runHTTPServer(gctx, "profile", fmt.Sprintf(":%s", defaultProfilePort), nil)
+		})
+	}
 	if radixDeployJobComponent.Cron != nil && len(radixDeployJobComponent.Cron.Schedules) > 0 {
+		cs := cronserver.New(kubeUtil, env, radixDeployJobComponent, jobHandler)
 		g.Go(func() error {
 			return cs.Start(gctx)
 		})
 	}
 	if radixDeployJobComponent.SchedulerPort != nil && *radixDeployJobComponent.SchedulerPort > 0 {
+		apiHandler := router.NewServer(env, getControllers(jobHandler, kubeUtil, env, radixDeployJobComponent)...)
 		g.Go(func() error {
-			runApiServer(gctx, jobHandler, kubeUtil, env, radixDeployJobComponent)
-			return nil
+			return runHTTPServer(gctx, "api", fmt.Sprintf(":%d", *radixDeployJobComponent.SchedulerPort), apiHandler)
 		})
 	}
 
 	if err := g.Wait(); err != nil {
 		log.Fatal().Err(err).Msg("server group exited with error")
+	}
+}
+
+func newReadyHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/readyz", func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte("ok"))
+	})
+	return mux
+}
+
+func runHTTPServer(ctx context.Context, name, addr string, handler http.Handler) error {
+	srv := &http.Server{
+		Addr:        addr,
+		Handler:     handler,
+		BaseContext: func(_ net.Listener) context.Context { return ctx },
+	}
+
+	errCh := make(chan error, 1)
+	go func() {
+		log.Info().Msgf("Starting %s server on address %s", name, srv.Addr)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			errCh <- fmt.Errorf("%s server failed on %s: %w", name, srv.Addr, err)
+			return
+		}
+		errCh <- nil
+	}()
+
+	select {
+	case err := <-errCh:
+		return err
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		log.Info().Msgf("Shutting down %s server on address %s", name, srv.Addr)
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			log.Warn().Err(err).Msgf("shutdown of %s server on address %s returned an error", name, srv.Addr)
+		}
+		return <-errCh
 	}
 }
 
@@ -96,41 +147,6 @@ func initLogger(env *models.Env) {
 	zerolog.SetGlobalLevel(logLevel)
 	log.Logger = log.Output(zerolog.ConsoleWriter{Out: os.Stderr, TimeFormat: time.RFC3339})
 	zerolog.DefaultContextLogger = &log.Logger
-}
-
-func runApiServer(ctx context.Context, jobHandler jobApi.JobHandler, kubeUtil *kube.Kube, env *models.Env, radixDeployJobComponent *radixv1.RadixDeployJobComponent) {
-	fs := initializeFlagSet()
-	parseFlagsFromArgs(fs)
-
-	var servers []*http.Server
-	if env.UseProfiler {
-		log.Info().Msgf("Initializing a profile server on a port %s", defaultProfilePort)
-		servers = append(servers, &http.Server{Addr: fmt.Sprintf(":%s", defaultProfilePort)})
-	}
-	apiServer := &http.Server{
-		Addr:        fmt.Sprintf(":%d", *radixDeployJobComponent.SchedulerPort),
-		Handler:     router.NewServer(env, getControllers(jobHandler, kubeUtil, env, radixDeployJobComponent)...),
-		BaseContext: func(_ net.Listener) context.Context { return ctx },
-	}
-	servers = append(servers, apiServer)
-
-	startServers(servers...)
-
-	<-ctx.Done()
-	shutdownServersGracefulOnSignal(servers...)
-}
-
-func startServers(servers ...*http.Server) {
-	for _, srv := range servers {
-		go func() {
-			log.Debug().Msgf("Starting a server on address %s", srv.Addr)
-			if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-				log.Fatal().Err(err).Msgf("Unable to start server on address %s", srv.Addr)
-				return
-			}
-			log.Info().Msgf("Started a server on address %s", srv.Addr)
-		}()
-	}
 }
 
 func getKubeUtil() *kube.Kube {
@@ -169,21 +185,6 @@ func parseFlagsFromArgs(fs *pflag.FlagSet) {
 		fs.Usage()
 		os.Exit(2)
 	}
-}
-
-func shutdownServersGracefulOnSignal(servers ...*http.Server) {
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	var wg sync.WaitGroup
-	for _, srv := range servers {
-		wg.Go(func() {
-			log.Info().Msgf("Shutting down server on address %s", srv.Addr)
-			if err := srv.Shutdown(shutdownCtx); err != nil {
-				log.Warn().Err(err).Msgf("shutdown of server on address %s returned an error", srv.Addr)
-			}
-		})
-	}
-	wg.Wait()
 }
 
 func getRadixDeployJobComponentByName(ctx context.Context, kube *kube.Kube, env *models.Env) (*radixv1.RadixDeployJobComponent, error) {

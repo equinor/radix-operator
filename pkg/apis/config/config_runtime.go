@@ -9,8 +9,8 @@ type RuntimeConfig struct {
 	DefaultArchitecture string                      `json:"defaultArchitecture" required:"true" validate:"self in config.runtime.architectures && !config.runtime.architectures[self].disabled"`
 	NodeTypes           map[string]NodeTypeConfig   `json:"nodeTypes"`
 
-	// JobSchedulerTemplate       corev1.PodTemplateSpec      `json:"jobSchedulerTemplate"`
-	// JobSchedulerAuxTemplate    corev1.PodTemplateSpec      `json:"jobSchedulerAuxTemplate"`
+	JobSchedulerTemplate       RuntimeBaseOverlayPodConfig `json:"jobSchedulerTemplate"`
+	JobAuxTemplate             RuntimeBaseOverlayPodConfig `json:"jobAuxTemplate"`
 	PipelineRunnerTemplate     RuntimeBaseOverlayPodConfig `json:"pipelineRunnerTemplate"`
 	PipelineBuilderTemplate    RuntimeBaseOverlayPodConfig `json:"pipelineBuilderTemplate"`
 	Oauth2ProxyTemplate        RuntimeBaseOverlayPodConfig `json:"oauth2ProxyTemplate"`

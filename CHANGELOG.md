@@ -2,7 +2,63 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.133.3](https://github.com/equinor/radix-operator/compare/v1.133.2..v1.133.3) - 2026-11-10
+## [1.134.4](https://github.com/equinor/radix-operator/compare/v1.134.3..v1.134.4) - 2026-12-04
+
+### 🐛 Bug Fixes
+
+- *(pipeline)* Include sub-pipeline failure reason details (#2099) - ([8e915b5](https://github.com/equinor/radix-operator/commit/8e915b5082543866a85b55c9cfd0f7508bf25229)) by @nilsgstrabo in [#2099](https://github.com/equinor/radix-operator/pull/2099)
+
+- Wait for sub-pipeline service account before creating PipelineRun (#2097) - ([b4bb8e5](https://github.com/equinor/radix-operator/commit/b4bb8e53794b5775a5fb99166c8bc177e02d086c)) by @ingeknudsen in [#2097](https://github.com/equinor/radix-operator/pull/2097)
+
+
+## [1.134.3](https://github.com/equinor/radix-operator/compare/v1.134.2..v1.134.3) - 2026-12-01
+
+### 🐛 Bug Fixes
+
+- *(pipeline)* Update radixconfig change detection logic to perform a dry-run apply to get default values or values set by mutating webhooks (#2089) - ([2727f13](https://github.com/equinor/radix-operator/commit/2727f13b3ae222e145464fbbd43f4c5958bfe453)) by @nilsgstrabo in [#2089](https://github.com/equinor/radix-operator/pull/2089)
+
+- *(pipeline)* Improve handling of sub-pipeline completion status (#2105) - ([464c1aa](https://github.com/equinor/radix-operator/commit/464c1aa88ee8df50680d8180a093939e925f76d8)) by @nilsgstrabo in [#2105](https://github.com/equinor/radix-operator/pull/2105)
+
+- Update auxiliary resource deployment status descriptions and enums (#2091) - ([7973f36](https://github.com/equinor/radix-operator/commit/7973f36a094b12f465c2aef81e501db653f3fef6)) by @ingeknudsen in [#2091](https://github.com/equinor/radix-operator/pull/2091)
+
+- Refactor reconciliation of storage for RadixBatch and RadixDeployments (#2038) - ([e5d6cd0](https://github.com/equinor/radix-operator/commit/e5d6cd0d43321bed8183fd09ff0fcd935ce2641d)) by @Richard87 in [#2038](https://github.com/equinor/radix-operator/pull/2038)
+
+
+## [1.134.2](https://github.com/equinor/radix-operator/compare/v1.134.1..v1.134.2) - 2026-11-26
+
+### 🐛 Bug Fixes
+
+- *(pipeline)* Detect changes to dockerfile outside src, and support absolute path in dockerfileName (#2083) - ([31b01a9](https://github.com/equinor/radix-operator/commit/31b01a91b8da9f1d03dfe5728c4ac4232546aeb7)) by @nilsgstrabo in [#2083](https://github.com/equinor/radix-operator/pull/2083)
+
+- Retain pod statuses when a running pod is deleted from a batch job (#2065) - ([bad9c73](https://github.com/equinor/radix-operator/commit/bad9c7396bb517f26be30541eab96248c35170fd)) by @ingeknudsen in [#2065](https://github.com/equinor/radix-operator/pull/2065)
+
+
+## [1.134.1](https://github.com/equinor/radix-operator/compare/v1.134.0..v1.134.1) - 2026-11-25
+
+### 🐛 Bug Fixes
+
+- Default credentials handling in OAuth2 (#2078) - ([796aad9](https://github.com/equinor/radix-operator/commit/796aad96a5273f3eb3c8536e04e279da21444e8b)) by @Richard87 in [#2078](https://github.com/equinor/radix-operator/pull/2078)
+
+- Get last updated time for azure key vault secrets (#2075) - ([3c38d08](https://github.com/equinor/radix-operator/commit/3c38d084c85481ff297cab232478d24d84f35bc3)) by @nilsgstrabo in [#2075](https://github.com/equinor/radix-operator/pull/2075)
+
+
+## [1.134.0](https://github.com/equinor/radix-operator/compare/v1.133.3..v1.134.0) - 2026-11-19
+
+### 🚀 Features
+
+- *(easy-auth)* Support sidecars and extra volume mounts in helm chart - ([d7d2631](https://github.com/equinor/radix-operator/commit/d7d26315ca3cbae87918e79a459443849e5216b3)) by @Richard87 in [#2070](https://github.com/equinor/radix-operator/pull/2070)
+
+- Radix EasyAuth (#2045) - ([5b08aeb](https://github.com/equinor/radix-operator/commit/5b08aeb3a11d2c351bbdb68d471147156a87d09e)) by @Richard87 in [#2045](https://github.com/equinor/radix-operator/pull/2045)
+
+
+### 🐛 Bug Fixes
+
+- *(easyauth)* Add dex servicemonitor (#2073) - ([eae35f3](https://github.com/equinor/radix-operator/commit/eae35f3bc8817f09c3a84655076c63ffd9c173b1)) by @Richard87 in [#2073](https://github.com/equinor/radix-operator/pull/2073)
+
+- Enforce application administrator access for environment creation (#2047) - ([5706865](https://github.com/equinor/radix-operator/commit/57068655f1d39aa1c789f5dd88d7ea4a9a6007ce)) by @ingeknudsen in [#2047](https://github.com/equinor/radix-operator/pull/2047)
+
+
+## [1.133.3](https://github.com/equinor/radix-operator/compare/v1.133.2..v1.133.3) - 2026-11-11
 
 ### 🐛 Bug Fixes
 

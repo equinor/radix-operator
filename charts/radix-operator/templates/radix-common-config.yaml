@@ -29,9 +29,6 @@ data:
     {{- $chartValues := dict
       "operator" (dict
         "metricsPort" (include "radix-operator.metricsPort" . | int)
-        "jobSchedulerImage" (dict
-          "tag" (.Values.config.operator.jobSchedulerImage.tag | default .Chart.AppVersion)
-        )
       )
       "webhook" (dict
         "port" (include "radix-webhook.port" . | int)
@@ -55,6 +52,12 @@ data:
         )
         "pipelineRunnerTemplate" (dict
           "base" (.Values.config.runtime.pipelineRunnerTemplate.base | default (tpl (.Files.Get "files/pipeline-runner-base.yaml") . | fromYaml))
+        )
+        "jobSchedulerTemplate" (dict
+          "base" (.Values.config.runtime.jobSchedulerTemplate.base | default (tpl (.Files.Get "files/job-scheduler-base.yaml") . | fromYaml))
+        )
+        "jobAuxTemplate" (dict
+          "base" (.Values.config.runtime.jobAuxTemplate.base | default (tpl (.Files.Get "files/job-aux-base.yaml") . | fromYaml))
         )
         "pipelineBuilderTemplate" (dict
           "base" (.Values.config.runtime.pipelineBuilderTemplate.base | default (tpl (.Files.Get "files/pipeline-builder-base.yaml") . | fromYaml))

@@ -85,6 +85,42 @@ func TestGetOAuth2AuthenticationForComponent(t *testing.T) {
 	}
 }
 
+func TestGetRadixComponentsForEnv_OAuth2Credentials(t *testing.T) {
+	const env = "dev"
+	testCases := []struct {
+		name     string
+		comp     radixv1.CredentialsType
+		env      *radixv1.OAuth2
+		expected radixv1.CredentialsType
+	}{
+		{name: "defaults to secret when not set", expected: radixv1.Secret},
+		{name: "component workload identity is kept when not set in environment", comp: radixv1.AzureWorkloadIdentity, env: &radixv1.OAuth2{Scope: "openid"}, expected: radixv1.AzureWorkloadIdentity},
+		{name: "environment overrides component credentials", comp: radixv1.AzureWorkloadIdentity, env: &radixv1.OAuth2{Credentials: radixv1.Secret}, expected: radixv1.Secret},
+		{name: "environment sets workload identity", env: &radixv1.OAuth2{Credentials: radixv1.AzureWorkloadIdentity}, expected: radixv1.AzureWorkloadIdentity},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			envConfig := utils.AnEnvironmentConfig().WithEnvironment(env)
+			if testCase.env != nil {
+				envConfig = envConfig.WithAuthentication(&radixv1.Authentication{OAuth2: testCase.env})
+			}
+			ra := utils.ARadixApplication().
+				WithComponents(
+					utils.NewApplicationComponentBuilder().
+						WithName("comp").
+						WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{ClientID: "1234", Credentials: testCase.comp}}).
+						WithEnvironmentConfigs(envConfig)).
+				BuildRA()
+
+			deployComponents, err := GetRadixComponentsForEnv(context.Background(), ra, nil, env, make(pipeline.DeployComponentImages), make(radixv1.EnvVarsMap), nil, "digicert")
+			require.NoError(t, err)
+			require.Len(t, deployComponents, 1)
+			assert.Equal(t, testCase.expected, deployComponents[0].GetAuthentication().GetOAuth2().Credentials)
+		})
+	}
+}
+
 func TestGetRadixComponentsForEnv_PublicPort_OldPublic(t *testing.T) {
 	// New publicPort does not exist, old public does not exist
 	componentName := "comp"
@@ -1323,96 +1359,6 @@ func Test_GetRadixComponents_VolumeMounts(t *testing.T) {
 				{Name: "vol-common-override", Path: "env1"},
 				{Name: "vol-comp", Path: "comp3"},
 				{Name: "vol-env", Path: "env2"},
-			},
-		},
-		"Deprecated: Storage": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", Storage: "comp1"},
-				{Name: "vol-common-override", Storage: "comp2"},
-				{Name: "vol-comp", Storage: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", Storage: "env1"},
-				{Name: "vol-env", Storage: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", Storage: "comp1"},
-				{Name: "vol-common-override", Storage: "env1"},
-				{Name: "vol-comp", Storage: "comp3"},
-				{Name: "vol-env", Storage: "env2"},
-			},
-		},
-		"Deprecated: UID": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", UID: "comp1"},
-				{Name: "vol-common-override", UID: "comp2"},
-				{Name: "vol-comp", UID: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", UID: "env1"},
-				{Name: "vol-env", UID: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", UID: "comp1"},
-				{Name: "vol-common-override", UID: "env1"},
-				{Name: "vol-comp", UID: "comp3"},
-				{Name: "vol-env", UID: "env2"},
-			},
-		},
-		"Deprecated: GID": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", GID: "comp1"},
-				{Name: "vol-common-override", GID: "comp2"},
-				{Name: "vol-comp", GID: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", GID: "env1"},
-				{Name: "vol-env", GID: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", GID: "comp1"},
-				{Name: "vol-common-override", GID: "env1"},
-				{Name: "vol-comp", GID: "comp3"},
-				{Name: "vol-env", GID: "env2"},
-			},
-		},
-		"Deprecated: RequestsStorage": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", RequestsStorage: resource.MustParse("1G")},
-				{Name: "vol-common-override", RequestsStorage: resource.MustParse("2G")},
-				{Name: "vol-comp", RequestsStorage: resource.MustParse("3G")},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", RequestsStorage: resource.MustParse("1M")},
-				{Name: "vol-env", RequestsStorage: resource.MustParse("2M")},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", RequestsStorage: resource.MustParse("1G")},
-				{Name: "vol-common-override", RequestsStorage: resource.MustParse("1M")},
-				{Name: "vol-comp", RequestsStorage: resource.MustParse("3G")},
-				{Name: "vol-env", RequestsStorage: resource.MustParse("2M")},
-			},
-		},
-		"Deprecated: AccessMode": {
-			componentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", AccessMode: "comp1"},
-				{Name: "vol-common-override", AccessMode: "comp2"},
-				{Name: "vol-comp", AccessMode: "comp3"},
-			},
-			environmentVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override"},
-				{Name: "vol-common-override", AccessMode: "env1"},
-				{Name: "vol-env", AccessMode: "env2"},
-			},
-			expectedVolumeMounts: []radixv1.RadixVolumeMount{
-				{Name: "vol-common-no-override", AccessMode: "comp1"},
-				{Name: "vol-common-override", AccessMode: "env1"},
-				{Name: "vol-comp", AccessMode: "comp3"},
-				{Name: "vol-env", AccessMode: "env2"},
 			},
 		},
 		"Blobfuse2: nil handling": {

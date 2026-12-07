@@ -599,6 +599,7 @@ type RadixDeployJobComponent struct {
 	// +optional
 	// +kubebuilder:validation:Minimum=1024
 	// +kubebuilder:validation:Maximum=65535
+	// +kubebuilder:validation:XValidation:rule="self != 18081",message="port 18081 is reserved for job-scheduler health checks"
 	SchedulerPort *int32 `json:"schedulerPort,omitempty"`
 
 	// +optional

@@ -4,14 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"maps"
 	"path/filepath"
-	"reflect"
 	"strings"
 
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal"
+	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/radixconfig"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
@@ -86,41 +85,22 @@ func (step *ApplyConfigStepImplementation) Run(ctx context.Context, pipelineInfo
 }
 
 func (step *ApplyConfigStepImplementation) applyRadixApplication(ctx context.Context, pipelineInfo *model.PipelineInfo) error {
-	ra := pipelineInfo.RadixApplication
-	namespace := operatorutils.GetAppNamespace(ra.GetName())
 
-	existingRA, err := step.GetRadixClient().RadixV1().RadixApplications(namespace).Get(ctx, ra.Name, metav1.GetOptions{})
+	mutatedRA, operation, err := radixconfig.ApplyRadixApplication(ctx, step.GetRadixClient(), pipelineInfo.RadixApplication, false)
 	if err != nil {
-		if kubeerrors.IsNotFound(err) {
-			mutatedRA, err := step.GetRadixClient().RadixV1().RadixApplications(namespace).Create(ctx, ra, metav1.CreateOptions{})
-			if err != nil {
-				return fmt.Errorf("failed to create radix application: %w", err)
-			}
-
-			pipelineInfo.RadixApplication = mutatedRA
-			log.Ctx(ctx).Info().Msgf("RadixApplication %s created", ra.Name)
-			return nil
-		}
-		return fmt.Errorf("failed to get radix application: %w", err)
-	}
-
-	log.Ctx(ctx).Debug().Msgf("RadixApplication %s exists in namespace %s", ra.Name, namespace)
-	// Annotations are compared since they can change admission webhook behavior (e.g. radix-easyauth)
-	if reflect.DeepEqual(ra.Spec, existingRA.Spec) && maps.Equal(ra.GetAnnotations(), existingRA.GetAnnotations()) {
-		log.Ctx(ctx).Info().Msgf("No changes to RadixApplication %s in namespace %s", ra.Name, namespace)
-		return nil
-	}
-
-	// Update RA if different
-	log.Ctx(ctx).Debug().Msgf("RadixApplication %s in namespace %s has changed, updating now", ra.Name, namespace)
-	// For an update, ResourceVersion of the new object must be the same with the old object
-	ra.SetResourceVersion(existingRA.GetResourceVersion())
-	mutatedRA, err := step.GetRadixClient().RadixV1().RadixApplications(namespace).Update(ctx, ra, metav1.UpdateOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to update existing radix application: %w", err)
+		return fmt.Errorf("failed to apply RadixApplication: %w", err)
 	}
 	pipelineInfo.RadixApplication = mutatedRA
-	log.Ctx(ctx).Info().Msgf("RadixApplication %s updated in namespace %s", ra.Name, namespace)
+
+	switch operation {
+	case radixconfig.ApplyRadixApplicationOperationResultCreated:
+		log.Ctx(ctx).Info().Msgf("RadixApplication %s created", pipelineInfo.RadixApplication.GetName())
+	case radixconfig.ApplyRadixApplicationOperationResultUpdated:
+		log.Ctx(ctx).Info().Msgf("RadixApplication %s updated", pipelineInfo.RadixApplication.GetName())
+	case radixconfig.ApplyRadixApplicationOperationResultUnchanged:
+		log.Ctx(ctx).Info().Msgf("RadixApplication %s unchanged", pipelineInfo.RadixApplication.GetName())
+	}
+
 	return nil
 }
 
@@ -145,10 +125,13 @@ func (step *ApplyConfigStepImplementation) setBuildSecret(pipelineInfo *model.Pi
 func (step *ApplyConfigStepImplementation) setBuildAndDeployImages(ctx context.Context, pipelineInfo *model.PipelineInfo) error {
 	componentImageSourceMap, err := step.getEnvironmentComponentImageSource(ctx, pipelineInfo)
 	if err != nil {
-		return err
+		return fmt.Errorf("failed to resolve component image sources: %w", err)
 	}
 
-	setPipelineBuildComponentImages(pipelineInfo, componentImageSourceMap)
+	if err := setPipelineBuildComponentImages(pipelineInfo, componentImageSourceMap); err != nil {
+		return fmt.Errorf("failed to resolve build component images: %w", err)
+	}
+
 	setPipelineDeployEnvironmentComponentImages(pipelineInfo, componentImageSourceMap)
 
 	if pipelineInfo.IsPipelineType(radixv1.BuildDeploy) {
@@ -346,15 +329,17 @@ func getCurrentlyDeployedComponent(radixDeployment *radixv1.RadixDeployment, com
 }
 
 // Get component build information used by build job
-func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, componentImageSourceMap environmentComponentImageSourceMap) {
+func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, componentImageSourceMap environmentComponentImageSourceMap) error {
 	pipelineInfo.BuildComponentImages = make(pipeline.EnvironmentBuildComponentImages)
+
 	for envName := range componentImageSourceMap {
 		var buildComponentImages []pipeline.BuildComponentImage
-		for imageSourceIndex := 0; imageSourceIndex < len(componentImageSourceMap[envName]); imageSourceIndex++ {
-			imageSource := componentImageSourceMap[envName][imageSourceIndex]
+
+		for imageSourceIndex, imageSource := range componentImageSourceMap[envName] {
 			if imageSource.ImageSource != fromBuild {
 				continue
 			}
+
 			componentName := strings.ToLower(imageSource.ComponentName)
 			envNameForName := getLengthLimitedName(envName)
 			imageName := fmt.Sprintf("%s-%s", envNameForName, componentName)
@@ -364,11 +349,16 @@ func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, component
 			imagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, imageTag)
 			clusterTypeImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterType, imageTag))
 			clusterNameImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterName, imageTag))
+			buildContext := getBuildContext(pipelineInfo.GetGitWorkspace(), imageSource.Source)
+			dockerfile, err := getDockerfileRelativeToSourceContext(imageSource.Source)
+			if err != nil {
+				return fmt.Errorf("failed to build relative dockerfile for component %s in environment %s: %w", componentName, envName, err)
+			}
 			buildComponentImages = append(buildComponentImages, pipeline.BuildComponentImage{
 				ComponentName:        componentName,
 				EnvName:              envName,
-				Context:              getContext(pipelineInfo.GetGitWorkspace(), imageSource.Source.Folder),
-				Dockerfile:           getDockerfileName(imageSource.Source.DockefileName),
+				Context:              buildContext,
+				Dockerfile:           dockerfile,
 				ImageName:            imageName,
 				ImagePath:            imagePath,
 				ClusterTypeImagePath: clusterTypeImagePath,
@@ -377,10 +367,13 @@ func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, component
 			})
 			componentImageSourceMap[envName][imageSourceIndex].Image = imagePath
 		}
+
 		if len(buildComponentImages) > 0 {
 			pipelineInfo.BuildComponentImages[envName] = buildComponentImages
 		}
 	}
+
+	return nil
 }
 
 func getLengthLimitedName(name string) string {
@@ -479,16 +472,19 @@ func mustBuildComponentForEnvironment(ctx context.Context, targetEnvironment mod
 	}, nil
 }
 
-func getDockerfileName(name string) string {
-	if name == "" {
-		return "Dockerfile"
-	}
-	return name
+func getBuildContext(workspace string, source radixv1.ComponentSource) string {
+	sourceRoot := filepath.Join("/", source.Folder)
+	return fmt.Sprintf("%s/", filepath.Join(workspace, sourceRoot))
 }
 
-func getContext(workspace, sourceFolder string) string {
-	sourceRoot := filepath.Join("/", sourceFolder)
-	return fmt.Sprintf("%s/", filepath.Join(workspace, sourceRoot))
+func getDockerfileRelativeToSourceContext(source radixv1.ComponentSource) (string, error) {
+	sourceRoot := filepath.Join("/", source.Folder)
+
+	dockerfileName := source.DockerfileName
+	if !filepath.IsAbs(source.DockerfileName) {
+		dockerfileName = filepath.Join(sourceRoot, source.DockerfileName)
+	}
+	return filepath.Rel(sourceRoot, dockerfileName)
 }
 
 func getCommonComponents(ra *radixv1.RadixApplication) []radixv1.RadixCommonComponent {

@@ -192,7 +192,7 @@ func getControllers(config config.Config, kubeUtil utils.KubeUtil) ([]controller
 		deployments.NewDeploymentController(),
 		jobs.NewJobController(),
 		environments.NewEnvironmentController(environments.NewEnvironmentHandlerFactory()),
-		environmentvariables.NewEnvVarsController(),
+		environmentvariables.NewEnvVarsController(config),
 		privateimagehubs.NewPrivateImageHubController(),
 		buildsecrets.NewBuildSecretsController(),
 		buildstatus.NewBuildStatusController(buildStatus),
