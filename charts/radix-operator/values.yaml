@@ -147,8 +147,13 @@ config:
       # Must expose port 6379!
       base: null # Defaults to content in file ./files/oauth2-session-store-base.yaml
       overlay: null
+    componentTemplate:
+      base: null # Defaults to content in file ./files/component-base.yaml
+      overlay: null
+    jobTemplate:
+      base: null # Defaults to content in file ./files/job-base.yaml
+      overlay: null
 
-    # defaultArchitecture: amd64
     # jobSchedulerTemplate: {}
     # jobSchedulerAuxTemplate: {}
     # specialNodeTypes: {}
