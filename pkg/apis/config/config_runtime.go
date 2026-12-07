@@ -5,14 +5,16 @@ import (
 )
 
 type RuntimeConfig struct {
+	DefaultArchitecture string                      `json:"defaultArchitecture" validate:"self in config.runtime.architectures"`
 	Architectures       map[string]ArchitectureSpec `json:"architectures"`
-	DefaultArchitecture string                      `json:"defaultArchitecture" required:"true" validate:"self in config.runtime.architectures && !config.runtime.architectures[self].disabled"`
 	NodeTypes           map[string]NodeTypeConfig   `json:"nodeTypes"`
 
 	JobSchedulerTemplate       RuntimeBaseOverlayPodConfig `json:"jobSchedulerTemplate"`
 	JobAuxTemplate             RuntimeBaseOverlayPodConfig `json:"jobAuxTemplate"`
 	PipelineRunnerTemplate     RuntimeBaseOverlayPodConfig `json:"pipelineRunnerTemplate"`
 	PipelineBuilderTemplate    RuntimeBaseOverlayPodConfig `json:"pipelineBuilderTemplate"`
+	ComponentTemplate          RuntimeBaseOverlayPodConfig `json:"componentTemplate"`
+	JobTemplate                RuntimeBaseOverlayPodConfig `json:"jobTemplate"`
 	Oauth2ProxyTemplate        RuntimeBaseOverlayPodConfig `json:"oauth2ProxyTemplate"`
 	Oauth2SessionStoreTemplate RuntimeBaseOverlayPodConfig `json:"oauth2SessionStoreTemplate"`
 }
@@ -23,17 +25,14 @@ type RuntimeBaseOverlayPodConfig struct {
 }
 
 type NodeTypeConfig struct {
-	Disabled        bool                   `json:"disabled"`
-	Description     string                 `json:"description"`
-	Architecture    string                 `json:"architecture" required:"true"`
-	BuilderTemplate corev1.PodTemplateSpec `json:"builderTemplate"`
-	// JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
-	// ComponentTemplate corev1.PodTemplateSpec `json:"componentTemplate"`
+	Description       string                 `json:"description"`
+	Architecture      string                 `json:"architecture" required:"true" validate:"self in config.runtime.architectures"`
+	ComponentTemplate corev1.PodTemplateSpec `json:"componentTemplate"`
+	JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
 }
 
 type ArchitectureSpec struct {
-	Disabled        bool                   `json:"disabled"`
-	BuilderTemplate corev1.PodTemplateSpec `json:"builderTemplate"`
-	// JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
-	// ComponentTemplate corev1.PodTemplateSpec `json:"componentTemplate"`
+	BuilderTemplate   corev1.PodTemplateSpec `json:"builderTemplate"`
+	ComponentTemplate corev1.PodTemplateSpec `json:"componentTemplate"`
+	JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
 }

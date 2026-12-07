@@ -93,7 +93,6 @@ func TestParse_HappyPath(t *testing.T) {
 			DefaultArchitecture: "amd64",
 			Architectures: map[string]config.ArchitectureSpec{
 				"amd64": {
-					Disabled: false,
 					BuilderTemplate: corev1.PodTemplateSpec{
 						Spec: corev1.PodSpec{
 							NodeSelector: map[string]string{
@@ -104,7 +103,6 @@ func TestParse_HappyPath(t *testing.T) {
 					},
 				},
 				"arm64": {
-					Disabled: true,
 					BuilderTemplate: corev1.PodTemplateSpec{
 						Spec: corev1.PodSpec{
 							NodeSelector: map[string]string{
@@ -117,43 +115,16 @@ func TestParse_HappyPath(t *testing.T) {
 			},
 			NodeTypes: map[string]config.NodeTypeConfig{
 				"gpu-nvidia-v1": {
-					Disabled:     false,
 					Description:  "Nvidia GPU node 1",
 					Architecture: "amd64",
-					BuilderTemplate: corev1.PodTemplateSpec{
-						Spec: corev1.PodSpec{
-							NodeSelector: map[string]string{
-								"kubernetes.io/arch": "amd64",
-								"kubernetes.io/os":   "linux",
-							},
-						},
-					},
 				},
 				"gpu-nvidia-v0": {
-					Disabled:     true,
 					Description:  "Nvidia GPU node 0",
 					Architecture: "arm64",
-					BuilderTemplate: corev1.PodTemplateSpec{
-						Spec: corev1.PodSpec{
-							NodeSelector: map[string]string{
-								"kubernetes.io/arch": "arm64",
-								"kubernetes.io/os":   "linux",
-							},
-						},
-					},
 				},
 				"memory-v1": {
-					Disabled:     true,
 					Description:  "Memory node 1",
 					Architecture: "armv7",
-					BuilderTemplate: corev1.PodTemplateSpec{
-						Spec: corev1.PodSpec{
-							NodeSelector: map[string]string{
-								"kubernetes.io/arch": "armv7",
-								"kubernetes.io/os":   "linux",
-							},
-						},
-					},
 				},
 			},
 			Oauth2SessionStoreTemplate: config.RuntimeBaseOverlayPodConfig{
@@ -286,30 +257,57 @@ func TestParse_HappyPath(t *testing.T) {
 					},
 				},
 			},
-		},
-		PipelineRunner: config.PipelineRunnerConfig{
-			ContainerRegistry:      "any.registry.com",
-			CacheContainerRegistry: "app.registry.com",
-			Builder: config.BuilderConfig{
-				Resources: config.Resources{
-					Limits: config.ResourceRequirements{
-						Memory: resource.MustParse("500M"),
-						CPU:    resource.MustParse("2000m"),
-					},
-					Requests: config.ResourceRequirements{
-						Memory: resource.MustParse("500M"),
-						CPU:    resource.MustParse("200m"),
+			ComponentTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name:  "component",
+								Image: "docker.io/bash:latest",
+							},
+						},
 					},
 				},
-				Image: config.ContainerImage{
-					Repository: "ghcr.io/equinor/radix/buildkit-builder",
-					Tag:        "v3.4.5",
+				Overlay: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						SecurityContext: &corev1.PodSecurityContext{
+							RunAsUser: new(int64(1000)),
+						},
+						Containers: []corev1.Container{
+							{
+								Name:  "component",
+								Image: "docker.io/bash:5.3.20-alpine3.24",
+							},
+						},
+					},
 				},
-				SeccompProfileLocalhostProfile: "anyseccomp.json",
 			},
-			GitCloneImage: config.ContainerImage{
-				Repository: "ghcr.io/equinor/radix-git-clone",
-				Tag:        "v1.0.0",
+			JobTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name:  "job",
+								Image: "docker.io/job:latest",
+							},
+						},
+					},
+				},
+				Overlay: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						SecurityContext: &corev1.PodSecurityContext{
+							RunAsUser: new(int64(1000)),
+						},
+						Containers: []corev1.Container{
+							{
+								Name:  "job",
+								Image: "docker.io/job:5.3.20-alpine3.24",
+							},
+						},
+					},
+				},
 			},
 			PipelineBuilderTemplate: config.RuntimeBaseOverlayPodConfig{
 				Base: corev1.PodTemplateSpec{
@@ -342,6 +340,7 @@ func TestParse_HappyPath(t *testing.T) {
 			ContainerRegistry:      "any.registry.com",
 			CacheContainerRegistry: "app.registry.com",
 		},
+
 		Operator: config.OperatorConfig{
 			MetricsPort:                       9000,
 			LogLevel:                          "info",
@@ -732,79 +731,6 @@ func TestParse_OrphanedEnvironmentsValidation(t *testing.T) {
 
 }
 
-// func TestParse_RuntimeDefaultArchitectureValidation(t *testing.T) {
-// 	tests := map[string]struct {
-// 		mutateConfig  MutateConfigFunc
-// 		expectedError string
-// 	}{
-// 		"enabled architecture should pass": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "amd64"
-// 			},
-// 		},
-// 		"disabled architecture should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "arm64"
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" did not pass validation expression`,
-// 		},
-// 		"architecture enabled alongside the default should pass": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				arm64 := cfg.Runtime.Architectures["arm64"]
-// 				arm64.Enabled = true
-// 				cfg.Runtime.Architectures["arm64"] = arm64
-// 				cfg.Runtime.DefaultArchitecture = "arm64"
-// 			},
-// 		},
-// 		"architecture not defined as a key should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "s390x"
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" did not pass validation expression`,
-// 		},
-// 		"architecture matching a node type name should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "gpu-nvidia-v1"
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" did not pass validation expression`,
-// 		},
-// 		"missing default architecture should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = ""
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" is required but not set`,
-// 		},
-// 		"empty architectures should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
-// 			},
-// 			expectedError: `field "Runtime.Architectures" did not pass validation expression`,
-// 		},
-// 		"omitted architectures should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.Architectures = nil
-// 			},
-// 			expectedError: `field "Runtime.Architectures" did not pass validation expression`,
-// 		},
-// 	}
-
-// 	for name, test := range tests {
-// 		t.Run(name, func(t *testing.T) {
-// 			configYaml := []byte(mutateConfig(t, test.mutateConfig))
-
-// 			var cfg config.Config
-// 			err := configcodec.Decode(configYaml, &cfg)
-// 			if test.expectedError == "" {
-// 				require.NoError(t, err)
-// 				return
-// 			}
-
-//				require.Error(t, err)
-//				assert.ErrorContains(t, err, test.expectedError)
-//				assert.Empty(t, cfg)
-//			})
-//		}
-//	}
 func TestParse_CertificateAutomationDefaultIssuerValidation(t *testing.T) {
 	tests := map[string]struct {
 		mutateConfig  MutateConfigFunc
@@ -858,17 +784,11 @@ func TestParse_FieldValidator(t *testing.T) {
 		mutateConfig  MutateConfigFunc
 		expectedError string
 	}{
-		"repository is required": {
+		"deployment history limit must be at least 3": {
 			mutateConfig: func(cfg *config.Config) {
-				cfg.PipelineRunner.GitCloneImage.Repository = ""
+				cfg.Operator.DeploymentHistoryLimit = 2
 			},
-			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: repository is required`,
-		},
-		"tag is required": {
-			mutateConfig: func(cfg *config.Config) {
-				cfg.PipelineRunner.GitCloneImage.Tag = ""
-			},
-			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: tag is required`,
+			expectedError: `failed to validate config: field "Operator.DeploymentHistoryLimit" did not pass validation expression`,
 		},
 	}
 

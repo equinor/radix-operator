@@ -161,7 +161,34 @@ runtime:
         containers:
           - name: aux
             image: docker.io/bash:5.3.20-alpine3.24
-            
+  componentTemplate:
+    base:
+      spec:
+        containers:
+          - name: component
+            image: docker.io/bash:latest
+    overlay:
+      spec:
+        automountServiceAccountToken: false
+        securityContext:
+          runAsUser: 1000
+        containers:
+          - name: component
+            image: docker.io/bash:5.3.20-alpine3.24
+  jobTemplate:
+    base:
+      spec:
+        containers:
+          - name: job
+            image: docker.io/job:latest
+    overlay:
+      spec:
+        automountServiceAccountToken: false
+        securityContext:
+          runAsUser: 1000
+        containers:
+          - name: job
+            image: docker.io/job:5.3.20-alpine3.24
   # specialNodeTypes:
   #   gpu-nvidia-v1:
   #     description: "Nvidia GPU node"
