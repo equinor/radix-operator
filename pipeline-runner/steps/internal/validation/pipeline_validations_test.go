@@ -9,100 +9,129 @@ import (
 	pipelinev1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
 )
 
-func taskRefPipelineTask(name, taskRefName string) pipelinev1.PipelineTask {
-	return pipelinev1.PipelineTask{Name: name, TaskRef: &pipelinev1.TaskRef{Name: taskRefName}}
-}
-
-func taskSpecPipelineTask(name string) pipelinev1.PipelineTask {
-	return pipelinev1.PipelineTask{
-		Name: name,
-		TaskSpec: &pipelinev1.EmbeddedTask{
-			Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}},
-		},
-	}
-}
-
 func TestValidatePipeline(t *testing.T) {
-	specs := []struct {
-		name          string
-		tasks         []pipelinev1.PipelineTask
-		finally       []pipelinev1.PipelineTask
-		expectedError string
+	specs := map[string]struct {
+		tasks           []pipelinev1.PipelineTask
+		finally         []pipelinev1.PipelineTask
+		expectedError   string
+		expectedErrorIs error
 	}{
-		{
-			name:  "task with taskRef is valid",
-			tasks: []pipelinev1.PipelineTask{taskRefPipelineTask("task1", "hello")},
+		"task with a taskRef name is accepted": {
+			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 		},
-		{
-			name:          "task with a non-hoisted inline taskSpec is rejected",
-			tasks:         []pipelinev1.PipelineTask{taskSpecPipelineTask("task1")},
+		"task with an inline taskSpec that was not hoisted is rejected": {
+			tasks: []pipelinev1.PipelineTask{{
+				Name:     "task1",
+				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
+			}},
 			expectedError: "invalid task #1 task1: each Task within a Pipeline must have a valid name and a taskRef",
 		},
-		{
-			name:    "finally with inline taskSpec is valid",
-			tasks:   []pipelinev1.PipelineTask{taskRefPipelineTask("task1", "hello")},
-			finally: []pipelinev1.PipelineTask{taskSpecPipelineTask("finally1")},
+		"finally task with an inline taskSpec is accepted": {
+			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			finally: []pipelinev1.PipelineTask{{
+				Name:     "finally1",
+				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
+			}},
 		},
-		{
-			name:    "finally with taskRef is valid",
-			tasks:   []pipelinev1.PipelineTask{taskRefPipelineTask("task1", "hello")},
-			finally: []pipelinev1.PipelineTask{taskRefPipelineTask("finally1", "hello")},
+		"finally task with a taskRef is accepted": {
+			tasks:   []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			finally: []pipelinev1.PipelineTask{{Name: "finally1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 		},
-		{
-			name:          "no tasks",
+		"pipeline without tasks is rejected": {
 			expectedError: "missing tasks in the pipeline",
 		},
-		{
-			name:          "task with neither taskRef nor taskSpec",
+		"task with neither taskRef nor taskSpec is rejected": {
 			tasks:         []pipelinev1.PipelineTask{{Name: "task1"}},
 			expectedError: "invalid task #1 task1: each Task within a Pipeline must have a valid name and a taskRef",
 		},
-		{
-			name:          "task without a name",
-			tasks:         []pipelinev1.PipelineTask{taskRefPipelineTask("", "hello")},
+		"task without a name is rejected": {
+			tasks:         []pipelinev1.PipelineTask{{TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 			expectedError: "each Task within a Pipeline must have a valid name and a taskRef",
 		},
-		{
-			name:          "finally with neither taskRef nor taskSpec",
-			tasks:         []pipelinev1.PipelineTask{taskRefPipelineTask("task1", "hello")},
+		"finally task with neither taskRef nor taskSpec is rejected": {
+			tasks:         []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 			finally:       []pipelinev1.PipelineTask{{Name: "finally1"}},
 			expectedError: "invalid finally task #1 'finally1'",
 		},
-		{
-			name: "task with both taskRef and taskSpec",
+		"task with both taskRef and taskSpec is rejected": {
 			tasks: []pipelinev1.PipelineTask{{
 				Name:     "task1",
 				TaskRef:  &pipelinev1.TaskRef{Name: "hello"},
-				TaskSpec: taskSpecPipelineTask("task1").TaskSpec,
+				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
 			}},
 			expectedError: "must have either a taskRef or a taskSpec, not both",
 		},
-		{
-			name:  "finally with both taskRef and taskSpec",
-			tasks: []pipelinev1.PipelineTask{taskRefPipelineTask("task1", "hello")},
+		"finally task with both taskRef and taskSpec is rejected": {
+			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 			finally: []pipelinev1.PipelineTask{{
 				Name:     "finally1",
 				TaskRef:  &pipelinev1.TaskRef{Name: "hello"},
-				TaskSpec: taskSpecPipelineTask("finally1").TaskSpec,
+				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
 			}},
 			expectedError: "must have either a taskRef or a taskSpec, not both",
 		},
+		"taskRef with kind Task is accepted": {
+			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Kind: pipelinev1.NamespacedTaskKind}}},
+		},
+		"taskRef with a resolver is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Resolver: "git"}}},
+			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		},
+		"finally task with a taskRef resolver is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			finally:         []pipelinev1.PipelineTask{{Name: "finally1", TaskRef: &pipelinev1.TaskRef{Resolver: "git"}}},
+			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		},
+		"taskRef with both a name and a resolver is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Resolver: "http"}}},
+			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		},
+		"taskRef with resolver params is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Params: pipelinev1.Params{{Name: "url"}}}}},
+			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		},
+		"taskRef with a custom kind is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Kind: "Custom"}}},
+			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		},
+		"taskRef with an apiVersion is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", APIVersion: "example.com/v1"}}},
+			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		},
+		"taskRef without a name is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{}}},
+			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		},
+		"task with a pipelineRef is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", PipelineRef: &pipelinev1.PipelineRef{Name: "other"}}},
+			expectedErrorIs: validation.ErrPipelineInPipelineNotAllowed,
+		},
+		"finally task with a pipelineSpec is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			finally:         []pipelinev1.PipelineTask{{Name: "finally1", PipelineSpec: &pipelinev1.PipelineSpec{}}},
+			expectedErrorIs: validation.ErrPipelineInPipelineNotAllowed,
+		},
 	}
 
-	for _, spec := range specs {
-		t.Run(spec.name, func(t *testing.T) {
+	for name, spec := range specs {
+		t.Run(name, func(t *testing.T) {
 			pipeline := pipelinev1.Pipeline{
 				Spec: pipelinev1.PipelineSpec{Tasks: spec.tasks, Finally: spec.finally},
 			}
 
 			err := validation.ValidatePipeline(&pipeline)
 
-			if spec.expectedError == "" {
+			if spec.expectedError == "" && spec.expectedErrorIs == nil {
 				require.NoError(t, err)
 				return
 			}
 			require.Error(t, err)
-			assert.Contains(t, err.Error(), spec.expectedError)
+			if spec.expectedError != "" {
+				assert.Contains(t, err.Error(), spec.expectedError)
+			}
+			if spec.expectedErrorIs != nil {
+				assert.ErrorIs(t, err, spec.expectedErrorIs)
+			}
 		})
 	}
 }

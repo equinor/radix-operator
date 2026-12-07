@@ -235,7 +235,8 @@ func (step *RunPipelinesStepImplementation) buildPipelineRunPodTemplate(pipeline
 	return &pod.Template{
 		ImagePullSecrets: imagePullSecrets,
 		SecurityContext: &corev1.PodSecurityContext{
-			RunAsNonRoot: new(true),
+			RunAsNonRoot:   new(true),
+			SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 		},
 		NodeSelector: map[string]string{
 			corev1.LabelArchStable: "amd64",

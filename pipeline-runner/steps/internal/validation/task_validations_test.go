@@ -13,157 +13,108 @@ import (
 	v1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
-type Spec struct {
-	name           string
-	task           pipelinev1.Task
-	expectedErrors []error
-}
-
 func TestValidateTask(t *testing.T) {
-	specs := []Spec{
-		{
-			name: "invalid task",
+	configMapKeyRef := &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{Name: "cm", Key: "k"}}
+	fileKeyRef := &corev1.EnvVarSource{FileKeyRef: &corev1.FileKeySelector{VolumeName: "v", Path: "p", Key: "k"}}
+	buildSecretsRef := corev1.LocalObjectReference{Name: pipelineDefaults.SubstitutionRadixBuildSecretsTarget}
+
+	specs := map[string]struct {
+		task pipelinev1.Task
+		// expectedErrors lists the errors that must be reported. No expected errors means the task is valid.
+		expectedErrors []error
+		// expectedText lists text that must be in the error message.
+		expectedText []string
+		// unexpectedText lists text that must not be in the error message.
+		unexpectedText []string
+	}{
+		"task without steps is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec:       pipelinev1.TaskSpec{},
 			},
 			expectedErrors: []error{validation.ErrEmptyStepList},
 		},
-		{
-			name: "valid task",
+		"minimal task with one step is accepted": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
-				Spec: pipelinev1.TaskSpec{
-					Steps: []pipelinev1.Step{{}},
-				},
+				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1"}}},
 			},
-			expectedErrors: []error{},
 		},
-		{
-			name: "no secrets allowed",
+		"secret volume with a non-Radix secret is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
-					Steps: []pipelinev1.Step{{}},
-					Volumes: []corev1.Volume{{
-						Name: "testing-secret-mount",
-						Secret: &corev1.SecretVolumeSource{
-							SecretName: "test-illegal-secret",
-						},
-					}},
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "testing-secret-mount", Secret: &corev1.SecretVolumeSource{SecretName: "test-illegal-secret"}}},
 				},
 			},
 			expectedErrors: []error{validation.ErrSecretReferenceNotAllowed},
 		},
-		{
-			name: "special radix volume allowed",
+		"secret volume with the git deploy key secret is accepted": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
-					Steps: []pipelinev1.Step{{}},
+					Steps: []pipelinev1.Step{{Name: "step1"}},
 					Volumes: []corev1.Volume{{
-						Name: pipelineDefaults.SubstitutionRadixGitDeployKeyTarget,
-						Secret: &corev1.SecretVolumeSource{
-							SecretName: operatorDefaults.GitPrivateKeySecretName,
-						},
+						Name:   pipelineDefaults.SubstitutionRadixGitDeployKeyTarget,
+						Secret: &corev1.SecretVolumeSource{SecretName: operatorDefaults.GitPrivateKeySecretName},
 					}},
 				},
 			},
-			expectedErrors: []error{},
 		},
-		{
-			name: "no radix volume allowed",
+		"volume with a name starting with radix is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
-					Steps: []pipelinev1.Step{{}},
-					Volumes: []corev1.Volume{{
-						Name: "radix-hello-world",
-					}},
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "radix-hello-world"}},
 				},
 			},
 			expectedErrors: []error{validation.ErrRadixVolumeNameNotAllowed},
 		},
-		{
-			name: "host path is not allowed",
+		"hostPath volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
-					Steps: []pipelinev1.Step{{}},
-					Volumes: []corev1.Volume{{
-						Name: "test-host-path",
-						HostPath: &corev1.HostPathVolumeSource{
-							Path: "/tmp",
-						},
-					}},
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "test-host-path", HostPath: &corev1.HostPathVolumeSource{Path: "/tmp"}}},
 				},
 			},
 			expectedErrors: []error{validation.ErrHostPathNotAllowed},
 		},
-		{
-			name: "Test allowed Pipeline labels and annotatoins",
+		"allow-listed label and annotation are accepted": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{
-					Name: "Test Task",
-					Labels: map[string]string{
-						"azure.workload.identity/use": "true",
-					},
-					Annotations: map[string]string{
-						"azure.workload.identity/skip-containers": "skip-id",
-					},
+					Name:        "Test Task",
+					Labels:      map[string]string{"azure.workload.identity/use": "true"},
+					Annotations: map[string]string{"azure.workload.identity/skip-containers": "skip-id"},
 				},
-				Spec: pipelinev1.TaskSpec{
-					Steps: []pipelinev1.Step{{}},
-				},
+				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1"}}},
 			},
-			expectedErrors: []error{},
 		},
-		{
-			name: "Test illegal Pipeline labels and annotatoins",
+		"label and annotation that are not allow-listed are rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{
-					Name: "Test Task",
-					Labels: map[string]string{
-						"ILLEGAL_LABEL": "true",
-					},
-					Annotations: map[string]string{
-						"ILLEGAL_ANNOTATION": "true",
-					},
+					Name:        "Test Task",
+					Labels:      map[string]string{"ILLEGAL_LABEL": "true"},
+					Annotations: map[string]string{"ILLEGAL_ANNOTATION": "true"},
 				},
-				Spec: pipelinev1.TaskSpec{
-					Steps: []pipelinev1.Step{{}},
-				},
+				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1"}}},
 			},
 			expectedErrors: []error{validation.ErrIllegalTaskLabel, validation.ErrIllegalTaskAnnotation},
 		},
-		{
-			name: "collection of errors",
+		"multiple violations are reported together": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{
-					Name: "Test Task",
-					Labels: map[string]string{
-						"ILLEGAL_LABEL": "true",
-					},
-					Annotations: map[string]string{
-						"ILLEGAL_ANNOTATION": "true",
-					}},
+					Name:        "Test Task",
+					Labels:      map[string]string{"ILLEGAL_LABEL": "true"},
+					Annotations: map[string]string{"ILLEGAL_ANNOTATION": "true"},
+				},
 				Spec: pipelinev1.TaskSpec{
 					Volumes: []corev1.Volume{
-						{
-							Name: "test-host-path",
-							HostPath: &corev1.HostPathVolumeSource{
-								Path: "/tmp",
-							},
-						},
-						{
-							Name: "radix-hello-world",
-						},
-						{
-							Name: "testing-secret-mount",
-							Secret: &corev1.SecretVolumeSource{
-								SecretName: "test-illegal-secret",
-							},
-						},
+						{Name: "test-host-path", HostPath: &corev1.HostPathVolumeSource{Path: "/tmp"}},
+						{Name: "radix-hello-world"},
+						{Name: "testing-secret-mount", Secret: &corev1.SecretVolumeSource{SecretName: "test-illegal-secret"}},
 					},
 				},
 			},
@@ -176,61 +127,245 @@ func TestValidateTask(t *testing.T) {
 				validation.ErrIllegalTaskLabel,
 			},
 		},
+		"every non-Radix secret in env and envFrom is rejected and build secrets are not reported": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps: []pipelinev1.Step{{
+						Name: "show-secrets",
+						Env: []corev1.EnvVar{
+							{Name: "FIRST", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: "first-illegal-secret"}}},
+							{Name: "SECOND", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: "second-illegal-secret"}}},
+							{Name: "ALLOWED", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: buildSecretsRef}}},
+						},
+						EnvFrom: []corev1.EnvFromSource{{SecretRef: &corev1.SecretEnvSource{Name: "third-illegal-secret"}}},
+					}},
+				},
+			},
+			expectedErrors: []error{validation.ErrSecretReferenceNotAllowed},
+			expectedText:   []string{"first-illegal-secret", "second-illegal-secret", "third-illegal-secret", "show-secrets"},
+			unexpectedText: []string{pipelineDefaults.SubstitutionRadixBuildSecretsTarget},
+		},
+		"allow-listed volumes, env sources and securityContext are accepted": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Volumes: []corev1.Volume{
+						{Name: "work", EmptyDir: &corev1.EmptyDirVolumeSource{}},
+						{Name: "no-source"},
+						{Name: "build-secrets", Secret: &corev1.SecretVolumeSource{SecretName: pipelineDefaults.SubstitutionRadixBuildSecretsTarget}},
+						{Name: pipelineDefaults.SubstitutionRadixGitDeployKeyTarget, Secret: &corev1.SecretVolumeSource{SecretName: operatorDefaults.GitPrivateKeySecretName}},
+					},
+					Steps: []pipelinev1.Step{{
+						Name: "step1",
+						Env: []corev1.EnvVar{
+							{Name: "POD", ValueFrom: &corev1.EnvVarSource{FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.name"}}},
+							{Name: "CPU", ValueFrom: &corev1.EnvVarSource{ResourceFieldRef: &corev1.ResourceFieldSelector{Resource: "limits.cpu"}}},
+							{Name: "SECRET", ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{LocalObjectReference: buildSecretsRef}}},
+						},
+						EnvFrom: []corev1.EnvFromSource{{Prefix: "P_", SecretRef: &corev1.SecretEnvSource{LocalObjectReference: buildSecretsRef}}},
+						SecurityContext: &corev1.SecurityContext{
+							AppArmorProfile: &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeRuntimeDefault},
+							ProcMount:       new(corev1.DefaultProcMount),
+						},
+					}},
+				},
+			},
+		},
+		"projected volume with a secret is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps: []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", Projected: &corev1.ProjectedVolumeSource{
+						Sources: []corev1.VolumeProjection{{Secret: &corev1.SecretProjection{Name: "radix-sp-buildah-azure"}}},
+					}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+			expectedText:   []string{"projected"},
+		},
+		"projected volume with a service account token is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps: []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", Projected: &corev1.ProjectedVolumeSource{
+						Sources: []corev1.VolumeProjection{{ServiceAccountToken: &corev1.ServiceAccountTokenProjection{Path: "token"}}},
+					}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+		},
+		"csi volume is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", CSI: &corev1.CSIVolumeSource{Driver: "secrets-store.csi.k8s.io"}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+			expectedText:   []string{"csi"},
+		},
+		"ephemeral volume is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", Ephemeral: &corev1.EphemeralVolumeSource{}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+		},
+		"configMap volume is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", ConfigMap: &corev1.ConfigMapVolumeSource{}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+		},
+		"persistentVolumeClaim volume is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: "c"}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+		},
+		"image volume is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", Image: &corev1.ImageVolumeSource{Reference: "alpine"}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+		},
+		"step referencing a StepAction by name is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Ref: &pipelinev1.Ref{Name: "my-step-action"}}}},
+			},
+			expectedErrors: []error{validation.ErrStepActionNotAllowed},
+			expectedText:   []string{"my-step-action"},
+		},
+		"step referencing a StepAction through a resolver is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Ref: &pipelinev1.Ref{Resolver: "http"}}}},
+			},
+			expectedErrors: []error{validation.ErrStepActionNotAllowed},
+		},
+		"step env with a configMapKeyRef is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Env: []corev1.EnvVar{{Name: "A", ValueFrom: configMapKeyRef}}}}},
+			},
+			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
+			expectedText:   []string{"configMapKeyRef"},
+		},
+		"step env with a fileKeyRef is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Env: []corev1.EnvVar{{Name: "A", ValueFrom: fileKeyRef}}}}},
+			},
+			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
+			expectedText:   []string{"fileKeyRef"},
+		},
+		"step envFrom with a configMapRef is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{
+					Name:    "step1",
+					EnvFrom: []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{Name: "cm"}}},
+				}}},
+			},
+			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
+			expectedText:   []string{"configMapRef"},
+		},
+		"sidecar env with a configMapKeyRef is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:    []pipelinev1.Step{{Name: "step1"}},
+					Sidecars: []pipelinev1.Sidecar{{Name: "sc", Env: []corev1.EnvVar{{Name: "A", ValueFrom: configMapKeyRef}}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
+			expectedText:   []string{"sidecar sc"},
+		},
+		"stepTemplate envFrom with a configMapRef is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:        []pipelinev1.Step{{Name: "step1"}},
+					StepTemplate: &pipelinev1.StepTemplate{EnvFrom: []corev1.EnvFromSource{{ConfigMapRef: &corev1.ConfigMapEnvSource{}}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
+			expectedText:   []string{"stepTemplate"},
+		},
+		"step with an Unconfined appArmorProfile is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{
+					Name:            "step1",
+					SecurityContext: &corev1.SecurityContext{AppArmorProfile: &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined}},
+				}}},
+			},
+			expectedErrors: []error{validation.ErrSecurityContextNotAllowed},
+			expectedText:   []string{"appArmorProfile"},
+		},
+		"sidecar with an Unmasked procMount is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:    []pipelinev1.Step{{Name: "step1"}},
+					Sidecars: []pipelinev1.Sidecar{{Name: "sc", SecurityContext: &corev1.SecurityContext{ProcMount: new(corev1.UnmaskedProcMount)}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrSecurityContextNotAllowed},
+			expectedText:   []string{"procMount"},
+		},
+		"stepTemplate with an Unconfined appArmorProfile is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:        []pipelinev1.Step{{Name: "step1"}},
+					StepTemplate: &pipelinev1.StepTemplate{SecurityContext: &corev1.SecurityContext{AppArmorProfile: &corev1.AppArmorProfile{Type: corev1.AppArmorProfileTypeUnconfined}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrSecurityContextNotAllowed},
+		},
 	}
 
-	for _, spec := range specs {
-		t.Run(spec.name, func(t *testing.T) {
+	for name, spec := range specs {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 
 			err := validation.ValidateTask(&spec.task)
 
 			if len(spec.expectedErrors) == 0 {
 				assert.NoError(t, err)
-			} else {
-				for _, expected := range spec.expectedErrors {
-					assert.ErrorIs(t, err, expected)
-				}
+				return
 			}
-
+			require.Error(t, err)
+			for _, expected := range spec.expectedErrors {
+				assert.ErrorIs(t, err, expected)
+			}
+			for _, text := range spec.expectedText {
+				assert.Contains(t, err.Error(), text)
+			}
+			for _, text := range spec.unexpectedText {
+				assert.NotContains(t, err.Error(), text)
+			}
 		})
 	}
-
-}
-
-func TestValidateTask_ReportsEverySecretReference(t *testing.T) {
-	task := pipelinev1.Task{
-		Name: "Test Task",
-		Spec: pipelinev1.TaskSpec{
-			Steps: []pipelinev1.Step{{
-				Name: "show-secrets",
-				Env: []corev1.EnvVar{
-					{
-						Name:      "FIRST",
-						ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: "first-illegal-secret"}},
-					},
-					{
-						Name:      "SECOND",
-						ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: "second-illegal-secret"}},
-					},
-					{
-						Name:      "ALLOWED",
-						ValueFrom: &corev1.EnvVarSource{SecretKeyRef: &corev1.SecretKeySelector{Name: pipelineDefaults.SubstitutionRadixBuildSecretsTarget}},
-					},
-				},
-				EnvFrom: []corev1.EnvFromSource{{
-					SecretRef: &corev1.SecretEnvSource{Name: "third-illegal-secret"},
-				}},
-			}},
-		},
-	}
-
-	err := validation.ValidateTask(&task)
-
-	require.Error(t, err)
-	assert.ErrorIs(t, err, validation.ErrSecretReferenceNotAllowed)
-	assert.Contains(t, err.Error(), "first-illegal-secret")
-	assert.Contains(t, err.Error(), "second-illegal-secret")
-	assert.Contains(t, err.Error(), "third-illegal-secret")
-	assert.Contains(t, err.Error(), "show-secrets", "the offending step is named")
-	assert.NotContains(t, err.Error(), pipelineDefaults.SubstitutionRadixBuildSecretsTarget, "allowed secrets are not reported")
 }

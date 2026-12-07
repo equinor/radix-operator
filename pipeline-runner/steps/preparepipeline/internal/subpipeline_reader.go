@@ -58,11 +58,6 @@ func (s *subPipelineReader) ReadPipelineAndTasks(pipelineInfo *model.PipelineInf
 		return false, "", nil, nil, err
 	}
 
-	err = validation.ValidatePipeline(pipeline)
-	if err != nil {
-		return false, "", nil, nil, err
-	}
-
 	log.Debug().Msg("all pipeline tasks found")
 	return true, pipelineFilePath, pipeline, tasks, nil
 }
@@ -88,11 +83,12 @@ func getPipelineTasks(pipelineFilePath string, pipeline *pipelinev1.Pipeline) ([
 	if len(taskMap) == 0 {
 		return nil, errors.New("no tasks found")
 	}
+	// The pipeline is validated after hoisting and before the task lookup, so that taskRefs using resolvers are reported as such.
+	validateTaskErrors := []error{validation.ValidatePipeline(pipeline)}
 	var tasks []pipelinev1.Task
-	var validateTaskErrors []error
 	for _, pipelineSpecTask := range slices.Concat(pipeline.Spec.Tasks, pipeline.Spec.Finally) {
-		if pipelineSpecTask.TaskRef == nil {
-			continue
+		if pipelineSpecTask.TaskRef == nil || pipelineSpecTask.TaskRef.Name == "" {
+			continue // reported by ValidatePipeline
 		}
 		task, taskExists := taskMap[pipelineSpecTask.TaskRef.Name]
 		if !taskExists {

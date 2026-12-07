@@ -3,6 +3,7 @@ package validation
 import (
 	"errors"
 	"fmt"
+	"slices"
 
 	pipelinev1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
 )
@@ -12,8 +13,34 @@ func ValidatePipeline(pipeline *pipelinev1.Pipeline) error {
 	var validationErrors []error
 
 	validationErrors = append(validationErrors, validatePipelineTasks(pipeline)...)
+	validationErrors = append(validationErrors, validatePipelineTaskReferences(pipeline)...)
 
 	return errors.Join(validationErrors...)
+}
+
+// validatePipelineTaskReferences allows only a plain taskRef name, which refers to a task in the pipeline folder.
+// It rejects resolvers, which can fetch tasks from outside the repository, and nested pipelines.
+func validatePipelineTaskReferences(pipeline *pipelinev1.Pipeline) []error {
+	var errs []error
+	for _, pipelineSpecTask := range slices.Concat(pipeline.Spec.Tasks, pipeline.Spec.Finally) {
+		if pipelineSpecTask.PipelineRef != nil || pipelineSpecTask.PipelineSpec != nil {
+			errs = append(errs, fmt.Errorf("pipeline task %s: %w", pipelineSpecTask.Name, ErrPipelineInPipelineNotAllowed))
+		}
+		taskRef := pipelineSpecTask.TaskRef
+		if taskRef == nil {
+			continue
+		}
+		if taskRef.Resolver != "" || len(taskRef.Params) > 0 {
+			errs = append(errs, fmt.Errorf("pipeline task %s uses a resolver in the taskRef: %w", pipelineSpecTask.Name, ErrTaskRefNotAllowed))
+		}
+		if taskRef.APIVersion != "" || (taskRef.Kind != "" && taskRef.Kind != pipelinev1.NamespacedTaskKind) {
+			errs = append(errs, fmt.Errorf("pipeline task %s sets apiVersion %q and kind %q in the taskRef, only the name is allowed: %w", pipelineSpecTask.Name, taskRef.APIVersion, taskRef.Kind, ErrTaskRefNotAllowed))
+		}
+		if taskRef.Name == "" && taskRef.Resolver == "" {
+			errs = append(errs, fmt.Errorf("pipeline task %s has a taskRef without a name: %w", pipelineSpecTask.Name, ErrTaskRefNotAllowed))
+		}
+	}
+	return errs
 }
 
 func validatePipelineTasks(pipeline *pipelinev1.Pipeline) []error {

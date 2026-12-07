@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/equinor/radix-operator/pipeline-runner/model"
+	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline/internal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -456,4 +457,30 @@ spec:
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "custom task")
+}
+
+func Test_ReadPipelineAndTasks_RejectsTaskRefWithResolver(t *testing.T) {
+	pipelineYaml := `
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: pipeline-with-resolver
+spec:
+  tasks:
+    - name: use-hello
+      taskRef:
+        name: hello
+    - name: remote
+      taskRef:
+        resolver: git
+        params:
+          - name: url
+            value: https://example.com/repo.git
+`
+	pipelineInfo := writeSubPipeline(t, pipelineYaml, map[string]string{"hello.yaml": helloTaskFile})
+
+	_, _, _, _, err := internal.NewSubPipelineReader().ReadPipelineAndTasks(pipelineInfo, "dev")
+
+	require.ErrorIs(t, err, validation.ErrTaskRefNotAllowed)
+	assert.NotContains(t, err.Error(), "missing the pipeline task")
 }

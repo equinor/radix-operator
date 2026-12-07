@@ -565,6 +565,8 @@ func setNotElevatedPrivileges(securityContext *corev1.SecurityContext) {
 		securityContext.Capabilities = &corev1.Capabilities{}
 	}
 	securityContext.Capabilities.Drop = []corev1.Capability{"ALL"}
+	securityContext.Capabilities.Add = nil
+	securityContext.SeccompProfile = &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}
 }
 
 func (step *PreparePipelinesStepImplementation) createSubPipelineAndTasks(envName string, pipeline *v1.Pipeline, tasks []v1.Task, timestamp string, pipelineInfo *model.PipelineInfo) error {
