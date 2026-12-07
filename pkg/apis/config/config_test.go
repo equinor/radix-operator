@@ -19,6 +19,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/yaml"
 )
 
 //go:embed testdata/config-happypath.yaml
@@ -124,7 +125,7 @@ func TestParse_HappyPath(t *testing.T) {
 				},
 				"memory-v1": {
 					Description:  "Memory node 1",
-					Architecture: "armv7",
+					Architecture: "arm64",
 				},
 			},
 			Oauth2SessionStoreTemplate: config.RuntimeBaseOverlayPodConfig{
@@ -729,6 +730,162 @@ func TestParse_OrphanedEnvironmentsValidation(t *testing.T) {
 		})
 	}
 
+}
+
+func TestParse_RuntimeDefaultArchitectureValidation(t *testing.T) {
+	tests := map[string]struct {
+		mutateConfig  MutateConfigFunc
+		expectedError string
+	}{
+		"defined architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "arm64"
+			},
+		},
+		"empty default architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = ""
+			},
+		},
+		"undefined architecture should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "s390x"
+			},
+			expectedError: `failed to validate config: field "Runtime.DefaultArchitecture" did not pass validation expression`,
+		},
+		"architecture matching node type name should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "gpu-nvidia-v1"
+			},
+			expectedError: `failed to validate config: field "Runtime.DefaultArchitecture" did not pass validation expression`,
+		},
+		"defined default architecture with empty architectures should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
+				cfg.Runtime.NodeTypes = nil
+			},
+			expectedError: `failed to validate config: field "Runtime.DefaultArchitecture" did not pass validation expression`,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			configYaml := []byte(mutateConfig(t, test.mutateConfig))
+
+			var cfg config.Config
+			err := configcodec.Decode(configYaml, &cfg)
+
+			if test.expectedError == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, cfg)
+			assert.ErrorContains(t, err, test.expectedError)
+		})
+	}
+}
+
+func TestParse_RuntimeNodeTypesArchitectureValidation(t *testing.T) {
+	tests := map[string]struct {
+		mutateConfig  MutateConfigFunc
+		expectedError string
+	}{
+		"defined architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				nt := cfg.Runtime.NodeTypes["gpu-nvidia-v1"]
+				nt.Architecture = "arm64"
+				cfg.Runtime.NodeTypes["gpu-nvidia-v1"] = nt
+			},
+		},
+		"undefined architecture should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				nt := cfg.Runtime.NodeTypes["gpu-nvidia-v1"]
+				nt.Architecture = "s390x"
+				cfg.Runtime.NodeTypes["gpu-nvidia-v1"] = nt
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
+		},
+		"missing architecture should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				nt := cfg.Runtime.NodeTypes["gpu-nvidia-v1"]
+				nt.Architecture = ""
+				cfg.Runtime.NodeTypes["gpu-nvidia-v1"] = nt
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" is required but not set`,
+		},
+		"node type architecture with empty architectures should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = ""
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
+				cfg.Runtime.NodeTypes = map[string]config.NodeTypeConfig{
+					"gpu-nvidia-v1": {
+						Architecture: "amd64",
+					},
+				}
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			configYaml := []byte(mutateConfig(t, test.mutateConfig))
+
+			var cfg config.Config
+			err := configcodec.Decode(configYaml, &cfg)
+
+			if test.expectedError == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, cfg)
+			assert.ErrorContains(t, err, test.expectedError)
+		})
+	}
+}
+
+func TestParse_RuntimeTemplatesBaseRequiredValidation(t *testing.T) {
+	tests := map[string]struct {
+		templateKey   string
+		expectedError string
+	}{
+		"missing PipelineBuilderTemplate.Base should fail": {
+			templateKey:   "pipelineBuilderTemplate",
+			expectedError: `failed to validate config: field "Runtime.PipelineBuilderTemplate.Base" is required but not set`,
+		},
+		"missing ComponentTemplate.Base should fail": {
+			templateKey:   "componentTemplate",
+			expectedError: `failed to validate config: field "Runtime.ComponentTemplate.Base" is required but not set`,
+		},
+		"missing JobTemplate.Base should fail": {
+			templateKey:   "jobTemplate",
+			expectedError: `failed to validate config: field "Runtime.JobTemplate.Base" is required but not set`,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var raw map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(configHappyYaml), &raw))
+			runtimeMap, ok := raw["runtime"].(map[string]any)
+			require.True(t, ok)
+			templateMap, ok := runtimeMap[test.templateKey].(map[string]any)
+			require.True(t, ok)
+			delete(templateMap, "base")
+
+			configYaml, err := yaml.Marshal(raw)
+			require.NoError(t, err)
+
+			var cfg config.Config
+			err = configcodec.Decode(configYaml, &cfg)
+
+			require.Error(t, err)
+			assert.Empty(t, cfg)
+			assert.ErrorContains(t, err, test.expectedError)
+		})
+	}
 }
 
 func TestParse_CertificateAutomationDefaultIssuerValidation(t *testing.T) {

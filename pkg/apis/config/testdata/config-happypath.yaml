@@ -69,11 +69,11 @@ runtime:
     memory-v1:
       disabled: true
       description: "Memory node 1"
-      architecture: armv7
+      architecture: arm64
       builderTemplate:
         spec:
           nodeSelector:
-            kubernetes.io/arch: armv7
+            kubernetes.io/arch: arm64
             kubernetes.io/os: linux
     
   oauth2SessionStoreTemplate:
