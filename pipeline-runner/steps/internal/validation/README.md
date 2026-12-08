@@ -74,14 +74,12 @@ These rules run after hoisting, so an inline `taskSpec` that was hoisted counts 
 | ID | Rule | Where it applies |
 |----|------|------------------|
 | P1 | The pipeline has at least one task. | `spec.tasks` |
-| P2 | Each task has a name and a `taskRef`. | `spec.tasks[*]` |
-| P3 | A task does not have both `taskRef` and `taskSpec`. | `spec.tasks[*]` |
-| P4 | Each finally task has a name and a `taskRef` or a `taskSpec`. | `spec.finally[*]` |
-| P5 | A finally task does not have both `taskRef` and `taskSpec`. | `spec.finally[*]` |
-| P6 | A `taskRef` has only a `name` (and optionally `kind: Task`). It must not set `resolver`, resolver `params` or `apiVersion`, and the name must not be empty. This stops tasks from being fetched from outside the repository. | `spec.tasks[*].taskRef`, `spec.finally[*].taskRef` |
-| P7 | A pipeline task must not use `pipelineRef` or `pipelineSpec`. | `spec.tasks[*]`, `spec.finally[*]` |
+| P2 | Each pipeline task has a name and a `taskRef`. | `spec.tasks[*]`, `spec.finally[*]` |
+| P3 | A pipeline task does not have both `taskRef` and `taskSpec`. | `spec.tasks[*]`, `spec.finally[*]` |
+| P4 | A `taskRef` has only a `name` (and optionally `kind: Task`). It must not set `resolver`, resolver `params` or `apiVersion`, and the name must not be empty. This stops tasks from being fetched from outside the repository. | `spec.tasks[*].taskRef`, `spec.finally[*].taskRef` |
+| P5 | A pipeline task must not use `pipelineRef` or `pipelineSpec`. | `spec.tasks[*]`, `spec.finally[*]` |
 
-P1 to P5 are plain `fmt.Errorf` values. P6 and P7 return `ErrTaskRefNotAllowed` and `ErrPipelineInPipelineNotAllowed`.
+P1 returns `ErrMissingPipelineTasks`, P2 and P3 return `ErrInvalidPipelineTask`, P4 returns `ErrTaskRefNotAllowed` and P5 returns `ErrPipelineInPipelineNotAllowed`.
 
 ## Post-validation checks and hardening
 
@@ -94,7 +92,7 @@ Source: `buildSubPipelineTasks`, `sanitizeAzureSkipContainersAnnotation`, `ensur
 | H3 | Users cannot define the reserved sub-pipeline params in task `params`, pipeline `params` or pipeline task `params`. | plain error |
 | H4 | `ensureCorrectSecureContext` runs on every step, sidecar and the stepTemplate. It sets `runAsNonRoot: true`, clears `runAsUser`/`runAsGroup` if they are `0`, clears `windowsOptions` and `seLinuxOptions`, and sets `privileged: false`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `capabilities.add: nil` and `seccompProfile: {type: RuntimeDefault}`. | none (mutation) |
 | H5 | Radix renames every Task and the Pipeline, adds Radix labels, and replaces the Pipeline's labels and annotations. | none (mutation) |
-| H6 | Each pipeline task's `taskRef` is replaced with `{name: <generated task name>}`. P6 already rejects `resolver`, `params`, `apiVersion` and any `kind` other than `Task`, so this is defense in depth. | none (mutation) |
+| H6 | Each pipeline task's `taskRef` is replaced with `{name: <generated task name>}`. P4 already rejects `resolver`, `params`, `apiVersion` and any `kind` other than `Task`, so this is defense in depth. | none (mutation) |
 
 ## PipelineRun settings controlled by Radix
 

@@ -10,71 +10,41 @@ import (
 
 // ValidatePipeline Validate Pipeline
 func ValidatePipeline(pipeline *pipelinev1.Pipeline) error {
-	var validationErrors []error
-
-	validationErrors = append(validationErrors, validatePipelineTasks(pipeline)...)
-	validationErrors = append(validationErrors, validatePipelineTaskReferences(pipeline)...)
-
-	return errors.Join(validationErrors...)
+	return errors.Join(validatePipelineTasks(pipeline)...)
 }
 
-// validatePipelineTaskReferences allows only a plain taskRef name, which refers to a task in the pipeline folder.
+// validatePipelineTasks requires each task in tasks and finally to have a name and a plain taskRef name,
+// which refers to a task in the pipeline folder. Inline taskSpecs are hoisted to taskRefs before validation.
 // It rejects resolvers, which can fetch tasks from outside the repository, and nested pipelines.
-func validatePipelineTaskReferences(pipeline *pipelinev1.Pipeline) []error {
+func validatePipelineTasks(pipeline *pipelinev1.Pipeline) []error {
 	var errs []error
-	for _, pipelineSpecTask := range slices.Concat(pipeline.Spec.Tasks, pipeline.Spec.Finally) {
-		if pipelineSpecTask.PipelineRef != nil || pipelineSpecTask.PipelineSpec != nil {
-			errs = append(errs, fmt.Errorf("pipeline task %s: %w", pipelineSpecTask.Name, ErrPipelineInPipelineNotAllowed))
+	if len(pipeline.Spec.Tasks) == 0 {
+		errs = append(errs, fmt.Errorf("pipeline %s: %w", pipeline.Name, ErrMissingPipelineTasks))
+	}
+	for _, task := range slices.Concat(pipeline.Spec.Tasks, pipeline.Spec.Finally) {
+		if len(task.Name) == 0 {
+			errs = append(errs, fmt.Errorf("pipeline task without a name: %w", ErrInvalidPipelineTask))
 		}
-		taskRef := pipelineSpecTask.TaskRef
+		if task.PipelineRef != nil || task.PipelineSpec != nil {
+			errs = append(errs, fmt.Errorf("pipeline task %s: %w", task.Name, ErrPipelineInPipelineNotAllowed))
+		}
+		taskRef := task.TaskRef
 		if taskRef == nil {
+			errs = append(errs, fmt.Errorf("pipeline task %s has no taskRef: %w", task.Name, ErrInvalidPipelineTask))
 			continue
 		}
+		if task.TaskSpec != nil {
+			errs = append(errs, fmt.Errorf("pipeline task %s has both a taskRef and a taskSpec: %w", task.Name, ErrInvalidPipelineTask))
+		}
 		if taskRef.Resolver != "" || len(taskRef.Params) > 0 {
-			errs = append(errs, fmt.Errorf("pipeline task %s uses a resolver in the taskRef: %w", pipelineSpecTask.Name, ErrTaskRefNotAllowed))
+			errs = append(errs, fmt.Errorf("pipeline task %s uses a resolver in the taskRef: %w", task.Name, ErrTaskRefNotAllowed))
 		}
 		if taskRef.APIVersion != "" || (taskRef.Kind != "" && taskRef.Kind != pipelinev1.NamespacedTaskKind) {
-			errs = append(errs, fmt.Errorf("pipeline task %s sets apiVersion %q and kind %q in the taskRef, only the name is allowed: %w", pipelineSpecTask.Name, taskRef.APIVersion, taskRef.Kind, ErrTaskRefNotAllowed))
+			errs = append(errs, fmt.Errorf("pipeline task %s sets apiVersion %q and kind %q in the taskRef, only the name is allowed: %w", task.Name, taskRef.APIVersion, taskRef.Kind, ErrTaskRefNotAllowed))
 		}
 		if taskRef.Name == "" && taskRef.Resolver == "" {
-			errs = append(errs, fmt.Errorf("pipeline task %s has a taskRef without a name: %w", pipelineSpecTask.Name, ErrTaskRefNotAllowed))
+			errs = append(errs, fmt.Errorf("pipeline task %s has a taskRef without a name: %w", task.Name, ErrTaskRefNotAllowed))
 		}
 	}
 	return errs
-}
-
-func validatePipelineTasks(pipeline *pipelinev1.Pipeline) []error {
-	var validationErrors []error
-	if len(pipeline.Spec.Tasks) == 0 {
-		validationErrors = append(validationErrors, fmt.Errorf("missing tasks in the pipeline %s", pipeline.Name))
-	}
-	for i, pipelineSpecTask := range pipeline.Spec.Tasks {
-		if len(pipelineSpecTask.Name) == 0 || pipelineSpecTask.TaskRef == nil {
-			validationErrors = append(validationErrors,
-				fmt.Errorf("invalid task #%d %s: each Task within a Pipeline must have a valid name and a taskRef.\n"+
-					"https://tekton.dev/docs/pipelines/pipelines/#adding-tasks-to-the-pipeline",
-					i+1, pipelineSpecTask.Name))
-		}
-		if pipelineSpecTask.TaskRef != nil && pipelineSpecTask.TaskSpec != nil {
-			validationErrors = append(validationErrors,
-				fmt.Errorf("invalid task #%d '%s': a Task within a Pipeline must have either a taskRef or a taskSpec, not both\n"+
-					"https://tekton.dev/docs/pipelines/pipelines/#adding-tasks-to-the-pipeline",
-					i+1, pipelineSpecTask.Name))
-		}
-	}
-	for i, pipelineSpecTask := range pipeline.Spec.Finally {
-		if len(pipelineSpecTask.Name) == 0 || (pipelineSpecTask.TaskRef == nil && pipelineSpecTask.TaskSpec == nil) {
-			validationErrors = append(validationErrors,
-				fmt.Errorf("invalid finally task #%d '%s': each Task within a Pipeline must have a valid name and a taskRef or a taskSpec\n"+
-					"https://tekton.dev/docs/pipelines/pipelines/#adding-tasks-to-the-pipeline",
-					i+1, pipelineSpecTask.Name))
-		}
-		if pipelineSpecTask.TaskRef != nil && pipelineSpecTask.TaskSpec != nil {
-			validationErrors = append(validationErrors,
-				fmt.Errorf("invalid finally task #%d '%s': a Task within a Pipeline must have either a taskRef or a taskSpec, not both\n"+
-					"https://tekton.dev/docs/pipelines/pipelines/#adding-tasks-to-the-pipeline",
-					i+1, pipelineSpecTask.Name))
-		}
-	}
-	return validationErrors
 }

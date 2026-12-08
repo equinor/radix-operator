@@ -5,7 +5,6 @@ import (
 
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	pipelinev1 "github.com/tektoncd/pipeline/pkg/apis/pipeline/v1"
 )
 
@@ -13,7 +12,6 @@ func TestValidatePipeline(t *testing.T) {
 	specs := map[string]struct {
 		tasks           []pipelinev1.PipelineTask
 		finally         []pipelinev1.PipelineTask
-		expectedError   string
 		expectedErrorIs error
 	}{
 		"task with a taskRef name is accepted": {
@@ -24,34 +22,40 @@ func TestValidatePipeline(t *testing.T) {
 				Name:     "task1",
 				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
 			}},
-			expectedError: "invalid task #1 task1: each Task within a Pipeline must have a valid name and a taskRef",
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
 		},
-		"finally task with an inline taskSpec is accepted": {
+		"finally task with an inline taskSpec that was not hoisted is rejected": {
 			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 			finally: []pipelinev1.PipelineTask{{
 				Name:     "finally1",
 				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
 			}},
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
 		},
 		"finally task with a taskRef is accepted": {
 			tasks:   []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 			finally: []pipelinev1.PipelineTask{{Name: "finally1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
 		},
 		"pipeline without tasks is rejected": {
-			expectedError: "missing tasks in the pipeline",
+			expectedErrorIs: validation.ErrMissingPipelineTasks,
 		},
 		"task with neither taskRef nor taskSpec is rejected": {
-			tasks:         []pipelinev1.PipelineTask{{Name: "task1"}},
-			expectedError: "invalid task #1 task1: each Task within a Pipeline must have a valid name and a taskRef",
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1"}},
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
 		},
 		"task without a name is rejected": {
-			tasks:         []pipelinev1.PipelineTask{{TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
-			expectedError: "each Task within a Pipeline must have a valid name and a taskRef",
+			tasks:           []pipelinev1.PipelineTask{{TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
+		},
+		"finally task without a name is rejected": {
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			finally:         []pipelinev1.PipelineTask{{TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
 		},
 		"finally task with neither taskRef nor taskSpec is rejected": {
-			tasks:         []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
-			finally:       []pipelinev1.PipelineTask{{Name: "finally1"}},
-			expectedError: "invalid finally task #1 'finally1'",
+			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
+			finally:         []pipelinev1.PipelineTask{{Name: "finally1"}},
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
 		},
 		"task with both taskRef and taskSpec is rejected": {
 			tasks: []pipelinev1.PipelineTask{{
@@ -59,7 +63,7 @@ func TestValidatePipeline(t *testing.T) {
 				TaskRef:  &pipelinev1.TaskRef{Name: "hello"},
 				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
 			}},
-			expectedError: "must have either a taskRef or a taskSpec, not both",
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
 		},
 		"finally task with both taskRef and taskSpec is rejected": {
 			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello"}}},
@@ -68,7 +72,7 @@ func TestValidatePipeline(t *testing.T) {
 				TaskRef:  &pipelinev1.TaskRef{Name: "hello"},
 				TaskSpec: &pipelinev1.EmbeddedTask{Steps: []pipelinev1.Step{{Name: "step1", Image: "alpine"}}},
 			}},
-			expectedError: "must have either a taskRef or a taskSpec, not both",
+			expectedErrorIs: validation.ErrInvalidPipelineTask,
 		},
 		"taskRef with kind Task is accepted": {
 			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Kind: pipelinev1.NamespacedTaskKind}}},
@@ -121,17 +125,11 @@ func TestValidatePipeline(t *testing.T) {
 
 			err := validation.ValidatePipeline(&pipeline)
 
-			if spec.expectedError == "" && spec.expectedErrorIs == nil {
-				require.NoError(t, err)
+			if spec.expectedErrorIs == nil {
+				assert.NoError(t, err)
 				return
 			}
-			require.Error(t, err)
-			if spec.expectedError != "" {
-				assert.Contains(t, err.Error(), spec.expectedError)
-			}
-			if spec.expectedErrorIs != nil {
-				assert.ErrorIs(t, err, spec.expectedErrorIs)
-			}
+			assert.ErrorIs(t, err, spec.expectedErrorIs)
 		})
 	}
 }

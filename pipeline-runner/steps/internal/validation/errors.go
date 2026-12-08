@@ -14,4 +14,6 @@ var (
 	ErrSecurityContextNotAllowed    = errors.New("securityContext setting is not allowed")
 	ErrTaskRefNotAllowed            = errors.New("taskRef is not allowed")
 	ErrPipelineInPipelineNotAllowed = errors.New("pipelineRef and pipelineSpec are not allowed in a pipeline task")
+	ErrMissingPipelineTasks         = errors.New("pipeline has no tasks")
+	ErrInvalidPipelineTask          = errors.New("each pipeline task must have a name and a taskRef")
 )
