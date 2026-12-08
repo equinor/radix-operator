@@ -5,8 +5,9 @@ import (
 )
 
 type RuntimeConfig struct {
+	// Architectures is validated before DefaultArchitecture so an empty map is reported on this field.
 	DefaultArchitecture string                      `json:"defaultArchitecture" validate:"self in config.runtime.architectures"`
-	Architectures       map[string]ArchitectureSpec `json:"architectures"`
+	Architectures       map[string]ArchitectureSpec `json:"architectures" validate:"size(self) > 0"`
 	NodeTypes           map[string]NodeTypeConfig   `json:"nodeTypes"`
 
 	JobSchedulerTemplate       RuntimeBaseOverlayPodConfig `json:"jobSchedulerTemplate"`
@@ -25,10 +26,9 @@ type RuntimeBaseOverlayPodConfig struct {
 }
 
 type NodeTypeConfig struct {
-	Description       string                 `json:"description"`
-	Architecture      string                 `json:"architecture" required:"true" validate:"self in config.runtime.architectures"`
-	ComponentTemplate corev1.PodTemplateSpec `json:"componentTemplate"`
-	JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
+	Description      string                 `json:"description"`
+	Architecture     string                 `json:"architecture" required:"true" validate:"self in config.runtime.architectures"`
+	WorkloadTemplate corev1.PodTemplateSpec `json:"workloadTemplate"`
 }
 
 type ArchitectureSpec struct {

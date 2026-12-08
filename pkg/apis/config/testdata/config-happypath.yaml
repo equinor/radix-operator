@@ -34,48 +34,37 @@ runtime:
   defaultArchitecture: amd64
   architectures:
     amd64:
-      disabled: false
       builderTemplate:
         spec:
           nodeSelector:
-            kubernetes.io/arch: amd64
+            kubernetes.io/arch: amd64-builder
+            kubernetes.io/os: linux
+      componentTemplate:
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: amd64-component
+            kubernetes.io/os: linux
+      jobTemplate:
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: amd64-job
             kubernetes.io/os: linux
     arm64:
-      disabled: true
       builderTemplate:
         spec:
           nodeSelector:
             kubernetes.io/arch: arm64
             kubernetes.io/os: linux
   nodeTypes:
-    gpu-nvidia-v1:
-      disabled: false
-      description: "Nvidia GPU node 1"
+    gpu-nvidia-v0:
+      description: "Nvidia GPU node 0"
       architecture: amd64
-      builderTemplate:
+      workloadTemplate:
         spec:
           nodeSelector:
             kubernetes.io/arch: amd64
             kubernetes.io/os: linux
-    gpu-nvidia-v0:
-      disabled: true
-      description: "Nvidia GPU node 0"
-      architecture: arm64
-      builderTemplate:
-        spec:
-          nodeSelector:
-            kubernetes.io/arch: arm64
-            kubernetes.io/os: linux
-    memory-v1:
-      disabled: true
-      description: "Memory node 1"
-      architecture: arm64
-      builderTemplate:
-        spec:
-          nodeSelector:
-            kubernetes.io/arch: arm64
-            kubernetes.io/os: linux
-    
+
   oauth2SessionStoreTemplate:
     base:
       spec:
@@ -189,57 +178,7 @@ runtime:
         containers:
           - name: job
             image: docker.io/job:5.3.20-alpine3.24
-  # specialNodeTypes:
-  #   gpu-nvidia-v1:
-  #     description: "Nvidia GPU node"
-  #     architecture: amd64
-  #     template:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/os: linux
-  #           nodetype: gpu-nvidia-v1
-  #     builderTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/os: linux
-  #           nodetype: gpu-nvidia-v1
-  # defaultArchitecture: amd64
-  # architectures:
-  #   amd64:
-  #     enabled: true
-  #     builderTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: amd64
-  #           kubernetes.io/os: linux
-  #     jobTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: amd64
-  #           kubernetes.io/os: linux
-  #     componentTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: amd64
-  #           kubernetes.io/os: linux
-  #   arm64:
-  #     enabled: false
-  #     builderTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: arm64
-  #           kubernetes.io/os: linux
-  #     jobTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: arm64
-  #           kubernetes.io/os: linux
-  #     componentTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: arm64
-  #           kubernetes.io/os: linux
-  
+
 pipelineRunner:
   containerRegistry: "any.registry.com"
   cacheContainerRegistry: "app.registry.com"

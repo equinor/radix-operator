@@ -97,7 +97,23 @@ func TestParse_HappyPath(t *testing.T) {
 					BuilderTemplate: corev1.PodTemplateSpec{
 						Spec: corev1.PodSpec{
 							NodeSelector: map[string]string{
-								"kubernetes.io/arch": "amd64",
+								"kubernetes.io/arch": "amd64-builder",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
+					JobTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "amd64-job",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
+					ComponentTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "amd64-component",
 								"kubernetes.io/os":   "linux",
 							},
 						},
@@ -115,17 +131,17 @@ func TestParse_HappyPath(t *testing.T) {
 				},
 			},
 			NodeTypes: map[string]config.NodeTypeConfig{
-				"gpu-nvidia-v1": {
-					Description:  "Nvidia GPU node 1",
-					Architecture: "amd64",
-				},
 				"gpu-nvidia-v0": {
 					Description:  "Nvidia GPU node 0",
-					Architecture: "arm64",
-				},
-				"memory-v1": {
-					Description:  "Memory node 1",
-					Architecture: "arm64",
+					Architecture: "amd64",
+					WorkloadTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "amd64",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
 				},
 			},
 			Oauth2SessionStoreTemplate: config.RuntimeBaseOverlayPodConfig{
@@ -824,7 +840,7 @@ func TestParse_RuntimeNodeTypesArchitectureValidation(t *testing.T) {
 					},
 				}
 			},
-			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
+			expectedError: `failed to validate config: field "Runtime.Architectures" did not pass validation expression`,
 		},
 	}
 

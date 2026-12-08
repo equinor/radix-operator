@@ -160,19 +160,8 @@ config:
       base: null # Defaults to content in file ./files/job-aux-base.yaml
       overlay: null
 
-    # specialNodeTypes: {}
-    # gpu-nvidia-v1:
-    #   description: "Nvidia GPU node"
-    #   architecture: amd64
-    #   template:
-    #     spec:
-    #       nodeSelector:
-    #         nodetype: gpu-nvidia-v1
-    #   builderTemplate:
-    #     spec:
-    #       nodeSelector:
-    #         nodetype: gpu-nvidia-v1
-    # architectures: {}
+    defaultArchitecture: "" # amd64
+    architectures: {}
     # amd64:
     #   enabled: true
     #   builderTemplate:
@@ -206,6 +195,15 @@ config:
     #     spec:
     #       nodeSelector:
     #         kubernetes.io/arch: arm64
+    #         kubernetes.io/os: linux
+    nodeTypes: {}
+    # gpu-nvidia-v0:
+    #   description: "Nvidia GPU node 0"
+    #   architecture: amd64
+    #   workloadTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: amd64
     #         kubernetes.io/os: linux
 
 replicaCount: 1
