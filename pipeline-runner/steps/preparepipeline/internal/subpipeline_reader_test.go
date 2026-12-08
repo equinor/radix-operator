@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/equinor/radix-operator/pipeline-runner/model"
+	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline/internal"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -86,37 +87,38 @@ spec:
 	assert.Equal(t, "finally-task", pipeline.Spec.Finally[0].TaskRef.Name)
 }
 
-func Test_ReadPipelineAndTasks_ValidatesInlineFinallyTaskSpec(t *testing.T) {
+func Test_ReadPipelineAndTasks_ValidatesPipelineAndInlineTaskSpec(t *testing.T) {
 	pipelineYaml := `
 apiVersion: tekton.dev/v1
 kind: Pipeline
 metadata:
-  name: pipeline-with-invalid-inline-finally
+  name: pipeline-with-invalid-pipeline-and-inline-task
 spec:
   tasks:
     - name: use-hello
       taskRef:
         name: hello
+    - name: use-resolver
+      taskRef:
+        resolver: git
   finally:
     - name: finally-task
       taskSpec:
+        metadata:
+          labels:
+            some-illegal-label: "true"
         steps:
-          - name: show-secrets
+          - name: show
             image: alpine
-            env:
-              - name: SECRET
-                valueFrom:
-                  secretKeyRef:
-                    name: some-other-secret
-                    key: password
-            script: echo $SECRET
+            script: echo done
 `
 	pipelineInfo := writeSubPipeline(t, pipelineYaml, map[string]string{"hello.yaml": helloTaskFile})
 
 	_, _, _, _, err := internal.NewSubPipelineReader().ReadPipelineAndTasks(pipelineInfo, "dev")
 
-	require.Error(t, err, "an inline taskSpec referencing a non-Radix secret is rejected")
-	assert.Contains(t, err.Error(), "finally-task")
+	require.Error(t, err)
+	assert.ErrorIs(t, err, validation.ErrTaskRefNotAllowed, "the pipeline is validated")
+	assert.ErrorIs(t, err, validation.ErrIllegalTaskLabel, "the hoisted inline taskSpec is validated")
 }
 
 func Test_ReadPipelineAndTasks_SubstitutesRadixSecretNamesInInlineTaskSpec(t *testing.T) {
@@ -291,27 +293,6 @@ spec:
 	assert.Equal(t, "inline-task", pipeline.Spec.Tasks[0].TaskRef.Name)
 }
 
-func Test_ReadPipelineAndTasks_RejectsPipelineTaskWithoutTaskRefAndTaskSpec(t *testing.T) {
-	pipelineYaml := `
-apiVersion: tekton.dev/v1
-kind: Pipeline
-metadata:
-  name: pipeline-with-empty-task
-spec:
-  tasks:
-    - name: use-hello
-      taskRef:
-        name: hello
-    - name: empty-task
-`
-	pipelineInfo := writeSubPipeline(t, pipelineYaml, map[string]string{"hello.yaml": helloTaskFile})
-
-	_, _, _, _, err := internal.NewSubPipelineReader().ReadPipelineAndTasks(pipelineInfo, "dev")
-
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "must have a valid name and a taskRef")
-}
-
 func Test_ReadPipelineAndTasks_CarriesInlineTaskSpecMetadata(t *testing.T) {
 	pipelineYaml := `
 apiVersion: tekton.dev/v1
@@ -345,36 +326,6 @@ spec:
 	require.True(t, found)
 	assert.Equal(t, "true", hoisted.Labels["azure.workload.identity/use"], "inline metadata labels are carried over")
 	assert.Equal(t, "show", hoisted.Annotations["azure.workload.identity/skip-containers"], "inline metadata annotations are carried over")
-}
-
-func Test_ReadPipelineAndTasks_RejectsIllegalLabelInInlineTaskSpec(t *testing.T) {
-	pipelineYaml := `
-apiVersion: tekton.dev/v1
-kind: Pipeline
-metadata:
-  name: pipeline-with-illegal-label
-spec:
-  tasks:
-    - name: use-hello
-      taskRef:
-        name: hello
-  finally:
-    - name: finally-task
-      taskSpec:
-        metadata:
-          labels:
-            some-illegal-label: "true"
-        steps:
-          - name: show
-            image: alpine
-            script: echo done
-`
-	pipelineInfo := writeSubPipeline(t, pipelineYaml, map[string]string{"hello.yaml": helloTaskFile})
-
-	_, _, _, _, err := internal.NewSubPipelineReader().ReadPipelineAndTasks(pipelineInfo, "dev")
-
-	require.Error(t, err, "an inline taskSpec is subject to the same label rules as a task file")
-	assert.Contains(t, err.Error(), "some-illegal-label")
 }
 
 func Test_ReadPipelineAndTasks_AddsGitDeployKeyVolumeToInlineTaskSpec(t *testing.T) {

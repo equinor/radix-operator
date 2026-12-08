@@ -103,6 +103,7 @@ func TestValidateTask(t *testing.T) {
 				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1"}}},
 			},
 			expectedErrors: []error{validation.ErrIllegalTaskLabel, validation.ErrIllegalTaskAnnotation},
+			expectedText:   []string{"ILLEGAL_LABEL", "ILLEGAL_ANNOTATION"},
 		},
 		"multiple violations are reported together": {
 			task: pipelinev1.Task{
