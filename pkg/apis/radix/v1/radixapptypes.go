@@ -521,12 +521,6 @@ type RadixComponent struct {
 	// +optional
 	AlwaysPullImageOnDeploy *bool `json:"alwaysPullImageOnDeploy,omitempty"`
 
-	// Deprecated: use Runtime.NodeType instead.
-	// Defines GPU requirements for the component.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
-
 	// Configuration for TLS client certificate or OAuth2 authentication.
 	// More info: https://www.radix.equinor.com/radix-config#authentication
 	// +optional
@@ -654,12 +648,6 @@ type RadixEnvironmentConfig struct {
 	// Forces check/pull of images using static tags, e.g. myimage:latest, when deploying using deploy-only.
 	// +optional
 	AlwaysPullImageOnDeploy *bool `json:"alwaysPullImageOnDeploy,omitempty"`
-
-	// Deprecated: use Runtime.NodeType instead.
-	// Environment specific GPU requirements for the component.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
 
 	// Environment specific configuration for TLS client certificate or OAuth2 authentication.
 	// More info: https://www.radix.equinor.com/radix-config#authentication
@@ -818,12 +806,6 @@ type RadixJobComponent struct {
 	// More info: https://www.radix.equinor.com/radix-config#resources-common-2
 	// +optional
 	Resources ResourceRequirements `json:"resources,omitempty"`
-
-	// Deprecated: use Runtime.NodeType instead.
-	// Defines GPU requirements for the job.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
 
 	// The maximum number of seconds the job can run.
 	// More info: https://www.radix.equinor.com/radix-config#timelimitseconds
@@ -1046,12 +1028,6 @@ type RadixJobComponentEnvironmentConfig struct {
 	// More info: https://www.radix.equinor.com/radix-config#volumemounts-2
 	// +optional
 	VolumeMounts []RadixVolumeMount `json:"volumeMounts,omitempty"`
-
-	// Deprecated: use Runtime.NodeType instead.
-	// Environment specific GPU requirements for the job.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
 
 	// Environment specific configuration for external secret stores, like Azure KeyVault.
 	// More info: https://www.radix.equinor.com/radix-config#secretrefs
@@ -1426,6 +1402,7 @@ const (
 	MountTypeBlobFuse2Fuse2CsiAzure MountType = "blobfuse2-fuse2"
 )
 
+// Deprecated: Node field has been removed. Use Runtime.NodeType instead.
 // RadixNode defines node attributes, where container should be scheduled
 type RadixNode struct {
 	// Defines rules for allowed GPU types.
@@ -1839,8 +1816,6 @@ type RadixCommonComponent interface {
 	GetImageForEnvironment(environment string) string
 	// GetSourceForEnvironment Gets source for the environment
 	GetSourceForEnvironment(environment string) ComponentSource
-	// GetNode Gets component node parameters
-	GetNode() *RadixNode
 	// GetVariables Gets component environment variables
 	GetVariables() EnvVarsMap
 	// GetPorts Gets component ports
@@ -1920,10 +1895,6 @@ func (component *RadixComponent) GetImageForEnvironment(environment string) stri
 
 func (component *RadixComponent) GetSourceForEnvironment(environment string) ComponentSource {
 	return getSourceForEnvironment(component, environment)
-}
-
-func (component *RadixComponent) GetNode() *RadixNode {
-	return &component.Node
 }
 
 func (component *RadixComponent) GetVariables() EnvVarsMap {
@@ -2080,10 +2051,6 @@ func (component *RadixJobComponent) GetImageForEnvironment(environment string) s
 
 func (component *RadixJobComponent) GetSourceForEnvironment(environment string) ComponentSource {
 	return getSourceForEnvironment(component, environment)
-}
-
-func (component *RadixJobComponent) GetNode() *RadixNode {
-	return &component.Node
 }
 
 func (component *RadixJobComponent) GetVariables() EnvVarsMap {

@@ -7,12 +7,6 @@ type RadixJobComponentConfig struct {
 	// required: false
 	Resources *Resources `json:"resources,omitempty"`
 
-	// Deprecated: use Runtime.NodeType instead.
-	// Node defines node attributes, where container should be scheduled
-	//
-	// required: false
-	Node *Node `json:"node,omitempty"`
-
 	// TimeLimitSeconds defines maximum job run time. Corresponds to ActiveDeadlineSeconds in K8s.
 	//
 	// required: false

@@ -1368,21 +1368,6 @@ spec:
                               Enabled or disables collection of custom Prometheus metrics.
                               More info: https://www.radix.equinor.com/radix-config#monitoring
                             type: boolean
-                          node:
-                            description: |-
-                              Deprecated: use Runtime.NodeType instead.
-                              Environment specific GPU requirements for the component.
-                              More info: https://www.radix.equinor.com/radix-config#node
-                            properties:
-                              gpu:
-                                description: |-
-                                  Defines rules for allowed GPU types.
-                                  More info: https://www.radix.equinor.com/radix-config#gpu
-                                type: string
-                              gpuCount:
-                                description: Defines minimum number of required GPUs.
-                                type: string
-                            type: object
                           readOnlyFileSystem:
                             description: Controls if the filesystem shall be read-only.
                             type: boolean
@@ -2631,21 +2616,6 @@ spec:
                       minLength: 1
                       pattern: ^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$
                       type: string
-                    node:
-                      description: |-
-                        Deprecated: use Runtime.NodeType instead.
-                        Defines GPU requirements for the component.
-                        More info: https://www.radix.equinor.com/radix-config#node
-                      properties:
-                        gpu:
-                          description: |-
-                            Defines rules for allowed GPU types.
-                            More info: https://www.radix.equinor.com/radix-config#gpu
-                          type: string
-                        gpuCount:
-                          description: Defines minimum number of required GPUs.
-                          type: string
-                      type: object
                     ports:
                       description: List of ports that the component bind to.
                       items:
@@ -3712,21 +3682,6 @@ spec:
                               Enabled or disables collection of custom Prometheus metrics.
                               More info: https://www.radix.equinor.com/radix-config#monitoring-2
                             type: boolean
-                          node:
-                            description: |-
-                              Deprecated: use Runtime.NodeType instead.
-                              Environment specific GPU requirements for the job.
-                              More info: https://www.radix.equinor.com/radix-config#node
-                            properties:
-                              gpu:
-                                description: |-
-                                  Defines rules for allowed GPU types.
-                                  More info: https://www.radix.equinor.com/radix-config#gpu
-                                type: string
-                              gpuCount:
-                                description: Defines minimum number of required GPUs.
-                                type: string
-                            type: object
                           notifications:
                             description: Notifications about batch or job status changes
                             properties:
@@ -4266,21 +4221,6 @@ spec:
                       minLength: 1
                       pattern: ^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$
                       type: string
-                    node:
-                      description: |-
-                        Deprecated: use Runtime.NodeType instead.
-                        Defines GPU requirements for the job.
-                        More info: https://www.radix.equinor.com/radix-config#node
-                      properties:
-                        gpu:
-                          description: |-
-                            Defines rules for allowed GPU types.
-                            More info: https://www.radix.equinor.com/radix-config#gpu
-                          type: string
-                        gpuCount:
-                          description: Defines minimum number of required GPUs.
-                          type: string
-                      type: object
                     notifications:
                       description: Notifications about batch or job status changes
                       properties:

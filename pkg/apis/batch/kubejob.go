@@ -10,7 +10,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/runtime"
 	"github.com/equinor/radix-operator/pkg/apis/securitycontext"
 	operatorUtils "github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/annotations"
@@ -145,7 +144,6 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 		safeToRestart = batchJob.SafeToRestart
 	}
 	podAnnotations := getSafeToRestartAnnotations(safeToRestart, timeLimitSeconds, s.cfg.Operator.BatchSafeToRestartJobThreshold)
-
 
 	jobRuntime := jobComponent.GetRuntime()
 	if batchJob.Runtime != nil {

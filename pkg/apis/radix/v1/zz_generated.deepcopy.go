@@ -1194,11 +1194,6 @@ func (in *RadixBatchJob) DeepCopyInto(out *RadixBatchJob) {
 		*out = new(ResourceRequirements)
 		(*in).DeepCopyInto(*out)
 	}
-	if in.Node != nil {
-		in, out := &in.Node, &out.Node
-		*out = new(RadixNode)
-		**out = **in
-	}
 	if in.Runtime != nil {
 		in, out := &in.Runtime, &out.Runtime
 		*out = new(Runtime)
@@ -1550,7 +1545,6 @@ func (in *RadixComponent) DeepCopyInto(out *RadixComponent) {
 		*out = new(bool)
 		**out = **in
 	}
-	out.Node = in.Node
 	if in.Authentication != nil {
 		in, out := &in.Authentication, &out.Authentication
 		*out = new(Authentication)
@@ -1772,7 +1766,6 @@ func (in *RadixDeployComponent) DeepCopyInto(out *RadixDeployComponent) {
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
-	out.Node = in.Node
 	if in.Authentication != nil {
 		in, out := &in.Authentication, &out.Authentication
 		*out = new(Authentication)
@@ -1882,7 +1875,6 @@ func (in *RadixDeployJobComponent) DeepCopyInto(out *RadixDeployJobComponent) {
 		*out = new(RadixJobComponentPayload)
 		**out = **in
 	}
-	out.Node = in.Node
 	if in.TimeLimitSeconds != nil {
 		in, out := &in.TimeLimitSeconds, &out.TimeLimitSeconds
 		*out = new(int64)
@@ -2204,7 +2196,6 @@ func (in *RadixEnvironmentConfig) DeepCopyInto(out *RadixEnvironmentConfig) {
 		*out = new(bool)
 		**out = **in
 	}
-	out.Node = in.Node
 	if in.Authentication != nil {
 		in, out := &in.Authentication, &out.Authentication
 		*out = new(Authentication)
@@ -2727,7 +2718,6 @@ func (in *RadixJobComponent) DeepCopyInto(out *RadixJobComponent) {
 		}
 	}
 	in.Resources.DeepCopyInto(&out.Resources)
-	out.Node = in.Node
 	if in.TimeLimitSeconds != nil {
 		in, out := &in.TimeLimitSeconds, &out.TimeLimitSeconds
 		*out = new(int64)
@@ -2836,7 +2826,6 @@ func (in *RadixJobComponentEnvironmentConfig) DeepCopyInto(out *RadixJobComponen
 			(*in)[i].DeepCopyInto(&(*out)[i])
 		}
 	}
-	out.Node = in.Node
 	in.SecretRefs.DeepCopyInto(&out.SecretRefs)
 	if in.TimeLimitSeconds != nil {
 		in, out := &in.TimeLimitSeconds, &out.TimeLimitSeconds

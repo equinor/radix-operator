@@ -10,8 +10,6 @@ type RadixCommonEnvironmentConfig interface {
 	GetVariables() EnvVarsMap
 	GetSecretRefs() RadixSecretRefs
 	GetResources() ResourceRequirements
-	// Deprecated: use GetRuntime().GetNodeType() instead.
-	GetNode() RadixNode
 	GetImageTagName() string
 	GetHorizontalScaling() *RadixHorizontalScaling
 	GetReplicas() *int
@@ -57,10 +55,6 @@ func (config *RadixEnvironmentConfig) GetVariables() EnvVarsMap {
 
 func (config *RadixEnvironmentConfig) GetResources() ResourceRequirements {
 	return config.Resources
-}
-
-func (config *RadixEnvironmentConfig) GetNode() RadixNode {
-	return config.Node
 }
 
 func (config *RadixEnvironmentConfig) GetImageTagName() string {
@@ -137,10 +131,6 @@ func (config *RadixJobComponentEnvironmentConfig) GetVariables() EnvVarsMap {
 
 func (config *RadixJobComponentEnvironmentConfig) GetResources() ResourceRequirements {
 	return config.Resources
-}
-
-func (config *RadixJobComponentEnvironmentConfig) GetNode() RadixNode {
-	return config.Node
 }
 
 func (config *RadixJobComponentEnvironmentConfig) GetImageTagName() string {

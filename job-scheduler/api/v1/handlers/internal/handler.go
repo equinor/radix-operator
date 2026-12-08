@@ -383,7 +383,6 @@ func buildRadixBatchJob(jobScheduleDescription *common.JobScheduleDescription, d
 		Name:             internal.CreateJobName(),
 		JobId:            jobScheduleDescription.JobId,
 		Resources:        jobScheduleDescription.Resources.MapToRadixResourceRequirements(),
-		Node:             jobScheduleDescription.Node.MapToRadixNode(), // nolint:staticcheck // SA1019: Ignore linting deprecated fields
 		Runtime:          jobScheduleDescription.Runtime.MapToRadixRuntime(),
 		Variables:        jobScheduleDescription.Variables.MapToRadixEnvVarsMap(),
 		TimeLimitSeconds: jobScheduleDescription.TimeLimitSeconds,
