@@ -146,16 +146,11 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	}
 	podAnnotations := getSafeToRestartAnnotations(safeToRestart, timeLimitSeconds, s.cfg.Operator.BatchSafeToRestartJobThreshold)
 
-	node := jobComponent.GetNode()
-	if batchJob.Node != nil { // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-		node = batchJob.Node // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-	}
+
 	jobRuntime := jobComponent.GetRuntime()
 	if batchJob.Runtime != nil {
 		jobRuntime = batchJob.Runtime
 	}
-	nodeType := jobRuntime.GetNodeType()
-	nodeArch := runtime.GetArchitectureFromRuntimeOrDefault(jobRuntime)
 
 	backoffLimit := jobComponent.BackoffLimit
 	if batchJob.BackoffLimit != nil {
@@ -187,8 +182,6 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 			Containers:            containers,
 			Volumes:               volumes,
 			ImagePullSecrets:      s.getJobPodImagePullSecrets(rd),
-			Affinity:              operatorUtils.GetAffinityForBatchJob(ctx, node, nodeType, nodeArch),
-			Tolerations:           operatorUtils.GetScheduledJobPodSpecTolerations(node, nodeType),
 			ActiveDeadlineSeconds: timeLimitSeconds,
 			ServiceAccountName:    deployment.GetComponentServiceAccountName(jobComponent),
 		},
