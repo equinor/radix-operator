@@ -116,6 +116,10 @@ func hoistEmbeddedTaskSpecs(pipeline *pipelinev1.Pipeline, taskMap map[string]pi
 				errs = append(errs, fmt.Errorf("the pipeline task %s defines a custom task %s, which is not supported", pipelineSpecTask.Name, pipelineSpecTask.TaskSpec.Kind))
 				continue
 			}
+			if pipelineSpecTask.TaskRef != nil {
+				errs = append(errs, fmt.Errorf("the pipeline task %s defines both a taskRef and an inline taskSpec", pipelineSpecTask.Name))
+				continue
+			}
 			if _, taskExists := taskMap[pipelineSpecTask.Name]; taskExists {
 				conflict := "a task file"
 				if hoistedTaskNames[pipelineSpecTask.Name] {

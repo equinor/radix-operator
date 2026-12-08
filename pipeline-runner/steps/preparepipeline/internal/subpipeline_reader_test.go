@@ -262,6 +262,31 @@ spec:
 	assert.Contains(t, err.Error(), "another inline taskSpec")
 }
 
+func Test_ReadPipelineAndTasks_RejectsTaskRefAndInlineTaskSpec(t *testing.T) {
+	pipelineYaml := `
+apiVersion: tekton.dev/v1
+kind: Pipeline
+metadata:
+  name: pipeline-with-taskref-and-taskspec
+spec:
+  tasks:
+    - name: show
+      taskRef:
+        name: hello
+      taskSpec:
+        steps:
+          - name: show
+            image: alpine
+            script: echo done
+`
+	pipelineInfo := writeSubPipeline(t, pipelineYaml, map[string]string{"hello.yaml": helloTaskFile})
+
+	_, _, _, _, err := internal.NewSubPipelineReader().ReadPipelineAndTasks(pipelineInfo, "dev")
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "defines both a taskRef and an inline taskSpec")
+}
+
 func Test_ReadPipelineAndTasks_HoistsInlineTaskSpecInTasks(t *testing.T) {
 	pipelineYaml := `
 apiVersion: tekton.dev/v1

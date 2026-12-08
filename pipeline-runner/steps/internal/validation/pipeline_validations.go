@@ -28,13 +28,13 @@ func validatePipelineTasks(pipeline *pipelinev1.Pipeline) []error {
 		if task.PipelineRef != nil || task.PipelineSpec != nil {
 			errs = append(errs, fmt.Errorf("pipeline task %s: %w", task.Name, ErrPipelineInPipelineNotAllowed))
 		}
+		if task.TaskSpec != nil {
+			errs = append(errs, fmt.Errorf("pipeline task %s has an inline taskSpec, which must be hoisted to a taskRef: %w", task.Name, ErrInvalidPipelineTask))
+		}
 		taskRef := task.TaskRef
 		if taskRef == nil {
 			errs = append(errs, fmt.Errorf("pipeline task %s has no taskRef: %w", task.Name, ErrInvalidPipelineTask))
 			continue
-		}
-		if task.TaskSpec != nil {
-			errs = append(errs, fmt.Errorf("pipeline task %s has both a taskRef and a taskSpec: %w", task.Name, ErrInvalidPipelineTask))
 		}
 		if taskRef.Resolver != "" || len(taskRef.Params) > 0 {
 			errs = append(errs, fmt.Errorf("pipeline task %s uses a resolver in the taskRef: %w", task.Name, ErrTaskRefNotAllowed))

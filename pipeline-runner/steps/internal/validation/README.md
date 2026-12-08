@@ -16,6 +16,7 @@ The order matters, because some rules depend on earlier steps.
 2. **Load tasks.** A file is treated as a task only if `apiVersion` starts with `tekton.dev/`, `kind` is `Task`, and the name is longer than 1 character. Other files are ignored. Every task gets the volume `radix-git-deploy-key` (secret `git-ssh-keys`, mode `0444`).
 3. **Hoist inline tasks.** An inline `taskSpec` in `tasks` or `finally` becomes a separate Task named after the pipeline task, and is replaced with a `taskRef`. The Task gets the `taskSpec.metadata` labels and annotations and the git deploy key volume. The hoisting rejects:
    - Custom tasks (both `taskSpec.apiVersion` and `taskSpec.kind` set).
+   - A pipeline task that sets both `taskRef` and `taskSpec`.
    - An inline task whose name matches a task file or another inline task.
 4. **Validate the pipeline.** The Pipeline (after hoisting) is passed to [`ValidatePipeline`](pipeline_validations.go). This runs before the task lookup, so a `taskRef` that uses a resolver is reported as such and not as a missing task.
 5. **Validate tasks.** For each pipeline task in `tasks` and `finally` with a `taskRef.name`, the Task with that name is looked up and passed to [`ValidateTask`](task_validations.go). A missing Task is an error. Task files that no pipeline task references are not validated and not created. The errors from steps 4 and 5 are returned together.
@@ -75,7 +76,7 @@ These rules run after hoisting, so an inline `taskSpec` that was hoisted counts 
 |----|------|------------------|
 | P1 | The pipeline has at least one task. | `spec.tasks` |
 | P2 | Each pipeline task has a name and a `taskRef`. | `spec.tasks[*]`, `spec.finally[*]` |
-| P3 | A pipeline task does not have both `taskRef` and `taskSpec`. | `spec.tasks[*]`, `spec.finally[*]` |
+| P3 | A pipeline task has no `taskSpec`. Inline `taskSpec`s must be hoisted to a `taskRef` before validation. | `spec.tasks[*]`, `spec.finally[*]` |
 | P4 | A `taskRef` has only a `name` (and optionally `kind: Task`). It must not set `resolver`, resolver `params` or `apiVersion`, and the name must not be empty. This stops tasks from being fetched from outside the repository. | `spec.tasks[*].taskRef`, `spec.finally[*].taskRef` |
 | P5 | A pipeline task must not use `pipelineRef` or `pipelineSpec`. | `spec.tasks[*]`, `spec.finally[*]` |
 
