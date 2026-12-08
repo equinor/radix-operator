@@ -31,11 +31,11 @@ var nodeTypes = map[string]NodeType{
 	"gpu-nvidia-1-v1":       {Architecture: radixv1.RuntimeArchitectureAmd64},
 }
 
-// GetJobTemplate resolves the target PodTemplateSpec for a job from runtime config.
+// ResolveJobTemplate resolves the target PodTemplateSpec for a job from runtime config.
 // If runtime.NodeType is set, it takes precedence over Architecture and returns the matching
 // node type's WorkloadTemplate. Otherwise it resolves the architecture (falling back to
 // cfg.DefaultArchitecture) and returns its JobTemplate.
-func GetJobTemplate(runtimeCfg config.RuntimeConfig, runtime *radixv1.Runtime) (corev1.PodTemplateSpec, error) {
+func ResolveJobTemplate(runtimeCfg config.RuntimeConfig, runtime *radixv1.Runtime) (corev1.PodTemplateSpec, error) {
 	selectedArch := runtimeCfg.DefaultArchitecture
 	if runtime != nil {
 		if runtime.NodeType != nil && *runtime.NodeType != "" {

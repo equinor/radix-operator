@@ -172,7 +172,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 
 	volumes = s.appendPayloadSecretVolumes(batchJob, jobComponent, slices.Clone(volumes))
 
-	runtimeTemplate, err := runtime.GetJobTemplate(s.cfg.Runtime, jobRuntime)
+	runtimeTemplate, err := runtime.ResolveJobTemplate(s.cfg.Runtime, jobRuntime)
 	if err != nil {
 		return nil, err
 	}

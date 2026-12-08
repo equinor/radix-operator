@@ -108,7 +108,7 @@ func Test_GetJobTemplate(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			actual, err := runtime.GetJobTemplate(tc.runtimeCfg, tc.runtime)
+			actual, err := runtime.ResolveJobTemplate(tc.runtimeCfg, tc.runtime)
 			if tc.expectedError != "" {
 				require.Error(t, err)
 				assert.ErrorContains(t, err, tc.expectedError)
@@ -133,12 +133,12 @@ func Test_GetJobTemplate(t *testing.T) {
 			},
 		}
 
-		archTmpl, err := runtime.GetJobTemplate(cfg, nil)
+		archTmpl, err := runtime.ResolveJobTemplate(cfg, nil)
 		require.NoError(t, err)
 		archTmpl.Labels["mutated"] = "true"
 		assert.NotContains(t, cfg.Architectures["amd64"].JobTemplate.Labels, "mutated")
 
-		nodeTmpl, err := runtime.GetJobTemplate(cfg, &v1.Runtime{NodeType: new("gpu-nvidia-1-v1")})
+		nodeTmpl, err := runtime.ResolveJobTemplate(cfg, &v1.Runtime{NodeType: new("gpu-nvidia-1-v1")})
 		require.NoError(t, err)
 		nodeTmpl.Labels["mutated"] = "true"
 		assert.NotContains(t, cfg.NodeTypes["gpu-nvidia-1-v1"].WorkloadTemplate.Labels, "mutated")
