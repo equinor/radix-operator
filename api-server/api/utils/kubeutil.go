@@ -74,15 +74,13 @@ func getUserClientConfig(token string, impersonation accounts.Impersonation, opt
 	cfg := getServerClientConfig(options)
 
 	kubeConfig := &restclient.Config{
-		Host:            cfg.Host,
-		BearerToken:     token,
-		TLSClientConfig: restclient.TLSClientConfig{
-			Insecure:   cfg.Insecure,
-			ServerName: cfg.ServerName,
-			CAFile:     cfg.CAFile,
-			CAData:     cfg.CAData,
-			NextProtos: cfg.NextProtos,
-		},
+		Host:        cfg.Host,
+		BearerToken: token,
+		Insecure:    cfg.Insecure,
+		ServerName:  cfg.ServerName,
+		CAFile:      cfg.CAFile,
+		CAData:      cfg.CAData,
+		NextProtos:  cfg.NextProtos,
 	}
 
 	if impersonation.PerformImpersonation() {
