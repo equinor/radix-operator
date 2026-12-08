@@ -4,6 +4,7 @@ spec:
     seccompProfile:
       type: RuntimeDefault
   automountServiceAccountToken: false
+  restartPolicy: Never
   containers:
     - name: workload
       imagePullPolicy: Always
