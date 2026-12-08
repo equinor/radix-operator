@@ -55,17 +55,10 @@ config:
     kubeClientRateLimitBurst: 500
     kubeClientRateLimitQPS: 500
 
-    jobSchedulerImage:
-      tag: "{{IMAGE_TAG}}"
     azureKeyVaultTenantID: 01234567-8901-2345-6789-012345678901
     gateway:
       name: some-name
       namespace: some-namespace
-    certificateAutomation:
-      defaultIssuer: "some-cluster-issuer" # Optional. If set, must match a key in issuers
-      issuers:
-        some-cluster-issuer:
-          clusterIssuerName: some-cluster-issuer
 
   # Mirrors the radix-flux override; "{{ARCH}}" is replaced with the host architecture at install time.
   runtime:
@@ -131,6 +124,47 @@ config:
           containers:
             - name: session-store
               image: docker.io/redis:7.4.2
+
+    jobSchedulerTemplate:
+      overlay:
+        spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/os
+                        operator: In
+                        values:
+                          - linux
+                      - key: kubernetes.io/arch
+                        operator: In
+                        values:
+                          - "{{ARCH}}"
+          containers:
+            - name: scheduler
+              image: local-kind-repo/job-scheduler:{{IMAGE_TAG}}
+              imagePullPolicy: IfNotPresent
+
+    jobAuxTemplate:
+      overlay:
+        spec:
+          affinity:
+            nodeAffinity:
+              requiredDuringSchedulingIgnoredDuringExecution:
+                nodeSelectorTerms:
+                  - matchExpressions:
+                      - key: kubernetes.io/os
+                        operator: In
+                        values:
+                          - linux
+                      - key: kubernetes.io/arch
+                        operator: In
+                        values:
+                          - "{{ARCH}}"
+          containers:
+            - name: aux
+              imagePullPolicy: IfNotPresent
 
   apiServer:
     logLevel: debug

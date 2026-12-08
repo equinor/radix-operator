@@ -9,6 +9,8 @@ import (
 	"github.com/equinor/radix-common/utils/slice"
 	envvarsmodels "github.com/equinor/radix-operator/api-server/api/environmentvariables/models"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
+	"github.com/equinor/radix-operator/pkg/apis/config"
+	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	crdUtils "github.com/equinor/radix-operator/pkg/apis/utils"
@@ -23,35 +25,23 @@ type EnvVarsHandler interface {
 	ChangeEnvVar(ctx context.Context, appName, envName, componentName string, envVarsParams []envvarsmodels.EnvVarParameter) error
 }
 
-// EnvVarsHandlerOptions defines a configuration function
-type EnvVarsHandlerOptions func(*envVarsHandler)
-
-// WithAccounts configures all EnvVarsHandler fields
-func WithAccounts(accounts accounts.Accounts) EnvVarsHandlerOptions {
-	return func(eh *envVarsHandler) {
-		kubeUtil, _ := kube.New(accounts.UserAccount.Client, accounts.UserAccount.RadixClient, accounts.UserAccount.KedaClient, accounts.UserAccount.SecretProviderClient)
-		eh.kubeUtil = kubeUtil
-		eh.inClusterClient = accounts.ServiceAccount.Client
-		eh.accounts = accounts
-	}
-}
-
 // EnvVarsHandler Instance variables
 type envVarsHandler struct {
 	kubeUtil        *kube.Kube
 	inClusterClient kubernetes.Interface
 	accounts        accounts.Accounts
+	cfg             config.Config
 }
 
-// Init Constructor.
-// Use the WithAccounts configuration function to configure a 'ready to use' EnvVarsHandler.
-// EnvVarsHandlerOptions are processed in the sequence they are passed to this function.
-func Init(opts ...EnvVarsHandlerOptions) EnvVarsHandler {
-	eh := envVarsHandler{}
-	for _, opt := range opts {
-		opt(&eh)
+// NewEnvVarsHandler creates a new EnvVarsHandler
+func NewEnvVarsHandler(accounts accounts.Accounts, cfg config.Config) EnvVarsHandler {
+	kubeUtil, _ := kube.New(accounts.UserAccount.Client, accounts.UserAccount.RadixClient, accounts.UserAccount.KedaClient, accounts.UserAccount.SecretProviderClient)
+	return &envVarsHandler{
+		kubeUtil:        kubeUtil,
+		inClusterClient: accounts.ServiceAccount.Client,
+		accounts:        accounts,
+		cfg:             cfg,
 	}
-	return &eh
 }
 
 // GetComponentEnvVars Get environment variables with metadata for the component
@@ -70,13 +60,23 @@ func (eh *envVarsHandler) GetComponentEnvVars(ctx context.Context, appName strin
 	if err != nil {
 		return nil, err
 	}
-	envVars, err := eh.getDeploymentEnvironmentVariables(ctx, appName, rd.Spec.Environment, radixDeployComponent)
-	if err != nil {
-		return nil, err
-	}
 	secretNamesMap := make(map[string]any)
 	secretNamesMap = appendKeysToMap(secretNamesMap, radixDeployComponent.GetSecrets())
 	secretNamesMap = appendSecretRefsKeysToMap(secretNamesMap, radixDeployComponent.GetSecretRefs())
+
+	var envVars []corev1.EnvVar
+	if radixDeployComponent.GetType() == v1.RadixComponentTypeJob {
+		envVars = slice.FindAll(
+			deployment.GetEnvironmentVariables(appName, eh.cfg, rd, radixDeployComponent, envVarsConfigMap),
+			isNonSecretEnvVar,
+		)
+	} else {
+		envVars, err = eh.getDeploymentEnvironmentVariables(ctx, appName, rd.Spec.Environment, radixDeployComponent)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var apiEnvVars []envvarsmodels.EnvVar
 	for _, envVar := range envVars {
 		apiEnvVar := envvarsmodels.EnvVar{Name: envVar.Name}
@@ -175,9 +175,11 @@ func (eh *envVarsHandler) getDeploymentEnvironmentVariables(ctx context.Context,
 	if !ok {
 		return nil, fmt.Errorf("container %s not found in deployment", radixDeployComponent.GetName())
 	}
-	return slice.FindAll(componentContainer.Env, func(envVar corev1.EnvVar) bool {
-		return envVar.ValueFrom == nil || envVar.ValueFrom.SecretKeyRef == nil
-	}), nil
+	return slice.FindAll(componentContainer.Env, isNonSecretEnvVar), nil
+}
+
+func isNonSecretEnvVar(envVar corev1.EnvVar) bool {
+	return envVar.ValueFrom == nil || envVar.ValueFrom.SecretKeyRef == nil
 }
 
 func getComponent(rd *v1.RadixDeployment, componentName string) v1.RadixCommonDeployComponent {

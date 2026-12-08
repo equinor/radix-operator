@@ -13,6 +13,19 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
+func (deploy *Deployment) reconcileServiceMonitor(ctx context.Context, component v1.RadixCommonDeployComponent) error {
+	if component.GetMonitoring() {
+		if err := deploy.createOrUpdateServiceMonitor(ctx, component); err != nil {
+			return fmt.Errorf("failed to create service monitor: %w", err)
+		}
+	} else {
+		if err := deploy.deleteServiceMonitorForComponent(ctx, component); err != nil {
+			return fmt.Errorf("failed to delete servicemonitor: %w", err)
+		}
+	}
+	return nil
+}
+
 func (deploy *Deployment) createOrUpdateServiceMonitor(ctx context.Context, deployComponent v1.RadixCommonDeployComponent) error {
 	monitoringConfig := deployComponent.GetMonitoringConfig()
 	if monitoringConfig.PortName == "" {

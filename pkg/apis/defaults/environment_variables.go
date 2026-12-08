@@ -36,4 +36,7 @@ const (
 
 	// RadixDeploymentEnvironmentVariable Name of Radix Deployment
 	RadixDeploymentEnvironmentVariable = "RADIX_DEPLOYMENT"
+
+	// JobSchedulerHistoryLimit Environment variable to configure batch history limit per job scheduler
+	JobSchedulerHistoryLimit = "HISTORY_LIMIT"
 )

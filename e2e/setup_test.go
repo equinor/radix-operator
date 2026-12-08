@@ -72,10 +72,9 @@ var componentSpecs = []struct {
 		ImageName:  "local-kind-repo/pipeline-runner",
 	},
 	{
-		Name:         "radix-job-scheduler",
-		Dockerfile:   "job-scheduler.Dockerfile",
-		ImageName:    "local-kind-repo/job-scheduler",
-		HelmValueKey: "config.operator.jobSchedulerImage",
+		Name:       "radix-job-scheduler",
+		Dockerfile: "job-scheduler.Dockerfile",
+		ImageName:  "local-kind-repo/job-scheduler",
 	},
 	{
 		Name:         "radix-api-server",

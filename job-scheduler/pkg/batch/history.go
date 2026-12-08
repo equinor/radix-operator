@@ -59,20 +59,19 @@ func (h *history) Cleanup(ctx context.Context, existingRadixBatchNamesMap map[st
 
 	logger.Debug().Msg("cleanup RadixBatch history for succeeded batches")
 	var errs []error
-	historyLimit := h.env.RadixJobSchedulersPerEnvironmentHistoryLimit
-	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.SucceededRadixBatches, historyLimit, existingRadixBatchNamesMap); err != nil {
+	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.SucceededRadixBatches, h.env.HistoryLimit, existingRadixBatchNamesMap); err != nil {
 		errs = append(errs, err)
 	}
 	logger.Debug().Msg("cleanup RadixBatch history for not succeeded batches")
-	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.NotSucceededRadixBatches, historyLimit, existingRadixBatchNamesMap); err != nil {
+	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.NotSucceededRadixBatches, h.env.HistoryLimit, existingRadixBatchNamesMap); err != nil {
 		errs = append(errs, err)
 	}
 	logger.Debug().Msg("cleanup RadixBatch history for succeeded single jobs")
-	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.SucceededSingleJobs, historyLimit, existingRadixBatchNamesMap); err != nil {
+	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.SucceededSingleJobs, h.env.HistoryLimit, existingRadixBatchNamesMap); err != nil {
 		errs = append(errs, err)
 	}
 	logger.Debug().Msg("cleanup RadixBatch history for not succeeded single jobs")
-	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.NotSucceededSingleJobs, historyLimit, existingRadixBatchNamesMap); err != nil {
+	if err := h.cleanupRadixBatchHistory(ctx, completedRadixBatches.NotSucceededSingleJobs, h.env.HistoryLimit, existingRadixBatchNamesMap); err != nil {
 		errs = append(errs, err)
 	}
 	logger.Debug().Msg("delete orphaned payload secrets")

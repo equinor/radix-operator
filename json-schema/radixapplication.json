@@ -4365,7 +4365,13 @@
                 "format": "int32",
                 "maximum": 65535,
                 "minimum": 1024,
-                "type": "integer"
+                "type": "integer",
+                "x-kubernetes-validations": [
+                  {
+                    "message": "port 18081 is reserved for job-scheduler health checks",
+                    "rule": "self != 18081"
+                  }
+                ]
               },
               "secretRefs": {
                 "description": "Configuration for external secret stores, like Azure KeyVault.\nMore info: https://www.radix.equinor.com/radix-config#secretrefs",

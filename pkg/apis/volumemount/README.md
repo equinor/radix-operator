@@ -137,12 +137,12 @@ flowchart TD
     F --> G["Network policies, gateway"]
     G --> L{{"For each component and job"}}
 
-    subgraph comp ["syncComponent / syncJobComponent (one component or job)"]
+    subgraph comp ["syncComponent / syncJob (one component or job)"]
         direction TB
         C4["ReconcileComponentVolumes(RD, component or job)<br/>reuse the current PV/PVC matching the spec,<br/>or create a new pair;<br/>delete all other PV/PVCs of the component;<br/>returns volumes + mounts"]:::vol
-        C1["syncDeploymentForRadixComponent(component or job scheduler, volumes, mounts)<br/>ConfigMaps, ServiceAccount"]
-        C2["reconcileDeployComponent<br/>component: volumes + mounts on the Deployment;<br/>job scheduler: no volumes"]
-        C6["reconcileJobAuxDeployment (jobs only)<br/>job volumes + mounts on the aux Deployment (canary)"]:::vol
+        C1["ConfigMaps, ServiceAccount"]
+        C2["reconcileDeployComponent (components) /<br/>createOrUpdateJobSchedulerDeployment (jobs, no volumes)"]
+        C6["createOrUpdateJobAuxDeployment (jobs only)<br/>job volumes + mounts on the aux Deployment (canary)"]:::vol
         C7["ApplyDeployment"]
         C8["Scaler, Service, PDB, HTTPRoute, ServiceMonitor"]
         C4 --> C1 --> C2 --> C6 --> C7 --> C8
