@@ -14,6 +14,7 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+// Deprecated: Remove after migration to the new config
 // GetAffinityForDeployComponent  Gets component pod specific affinity
 func GetAffinityForDeployComponent(ctx context.Context, component radixv1.RadixCommonDeployComponent, appName string, componentName string) *corev1.Affinity {
 	nodeAffinity := getNodeAffinityForDeployComponent(ctx, component)
@@ -24,6 +25,7 @@ func GetAffinityForDeployComponent(ctx context.Context, component radixv1.RadixC
 
 }
 
+// Deprecated: Remove after migration to the new config
 // GetAffinityForBatchJob  Gets batch job pod specific affinity
 func GetAffinityForBatchJob(ctx context.Context, node *radixv1.RadixNode, nodeType *string, nodeArch string) *corev1.Affinity {
 	return &corev1.Affinity{
@@ -31,6 +33,7 @@ func GetAffinityForBatchJob(ctx context.Context, node *radixv1.RadixNode, nodeTy
 	}
 }
 
+// Deprecated: Remove after migration to the new config
 // GetAffinityForPipelineJob Gets pipeline job pod specific affinity
 func GetAffinityForPipelineJob(nodeArch string) *corev1.Affinity {
 	return &corev1.Affinity{

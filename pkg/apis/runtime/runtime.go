@@ -5,6 +5,7 @@ import (
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 )
 
+// Deprecated: Remove after migration to the new config
 // NodeType holds information about a node type attributes
 type NodeType struct {
 	// Architecture is the architecture of the node type
@@ -12,8 +13,10 @@ type NodeType struct {
 }
 
 const (
+	// Deprecated: Remove after migration to the new config
 	// NodeTypeAffinityKey is the label key for the custom node type
 	NodeTypeAffinityKey = "radix-nodetype"
+	// Deprecated: Remove after migration to the new config
 	// NodeTypeTolerationKey is the taint key for the custom node type
 	NodeTypeTolerationKey = "radix-nodetype"
 )
@@ -24,6 +27,7 @@ var nodeTypes = map[string]NodeType{
 	"gpu-nvidia-1-v1":       {Architecture: radixv1.RuntimeArchitectureAmd64},
 }
 
+// Deprecated: Remove after migration to the new config
 // GetArchitectureFromRuntime returns architecture from Runtime.
 // If Runtime is nil or Runtime.Architecture is empty then defaults.DefaultNodeSelectorArchitecture is returned with false flag
 func GetArchitectureFromRuntime(runtime *radixv1.Runtime) (string, bool) {
@@ -39,6 +43,7 @@ func GetArchitectureFromRuntime(runtime *radixv1.Runtime) (string, bool) {
 
 }
 
+// Deprecated: Remove after migration to the new config
 // GetArchitectureFromRuntimeOrDefault returns architecture from Runtime.
 func GetArchitectureFromRuntimeOrDefault(runtime *radixv1.Runtime) string {
 	architecture, _ := GetArchitectureFromRuntime(runtime)
