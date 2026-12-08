@@ -27,20 +27,20 @@ func TestValidateTask(t *testing.T) {
 		// unexpectedText lists text that must not be in the error message.
 		unexpectedText []string
 	}{
-		"task without steps is rejected": {
+		"T1: task without steps is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec:       pipelinev1.TaskSpec{},
 			},
 			expectedErrors: []error{validation.ErrEmptyStepList},
 		},
-		"minimal task with one step is accepted": {
+		"T1: minimal task with one step is accepted": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1"}}},
 			},
 		},
-		"secret volume with a non-Radix secret is rejected": {
+		"T4: secret volume with a non-Radix secret is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -50,7 +50,7 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{validation.ErrSecretReferenceNotAllowed},
 		},
-		"secret volume with the git deploy key secret is accepted": {
+		"T4, T5: secret volume with the git deploy key secret is accepted": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -62,7 +62,7 @@ func TestValidateTask(t *testing.T) {
 				},
 			},
 		},
-		"volume with a name starting with radix is rejected": {
+		"T5: volume with a name starting with radix is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -72,7 +72,26 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{validation.ErrRadixVolumeNameNotAllowed},
 		},
-		"hostPath volume is rejected": {
+		"T5: secret volume with a name starting with radix and the build secrets is accepted": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "radix-build-secrets", Secret: &corev1.SecretVolumeSource{SecretName: pipelineDefaults.SubstitutionRadixBuildSecretsTarget}}},
+				},
+			},
+		},
+		"T5: non-secret volume with a name starting with radix is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "radix-work", EmptyDir: &corev1.EmptyDirVolumeSource{}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrRadixVolumeNameNotAllowed},
+		},
+		"T8: hostPath volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -83,7 +102,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 			expectedText:   []string{"hostPath"},
 		},
-		"allow-listed label and annotation are accepted": {
+		"T6, T7: allow-listed label and annotation are accepted": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{
 					Name:        "Test Task",
@@ -93,7 +112,7 @@ func TestValidateTask(t *testing.T) {
 				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1"}}},
 			},
 		},
-		"label and annotation that are not allow-listed are rejected": {
+		"T6, T7: label and annotation that are not allow-listed are rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{
 					Name:        "Test Task",
@@ -105,7 +124,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrIllegalTaskLabel, validation.ErrIllegalTaskAnnotation},
 			expectedText:   []string{"ILLEGAL_LABEL", "ILLEGAL_ANNOTATION"},
 		},
-		"multiple violations are reported together": {
+		"T1, T4, T5, T6, T7, T8: multiple violations are reported together": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{
 					Name:        "Test Task",
@@ -126,9 +145,10 @@ func TestValidateTask(t *testing.T) {
 				validation.ErrSecretReferenceNotAllowed,
 				validation.ErrIllegalTaskAnnotation,
 				validation.ErrIllegalTaskLabel,
+				validation.ErrVolumeSourceNotAllowed,
 			},
 		},
-		"every non-Radix secret in env and envFrom is rejected and build secrets are not reported": {
+		"T2, T3: every non-Radix secret in env and envFrom is rejected and build secrets are not reported": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -147,7 +167,7 @@ func TestValidateTask(t *testing.T) {
 			expectedText:   []string{"first-illegal-secret", "second-illegal-secret", "third-illegal-secret", "show-secrets"},
 			unexpectedText: []string{pipelineDefaults.SubstitutionRadixBuildSecretsTarget},
 		},
-		"allow-listed volumes, env sources and securityContext are accepted": {
+		"T2, T3, T4, T5, T8, T10, T11: allow-listed volumes, env sources and securityContext are accepted": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -173,7 +193,7 @@ func TestValidateTask(t *testing.T) {
 				},
 			},
 		},
-		"projected volume with a secret is rejected": {
+		"T8: projected volume with a secret is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -186,7 +206,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 			expectedText:   []string{"projected"},
 		},
-		"projected volume with a service account token is rejected": {
+		"T8: projected volume with a service account token is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -198,7 +218,7 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 		},
-		"csi volume is rejected": {
+		"T8: csi volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -209,7 +229,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 			expectedText:   []string{"csi"},
 		},
-		"ephemeral volume is rejected": {
+		"T8: ephemeral volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -219,7 +239,7 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 		},
-		"configMap volume is rejected": {
+		"T8: configMap volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -229,7 +249,7 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 		},
-		"persistentVolumeClaim volume is rejected": {
+		"T8: persistentVolumeClaim volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -239,7 +259,7 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 		},
-		"image volume is rejected": {
+		"T8: image volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -249,22 +269,41 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
 		},
-		"step referencing a StepAction by name is rejected": {
+		"T8: nfs volume is rejected": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "v", NFS: &corev1.NFSVolumeSource{Server: "nfs.example.com", Path: "/"}}},
+				},
+			},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+			expectedText:   []string{"nfs"},
+		},
+		"T8: volume without a source is accepted": {
+			task: pipelinev1.Task{
+				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
+				Spec: pipelinev1.TaskSpec{
+					Steps:   []pipelinev1.Step{{Name: "step1"}},
+					Volumes: []corev1.Volume{{Name: "no-source"}},
+				},
+			},
+		},
+		"T9: step referencing a StepAction by name is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Ref: &pipelinev1.Ref{Name: "my-step-action"}}}},
 			},
 			expectedErrors: []error{validation.ErrStepActionNotAllowed},
-			expectedText:   []string{"my-step-action"},
 		},
-		"step referencing a StepAction through a resolver is rejected": {
+		"T9: step referencing a StepAction through a resolver is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Ref: &pipelinev1.Ref{Resolver: "http"}}}},
 			},
 			expectedErrors: []error{validation.ErrStepActionNotAllowed},
 		},
-		"step env with a configMapKeyRef is rejected": {
+		"T10: step env with a configMapKeyRef is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Env: []corev1.EnvVar{{Name: "A", ValueFrom: configMapKeyRef}}}}},
@@ -272,7 +311,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
 			expectedText:   []string{"configMapKeyRef"},
 		},
-		"step env with a fileKeyRef is rejected": {
+		"T10: step env with a fileKeyRef is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec:       pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{Name: "step1", Env: []corev1.EnvVar{{Name: "A", ValueFrom: fileKeyRef}}}}},
@@ -280,7 +319,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
 			expectedText:   []string{"fileKeyRef"},
 		},
-		"step envFrom with a configMapRef is rejected": {
+		"T10: step envFrom with a configMapRef is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{
@@ -291,7 +330,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
 			expectedText:   []string{"configMapRef"},
 		},
-		"sidecar env with a configMapKeyRef is rejected": {
+		"T10: sidecar env with a configMapKeyRef is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -302,7 +341,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
 			expectedText:   []string{"sidecar sc"},
 		},
-		"stepTemplate envFrom with a configMapRef is rejected": {
+		"T10: stepTemplate envFrom with a configMapRef is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -313,7 +352,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrEnvSourceNotAllowed},
 			expectedText:   []string{"stepTemplate"},
 		},
-		"step with an Unconfined appArmorProfile is rejected": {
+		"T11: step with an Unconfined appArmorProfile is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{Steps: []pipelinev1.Step{{
@@ -324,7 +363,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrSecurityContextNotAllowed},
 			expectedText:   []string{"appArmorProfile"},
 		},
-		"sidecar with an Unmasked procMount is rejected": {
+		"T11: sidecar with an Unmasked procMount is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{
@@ -335,7 +374,7 @@ func TestValidateTask(t *testing.T) {
 			expectedErrors: []error{validation.ErrSecurityContextNotAllowed},
 			expectedText:   []string{"procMount"},
 		},
-		"stepTemplate with an Unconfined appArmorProfile is rejected": {
+		"T11: stepTemplate with an Unconfined appArmorProfile is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
 				Spec: pipelinev1.TaskSpec{

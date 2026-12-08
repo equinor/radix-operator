@@ -73,7 +73,7 @@ func validateStepActions(task *pipelinev1.Task) []error {
 	var errs []error
 	for _, step := range task.Spec.Steps {
 		if step.Ref != nil {
-			errs = append(errs, fmt.Errorf("step %s references the StepAction %q: %w", step.Name, step.Ref.Name, ErrStepActionNotAllowed))
+			errs = append(errs, fmt.Errorf("step %s references a StepAction: %w", step.Name, ErrStepActionNotAllowed))
 		}
 	}
 	return errs
