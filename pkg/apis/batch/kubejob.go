@@ -169,9 +169,6 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	if err != nil {
 		return nil, err
 	}
-	// TODO:
-	// - Move config to base yaml as much as possible
-	// - Merge architecture specifc overrides
 
 	podTemplate, err := kubemerge.MergePodTemplate(runtimeTemplate, corev1.PodTemplateSpec{
 		Labels:      podLabels,
