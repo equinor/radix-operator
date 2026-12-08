@@ -45,7 +45,7 @@ func NewSyncer(kubeclient kubernetes.Interface, kubeUtil *kube.Kube, radixClient
 		radixClient:   radixClient,
 		radixBatch:    radixBatch,
 		registration:  registration,
-		config:        config,
+		cfg:        config,
 		restartedJobs: map[string]radixv1.RadixBatchJob{},
 		clock:         clock.RealClock{},
 	}
@@ -63,7 +63,7 @@ type syncer struct {
 	radixClient   radixclient.Interface
 	radixBatch    *radixv1.RadixBatch
 	registration  *radixv1.RadixRegistration
-	config        config.Config
+	cfg        config.Config
 	restartedJobs map[string]radixv1.RadixBatchJob
 	clock         clock.Clock
 }

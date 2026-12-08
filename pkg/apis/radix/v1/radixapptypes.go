@@ -1768,7 +1768,9 @@ type ComponentSource struct {
 type RuntimeArchitecture string
 
 const (
+	// Deprecated: Remove after migration to the new config
 	RuntimeArchitectureAmd64 RuntimeArchitecture = "amd64"
+	// Deprecated: Remove after migration to the new config
 	RuntimeArchitectureArm64 RuntimeArchitecture = "arm64"
 )
 

@@ -763,6 +763,13 @@ func TestParse_RuntimeDefaultArchitectureValidation(t *testing.T) {
 				cfg.Runtime.DefaultArchitecture = ""
 			},
 		},
+		"empty architectures and empty default architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = ""
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
+				cfg.Runtime.NodeTypes = nil
+			},
+		},
 		"undefined architecture should fail": {
 			mutateConfig: func(cfg *config.Config) {
 				cfg.Runtime.DefaultArchitecture = "s390x"
@@ -840,7 +847,7 @@ func TestParse_RuntimeNodeTypesArchitectureValidation(t *testing.T) {
 					},
 				}
 			},
-			expectedError: `failed to validate config: field "Runtime.Architectures" did not pass validation expression`,
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
 		},
 	}
 

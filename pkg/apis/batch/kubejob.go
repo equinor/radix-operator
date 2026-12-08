@@ -14,6 +14,7 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/securitycontext"
 	operatorUtils "github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/annotations"
+	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -143,7 +144,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	if batchJob.SafeToRestart != nil {
 		safeToRestart = batchJob.SafeToRestart
 	}
-	podAnnotations := getSafeToRestartAnnotations(safeToRestart, timeLimitSeconds, s.config.Operator.BatchSafeToRestartJobThreshold)
+	podAnnotations := getSafeToRestartAnnotations(safeToRestart, timeLimitSeconds, s.cfg.Operator.BatchSafeToRestartJobThreshold)
 
 	node := jobComponent.GetNode()
 	if batchJob.Node != nil { // nolint:staticcheck // SA1019: Ignore linting deprecated fields
@@ -171,6 +172,34 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 
 	volumes = s.appendPayloadSecretVolumes(batchJob, jobComponent, slices.Clone(volumes))
 
+	runtimeTemplate, err := runtime.GetJobTemplate(s.cfg.Runtime, jobRuntime)
+	if err != nil {
+		return nil, err
+	}
+	// TODO:
+	// - Move config to base yaml as much as possible
+	// - Merge architecture specifc overrides
+
+	podTemplate, err := kubemerge.MergePodTemplate(s.cfg.Runtime.JobTemplate.Base, s.cfg.Runtime.JobTemplate.Overlay, runtimeTemplate, corev1.PodTemplateSpec{
+		Labels:      podLabels,
+		Annotations: podAnnotations,
+		Spec: corev1.PodSpec{
+			Containers:                   containers,
+			Volumes:                      volumes,
+			SecurityContext:              securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault)),
+			RestartPolicy:                corev1.RestartPolicyNever,
+			ImagePullSecrets:             s.getJobPodImagePullSecrets(rd),
+			Affinity:                     operatorUtils.GetAffinityForBatchJob(ctx, node, nodeType, nodeArch),
+			Tolerations:                  operatorUtils.GetScheduledJobPodSpecTolerations(node, nodeType),
+			ActiveDeadlineSeconds:        timeLimitSeconds,
+			ServiceAccountName:           deployment.GetComponentServiceAccountName(jobComponent),
+			AutomountServiceAccountToken: new(false),
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to merge pod spec for batchjob %s: %w", batchJob.Name, err)
+	}
+
 	job := &batchv1.Job{
 		Name:            kubeJobName,
 		Labels:          jobLabels,
@@ -180,37 +209,20 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 			BackoffLimit:            backoffLimit,
 			TTLSecondsAfterFinished: new(int32(86400)),
 			PodFailurePolicy:        failurePolicy,
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{
-					Labels:      podLabels,
-					Annotations: podAnnotations,
-				},
-				Spec: corev1.PodSpec{
-					Containers:                   containers,
-					Volumes:                      volumes,
-					SecurityContext:              securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault)),
-					RestartPolicy:                corev1.RestartPolicyNever,
-					ImagePullSecrets:             s.getJobPodImagePullSecrets(rd),
-					Affinity:                     operatorUtils.GetAffinityForBatchJob(ctx, node, nodeType, nodeArch),
-					Tolerations:                  operatorUtils.GetScheduledJobPodSpecTolerations(node, nodeType),
-					ActiveDeadlineSeconds:        timeLimitSeconds,
-					ServiceAccountName:           deployment.GetComponentServiceAccountName(jobComponent),
-					AutomountServiceAccountToken: new(false),
-				},
-			},
+			Template:                podTemplate,
 		},
 	}
 	return job, nil
 }
 
 func (s *syncer) getJobPodImagePullSecrets(rd *radixv1.RadixDeployment) []corev1.LocalObjectReference {
-	if s.config.Common.ExternalRegistryAuthSecret == "" {
+	if s.cfg.Common.ExternalRegistryAuthSecret == "" {
 		return rd.Spec.ImagePullSecrets
 	}
 
 	return append(
 		rd.Spec.ImagePullSecrets,
-		corev1.LocalObjectReference{Name: s.config.Common.ExternalRegistryAuthSecret},
+		corev1.LocalObjectReference{Name: s.cfg.Common.ExternalRegistryAuthSecret},
 	)
 }
 
@@ -307,7 +319,7 @@ func getJobImage(jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv
 }
 
 func (s *syncer) getContainerEnvironmentVariables(ctx context.Context, rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv1.RadixBatchJob, kubeJobName string) ([]corev1.EnvVar, error) {
-	environmentVariables, err := deployment.GetEnvironmentVariablesForRadixOperator(ctx, s.kubeUtil, s.config, rd.Spec.AppName, rd, jobComponent) //nolint:staticcheck
+	environmentVariables, err := deployment.GetEnvironmentVariablesForRadixOperator(ctx, s.kubeUtil, s.cfg, rd.Spec.AppName, rd, jobComponent) //nolint:staticcheck
 	if err != nil {
 		return nil, err
 	}
@@ -338,10 +350,10 @@ func applyBatchJobEnvironmentVariables(batchJob *radixv1.RadixBatchJob, componen
 
 func (s *syncer) getContainerResources(batchJob *radixv1.RadixBatchJob, jobComponent *radixv1.RadixDeployJobComponent) (corev1.ResourceRequirements, error) {
 	if batchJob.Resources != nil {
-		return operatorUtils.BuildResourceRequirement(s.config, batchJob.Resources)
+		return operatorUtils.BuildResourceRequirement(s.cfg, batchJob.Resources)
 	}
 
-	return operatorUtils.GetResourceRequirements(s.config, jobComponent)
+	return operatorUtils.GetResourceRequirements(s.cfg, jobComponent)
 }
 
 func getContainerPorts(radixJobComponent *radixv1.RadixDeployJobComponent) []corev1.ContainerPort {

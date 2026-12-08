@@ -1177,7 +1177,13 @@ func (s *syncerTestSuite) Test_Batch_AffinityFromRuntime() {
 	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
 	s.Require().NoError(err)
 
-	sut := s.createSyncer(batch, config.Config{})
+	sut := s.createSyncer(batch, config.Config{
+		Runtime: config.RuntimeConfig{
+			Architectures: map[string]config.ArchitectureSpec{
+				runtimeArch: {},
+			},
+		},
+	})
 	s.Require().NoError(sut.OnSync(context.Background()))
 
 	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
@@ -1836,7 +1842,13 @@ func (s *syncerTestSuite) Test_JobWithGpuNode() {
 	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
 	s.Require().NoError(err)
 
-	sut := s.createSyncer(batch, config.Config{})
+	sut := s.createSyncer(batch, config.Config{
+		Runtime: config.RuntimeConfig{
+			Architectures: map[string]config.ArchitectureSpec{
+				arch: {},
+			},
+		},
+	})
 	s.Require().NoError(sut.OnSync(context.Background()))
 	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
 	s.Require().Len(jobs.Items, 2)
