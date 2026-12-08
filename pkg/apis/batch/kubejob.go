@@ -172,7 +172,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 
 	volumes = s.appendPayloadSecretVolumes(batchJob, jobComponent, slices.Clone(volumes))
 
-	runtimeTemplate, err := runtime.ResolveJobTemplate(s.cfg.Runtime, jobRuntime)
+	runtimeTemplate, err := s.cfg.Runtime.ResolveJobTemplate(jobRuntime, jobComponent.Name)
 	if err != nil {
 		return nil, err
 	}
@@ -180,7 +180,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	// - Move config to base yaml as much as possible
 	// - Merge architecture specifc overrides
 
-	podTemplate, err := kubemerge.MergePodTemplate(s.cfg.Runtime.JobTemplate.Base, s.cfg.Runtime.JobTemplate.Overlay, runtimeTemplate, corev1.PodTemplateSpec{
+	podTemplate, err := kubemerge.MergePodTemplate(runtimeTemplate, corev1.PodTemplateSpec{
 		Labels:      podLabels,
 		Annotations: podAnnotations,
 		Spec: corev1.PodSpec{
