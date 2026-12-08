@@ -109,11 +109,8 @@ func validateVolumeSecret(volume corev1.Volume) []error {
 
 // validateVolumeSource allows only emptyDir and secret volumes. A secret volume is validated by validateVolumeSecret.
 func validateVolumeSource(volume corev1.Volume) []error {
-	if volume.HostPath != nil {
-		return []error{fmt.Errorf("volume %s: %w", volume.Name, ErrHostPathNotAllowed)}
-	}
 	var errs []error
-	for _, field := range unsupportedFields(volume.VolumeSource, "emptyDir", "secret", "hostPath") {
+	for _, field := range unsupportedFields(volume.VolumeSource, "emptyDir", "secret") {
 		errs = append(errs, fmt.Errorf("volume %s uses the volume source %s: %w", volume.Name, field, ErrVolumeSourceNotAllowed))
 	}
 	return errs

@@ -80,7 +80,8 @@ func TestValidateTask(t *testing.T) {
 					Volumes: []corev1.Volume{{Name: "test-host-path", HostPath: &corev1.HostPathVolumeSource{Path: "/tmp"}}},
 				},
 			},
-			expectedErrors: []error{validation.ErrHostPathNotAllowed},
+			expectedErrors: []error{validation.ErrVolumeSourceNotAllowed},
+			expectedText:   []string{"hostPath"},
 		},
 		"allow-listed label and annotation are accepted": {
 			task: pipelinev1.Task{
@@ -120,7 +121,6 @@ func TestValidateTask(t *testing.T) {
 			},
 			expectedErrors: []error{
 				validation.ErrEmptyStepList,
-				validation.ErrHostPathNotAllowed,
 				validation.ErrRadixVolumeNameNotAllowed,
 				validation.ErrSecretReferenceNotAllowed,
 				validation.ErrIllegalTaskAnnotation,

@@ -10,7 +10,7 @@ This document describes what is validated today. Use it to check that the code d
 
 The order matters, because some rules depend on earlier steps.
 
-1. **Read and substitute.** [subpipeline_reader.go](../../preparepipeline/internal/subpipeline_reader.go) reads `tekton/pipeline.yaml` and every other `*.yaml` file in the same folder. Before parsing, it replaces these placeholders as plain text in each file:
+1. **Read and substitute.** [subpipeline_reader.go](../../preparepipeline/internal/subpipeline_reader.go) reads `tekton/pipeline.yaml` and every other `*.yaml` file in the same folder. If `tekton/pipeline.yaml` does not exist, no sub-pipeline runs for the environment, and this is not an error. Before parsing, it replaces these placeholders as plain text in each file:
    - `$(radix.build-secrets)` becomes `build-secrets`.
    - `$(radix.git-deploy-key)` becomes `radix-git-deploy-key`.
 2. **Load tasks.** A file is treated as a task only if `apiVersion` starts with `tekton.dev/`, `kind` is `Task`, and the name is longer than 1 character. Other files are ignored. Every task gets the volume `radix-git-deploy-key` (secret `git-ssh-keys`, mode `0444`).
@@ -22,7 +22,19 @@ The order matters, because some rules depend on earlier steps.
 6. **Build and harden.** [step.go](../../preparepipeline/step.go) renames the tasks, adds labels and params, and runs the checks and mutations in [Post-validation checks and hardening](#post-validation-checks-and-hardening).
 7. **Run.** [runpipeline/step.go](../../runpipeline/step.go) creates the PipelineRun. The user cannot change its settings, see [PipelineRun settings](#pipelinerun-settings-controlled-by-radix).
 
-All errors from one stage are collected with `errors.Join`, so the user sees every problem in one run.
+Most errors are collected with `errors.Join`, so the user sees several problems in one run:
+
+- The errors from steps 4 and 5 are returned together.
+- In step 6, H1, H2 and the reserved task `params` check (H3) are collected for every task.
+- Errors from each target environment are returned together.
+
+Processing for an environment stops at the first error in these cases, and errors collected earlier in the same step are not reported:
+
+- **Step 1 and 2:** A `*.yaml` file in the folder that cannot be read or parsed. Every other file is parsed as a Task before step 2 checks whether it is one, so this also applies to files that are not tasks. `tekton/pipeline.yaml` is parsed as a Pipeline.
+- **Step 3:** Hoisting errors (all of them are reported together). Steps 4 and 5 do not run.
+- **Step 3:** No tasks were found, neither in task files nor as inline `taskSpec`.
+- **Step 6:** A reserved param in pipeline `params` (H3). The H1, H2 and task `params` errors from the same run are not reported.
+- **Step 6:** A reserved param in a pipeline task's `params` (H3). Only the first one is reported, and the other step 6 errors are not.
 
 ## Task rules (`ValidateTask`)
 
@@ -35,22 +47,21 @@ Allowed secret names:
 
 Names are compared case-insensitively.
 
-T9 and T11 are allow-lists. They check every field of the Kubernetes struct by reflection, so a field added in a future Kubernetes version is rejected until it is explicitly allowed.
+T8 and T10 are allow-lists. They check every field of the Kubernetes struct by reflection, so a field added in a future Kubernetes version is rejected until it is explicitly allowed.
 
 | ID | Rule | Where it applies | Error |
 |----|------|------------------|-------|
 | T1 | The task has at least one step. | `spec.steps` | `ErrEmptyStepList` |
-| T2 | No `hostPath` volumes. | `spec.volumes[*].hostPath` | `ErrHostPathNotAllowed` |
-| T3 | `env[*].valueFrom.secretKeyRef.name` must be `build-secrets`. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrSecretReferenceNotAllowed` |
-| T4 | `envFrom[*].secretRef.name` must be `build-secrets`. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrSecretReferenceNotAllowed` |
-| T5 | A `secret` volume must use `build-secrets` or `git-ssh-keys`. | `spec.volumes[*].secret.secretName` | `ErrSecretReferenceNotAllowed` |
-| T6 | A volume name that starts with `radix` must be a `secret` volume for `build-secrets` or `git-ssh-keys`. This stops users from overriding volumes that Radix adds. | `spec.volumes[*].name` | `ErrRadixVolumeNameNotAllowed` |
-| T7 | Only allow-listed labels: `azure.workload.identity/use`. | `metadata.labels` (including inline `taskSpec.metadata.labels`) | `ErrIllegalTaskLabel` |
-| T8 | Only allow-listed annotations: `azure.workload.identity/skip-containers`. | `metadata.annotations` (including inline `taskSpec.metadata.annotations`) | `ErrIllegalTaskAnnotation` |
-| T9 | Volume sources are an allow-list: only `emptyDir` and `secret` (see T5), and a volume with no source. Everything else is rejected, including `projected`, `csi`, `ephemeral`, `configMap`, `persistentVolumeClaim`, `image` and `nfs`. `hostPath` is reported by T2. | `spec.volumes[*]` | `ErrVolumeSourceNotAllowed` |
-| T10 | A step must not reference a StepAction. Tekton copies the StepAction's `env` and `securityContext` into the step at run time, which would bypass T3, T4, T11, T12 and H4. | `spec.steps[*].ref` | `ErrStepActionNotAllowed` |
-| T11 | Env sources are an allow-list. In `env[*].valueFrom` only `secretKeyRef` (see T3), `fieldRef` and `resourceFieldRef` are allowed. In `envFrom[*]` only `secretRef` (see T4) and `prefix` are allowed. `configMapKeyRef`, `fileKeyRef` and `configMapRef` are rejected. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrEnvSourceNotAllowed` |
-| T12 | `securityContext.appArmorProfile.type` must not be `Unconfined`, and `securityContext.procMount` must not be `Unmasked`. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrSecurityContextNotAllowed` |
+| T2 | `env[*].valueFrom.secretKeyRef.name` must be `build-secrets`. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrSecretReferenceNotAllowed` |
+| T3 | `envFrom[*].secretRef.name` must be `build-secrets`. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrSecretReferenceNotAllowed` |
+| T4 | A `secret` volume must use `build-secrets` or `git-ssh-keys`. | `spec.volumes[*].secret.secretName` | `ErrSecretReferenceNotAllowed` |
+| T5 | A volume name that starts with `radix` must be a `secret` volume for `build-secrets` or `git-ssh-keys`. This stops users from overriding volumes that Radix adds. | `spec.volumes[*].name` | `ErrRadixVolumeNameNotAllowed` |
+| T6 | Only allow-listed labels: `azure.workload.identity/use`. | `metadata.labels` (including inline `taskSpec.metadata.labels`) | `ErrIllegalTaskLabel` |
+| T7 | Only allow-listed annotations: `azure.workload.identity/skip-containers`. | `metadata.annotations` (including inline `taskSpec.metadata.annotations`) | `ErrIllegalTaskAnnotation` |
+| T8 | Volume sources are an allow-list: only `emptyDir` and `secret` (see T4), and a volume with no source. Everything else is rejected, including `hostPath`, `projected`, `csi`, `ephemeral`, `configMap`, `persistentVolumeClaim`, `image` and `nfs`. | `spec.volumes[*]` | `ErrVolumeSourceNotAllowed` |
+| T9 | A step must not reference a StepAction. Tekton copies the StepAction's `env` and `securityContext` into the step at run time, which would bypass T2, T3, T10, T11 and H4. | `spec.steps[*].ref` | `ErrStepActionNotAllowed` |
+| T10 | Env sources are an allow-list. In `env[*].valueFrom` only `secretKeyRef` (see T2), `fieldRef` and `resourceFieldRef` are allowed. In `envFrom[*]` only `secretRef` (see T3) and `prefix` are allowed. `configMapKeyRef`, `fileKeyRef` and `configMapRef` are rejected. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrEnvSourceNotAllowed` |
+| T11 | `securityContext.appArmorProfile.type` must not be `Unconfined`, and `securityContext.procMount` must not be `Unmasked`. | `spec.steps[*]`, `spec.sidecars[*]`, `spec.stepTemplate` | `ErrSecurityContextNotAllowed` |
 
 Errors are wrapped as `task <name> is invalid: ...`. Secret reference errors name the step, sidecar, stepTemplate or volume, and the secret.
 
@@ -79,11 +90,11 @@ Source: `buildSubPipelineTasks`, `sanitizeAzureSkipContainersAnnotation`, `ensur
 | ID | Check or mutation | Error |
 |----|-------------------|-------|
 | H1 | If set, the `azure.workload.identity/use` label must be exactly `true`. | `ErrInvalidTaskLabelValue` |
-| H2 | Each step in `azure.workload.identity/skip-containers` must exist in the task. The annotation is rewritten to `place-scripts;prepare;step-<name>...`. | `ErrSkipStepNotFound` |
+| H2 | Only if the task has the `azure.workload.identity/use` label: each step in `azure.workload.identity/skip-containers` must exist in the task, and the annotation is rewritten to `place-scripts;prepare;step-<name>...`. Without the label, the annotation is kept as written. | `ErrSkipStepNotFound` |
 | H3 | Users cannot define the reserved sub-pipeline params in task `params`, pipeline `params` or pipeline task `params`. | plain error |
 | H4 | `ensureCorrectSecureContext` runs on every step, sidecar and the stepTemplate. It sets `runAsNonRoot: true`, clears `runAsUser`/`runAsGroup` if they are `0`, clears `windowsOptions` and `seLinuxOptions`, and sets `privileged: false`, `allowPrivilegeEscalation: false`, `capabilities.drop: [ALL]`, `capabilities.add: nil` and `seccompProfile: {type: RuntimeDefault}`. | none (mutation) |
 | H5 | Radix renames every Task and the Pipeline, adds Radix labels, and replaces the Pipeline's labels and annotations. | none (mutation) |
-| H6 | Each pipeline task's `taskRef` is replaced with `{name: <generated task name>}`. P6 already rejects `resolver`, `params`, `kind` and `apiVersion`, so this is defense in depth. | none (mutation) |
+| H6 | Each pipeline task's `taskRef` is replaced with `{name: <generated task name>}`. P6 already rejects `resolver`, `params`, `apiVersion` and any `kind` other than `Task`, so this is defense in depth. | none (mutation) |
 
 ## PipelineRun settings controlled by Radix
 
@@ -98,17 +109,10 @@ Source: `buildPipelineRun` and `buildPipelineRunPodTemplate` in [runpipeline/ste
 - No workspace bindings. A pipeline that declares a required workspace cannot run.
 - `taskRunSpecs` contains only defaults.
 
-## Known gaps
-
-The findings in [securityreview.md](securityreview.md) are covered by T9 (finding 1) and T10 (finding 1b). The following is not covered by the validators and needs other fixes:
-
-- The registry credentials `radix-sp-buildah-azure` and `radix-app-registry` are still copied into every app namespace. Use a per-application scoped token or workload identity for the build job, and rotate the credentials if untrusted contributors have had push access.
-- The chart default Pod Security Standard for app namespaces is `privileged`, so admission does not stop a privileged pod.
-
 ## Adding a new rule
 
 1. Add a sentinel error to [errors.go](errors.go). Tests use `errors.Is` to check it.
 2. Implement the check in [task_validations.go](task_validations.go) or [pipeline_validations.go](pipeline_validations.go). Collect every violation instead of returning on the first one, and name the offending step, sidecar or volume in the message.
 3. Prefer allow-lists to deny-lists. New Kubernetes or Tekton fields should be rejected by default.
 4. Add tests in a table that refers to the rule ID. Cover the rejected case and the allowed exceptions.
-5. Add the rule to the tables in this README, and remove it from [Known gaps](#known-gaps) if it was listed there.
+5. Add the rule to the tables in this README.

@@ -21,7 +21,6 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
 	internalTest "github.com/equinor/radix-operator/pipeline-runner/steps/internal/test"
-	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline"
 	prepareInternal "github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline/internal"
 	operatorDefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
@@ -1071,7 +1070,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 				},
 			},
 			wantErr: func(t *testing.T, err error) {
-				assert.ErrorIs(t, err, validation.ErrSkipStepNotFound)
+				assert.ErrorIs(t, err, preparepipeline.ErrSkipStepNotFound)
 			},
 			assertScenario: func(t *testing.T, step model.Step, pipelineName string) {},
 		},
@@ -1091,7 +1090,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 				}},
 			},
 			wantErr: func(t *testing.T, err error) {
-				assert.ErrorIs(t, err, validation.ErrInvalidTaskLabelValue)
+				assert.ErrorIs(t, err, preparepipeline.ErrInvalidTaskLabelValue)
 			},
 			assertScenario: func(t *testing.T, step model.Step, pipelineName string) {},
 		},

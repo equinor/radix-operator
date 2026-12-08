@@ -18,7 +18,6 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/ownerreferences"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/radixconfig"
-	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	prepareInternal "github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline/internal"
 	"github.com/equinor/radix-operator/pipeline-runner/utils/annotations"
 	"github.com/equinor/radix-operator/pipeline-runner/utils/git"
@@ -36,6 +35,11 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+var (
+	ErrInvalidTaskLabelValue = errors.New("label value is not allowed")
+	ErrSkipStepNotFound      = errors.New("skip step is not found in task")
 )
 
 // PreparePipelinesStepImplementation Step to prepare radixconfig and Tekton pipelines
@@ -470,7 +474,7 @@ func (step *PreparePipelinesStepImplementation) buildSubPipelineTasks(envName st
 
 		if val, ok := task.ObjectMeta.Labels[labels.AzureWorkloadIdentityUse]; ok {
 			if val != "true" {
-				errs = append(errs, fmt.Errorf("label %s is invalid, %s must be lowercase true in task %s: %w", labels.AzureWorkloadIdentityUse, val, originalTaskName, validation.ErrInvalidTaskLabelValue))
+				errs = append(errs, fmt.Errorf("label %s is invalid, %s must be lowercase true in task %s: %w", labels.AzureWorkloadIdentityUse, val, originalTaskName, ErrInvalidTaskLabelValue))
 			}
 
 			err := sanitizeAzureSkipContainersAnnotation(&task)
@@ -487,7 +491,7 @@ func (step *PreparePipelinesStepImplementation) buildSubPipelineTasks(envName st
 
 		for _, paramSpec := range paramSpecs {
 			if slice.Any(task.Spec.Params, func(p v1.ParamSpec) bool { return p.Name == paramSpec.Name }) {
-				return nil, fmt.Errorf("parameter %q is reserved and cannot be manually defined in pipeline", paramSpec.Name)
+				errs = append(errs, fmt.Errorf("parameter %q is reserved and cannot be manually defined in pipeline", paramSpec.Name))
 			}
 		}
 		task.Spec.Params = append(task.Spec.Params, paramSpecs...)
@@ -512,7 +516,7 @@ func sanitizeAzureSkipContainersAnnotation(task *v1.Task) error {
 			return strings.ToLower(strings.TrimSpace(s.Name)) == sanitizedSkipStepName
 		})
 		if !containsStep {
-			errs = append(errs, fmt.Errorf("step %s is not defined: %w", sanitizedSkipStepName, validation.ErrSkipStepNotFound))
+			errs = append(errs, fmt.Errorf("step %s is not defined: %w", sanitizedSkipStepName, ErrSkipStepNotFound))
 		}
 	}
 	if len(errs) > 0 {
