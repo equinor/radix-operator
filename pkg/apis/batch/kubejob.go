@@ -10,7 +10,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/securitycontext"
 	operatorUtils "github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
@@ -129,9 +128,25 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	)
 
 	kubeJobName := getKubeJobName(s.radixBatch.GetName(), batchJob.Name)
-	containers, err := s.getContainers(ctx, rd, jobComponent, batchJob, kubeJobName, volumeMounts)
+
+	containerVolumeMounts := getContainerVolumeMounts(batchJob, jobComponent, volumeMounts)
+
+	environmentVariables, err := s.getContainerEnvironmentVariables(ctx, rd, jobComponent, batchJob, kubeJobName)
 	if err != nil {
 		return nil, err
+	}
+
+	resources, err := s.getContainerResources(batchJob, jobComponent)
+	if err != nil {
+		return nil, err
+	}
+
+	securityContext := &corev1.SecurityContext{}
+	if jobComponent.ReadOnlyFileSystem != nil {
+		securityContext.ReadOnlyRootFilesystem = jobComponent.ReadOnlyFileSystem
+	}
+	if runAsUser := getJobRunAsUser(jobComponent, batchJob); runAsUser != nil {
+		securityContext.RunAsUser = runAsUser
 	}
 
 	timeLimitSeconds := jobComponent.TimeLimitSeconds
@@ -174,7 +189,19 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 		Labels:      podLabels,
 		Annotations: podAnnotations,
 		Spec: corev1.PodSpec{
-			Containers:            containers,
+			Containers: []corev1.Container{
+				{
+					Name:            jobComponent.Name,
+					Image:           getJobImage(jobComponent, batchJob),
+					Env:             environmentVariables,
+					Ports:           getContainerPorts(jobComponent),
+					VolumeMounts:    containerVolumeMounts,
+					SecurityContext: securityContext,
+					Resources:       resources,
+					Command:         getJobCommand(jobComponent, batchJob),
+					Args:            getJobArgs(jobComponent, batchJob),
+				},
+			},
 			Volumes:               volumes,
 			ImagePullSecrets:      s.getJobPodImagePullSecrets(rd),
 			ActiveDeadlineSeconds: timeLimitSeconds,
@@ -184,6 +211,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	if err != nil {
 		return nil, fmt.Errorf("failed to merge pod spec for batchjob %s: %w", batchJob.Name, err)
 	}
+	operatorUtils.SanitizePodResources(&podTemplate.Spec)
 
 	job := &batchv1.Job{
 		Name:            kubeJobName,
@@ -224,46 +252,6 @@ func (s *syncer) appendPayloadSecretVolumes(batchJob *radixv1.RadixBatchJob, rad
 			},
 		},
 	})
-}
-
-func (s *syncer) getContainers(ctx context.Context, rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv1.RadixBatchJob, kubeJobName string, componentVolumeMounts []corev1.VolumeMount) ([]corev1.Container, error) {
-	volumeMounts := getContainerVolumeMounts(batchJob, jobComponent, componentVolumeMounts)
-
-	environmentVariables, err := s.getContainerEnvironmentVariables(ctx, rd, jobComponent, batchJob, kubeJobName)
-	if err != nil {
-		return nil, err
-	}
-	ports := getContainerPorts(jobComponent)
-	resources, err := s.getContainerResources(batchJob, jobComponent)
-	if err != nil {
-		return nil, err
-	}
-
-	options := []securitycontext.ContainerOption{
-		securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault),
-		securitycontext.WithReadOnlyRootFileSystem(jobComponent.GetReadOnlyFileSystem()),
-	}
-
-	if runAsUser := getJobRunAsUser(jobComponent, batchJob); runAsUser != nil {
-		options = append(options, securitycontext.WithContainerRunAsUser(*runAsUser))
-	}
-
-	image := getJobImage(jobComponent, batchJob)
-	securityContext := securitycontext.Container(options...)
-	container := corev1.Container{
-		Name:            jobComponent.Name,
-		Image:           image,
-		ImagePullPolicy: corev1.PullAlways,
-		Env:             environmentVariables,
-		Ports:           ports,
-		VolumeMounts:    volumeMounts,
-		SecurityContext: securityContext,
-		Resources:       resources,
-		Command:         getJobCommand(jobComponent, batchJob),
-		Args:            getJobArgs(jobComponent, batchJob),
-	}
-
-	return []corev1.Container{container}, nil
 }
 
 func getJobArgs(jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv1.RadixBatchJob) []string {
@@ -335,10 +323,18 @@ func applyBatchJobEnvironmentVariables(batchJob *radixv1.RadixBatchJob, componen
 
 func (s *syncer) getContainerResources(batchJob *radixv1.RadixBatchJob, jobComponent *radixv1.RadixDeployJobComponent) (corev1.ResourceRequirements, error) {
 	if batchJob.Resources != nil {
-		return operatorUtils.BuildResourceRequirement(s.cfg, batchJob.Resources)
+		resources, err := batchJob.Resources.ToCoreV1()
+		if err != nil {
+			return resources, fmt.Errorf("failed to get core resource requirements for batch job %s: %w", batchJob.Name, err)
+		}
+		return resources, nil
 	}
 
-	return operatorUtils.GetResourceRequirements(s.cfg, jobComponent)
+	resources, err := jobComponent.GetResources().ToCoreV1()
+	if err != nil {
+		return resources, fmt.Errorf("failed to get core resource requirements for job component %s: %w", jobComponent.Name, err)
+	}
+	return resources, nil
 }
 
 func getContainerPorts(radixJobComponent *radixv1.RadixDeployJobComponent) []corev1.ContainerPort {

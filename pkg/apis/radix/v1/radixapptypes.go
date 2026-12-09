@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/equinor/radix-operator/pkg/apis/utils/pointers"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -2374,4 +2375,46 @@ func getArgsForEnvironmentConfig(commonComponent RadixCommonComponent, envConfig
 		return *envConfig.GetArgs()
 	}
 	return commonComponent.GetArgs()
+}
+
+func (r *ResourceRequirements) ToCoreV1() (corev1.ResourceRequirements, error) {
+	if r == nil {
+		return corev1.ResourceRequirements{}, nil
+	}
+
+	limits, err := r.Limits.ToCoreV1()
+	if err != nil {
+		return corev1.ResourceRequirements{}, fmt.Errorf("invalid resource limits: %w", err)
+	}
+	requests, err := r.Requests.ToCoreV1()
+	if err != nil {
+		return corev1.ResourceRequirements{}, fmt.Errorf("invalid resource requests: %w", err)
+	}
+
+	return corev1.ResourceRequirements{
+		Limits:   limits,
+		Requests: requests,
+	}, nil
+}
+
+func (rl ResourceList) ToCoreV1() (corev1.ResourceList, error) {
+	if len(rl) == 0 {
+		return nil, nil
+	}
+
+	result := make(corev1.ResourceList, len(rl))
+	for name, rawQuantity := range rl {
+		if rawQuantity == "" {
+			continue
+		}
+		quantity, err := resource.ParseQuantity(rawQuantity)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse resource quantity %q for %s: %w", rawQuantity, name, err)
+		}
+		result[corev1.ResourceName(name)] = quantity
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
 }
