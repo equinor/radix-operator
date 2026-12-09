@@ -195,12 +195,14 @@ spec:
                       properties:
                         key:
                           description: The key of the secret to select from.
+                          minLength: 1
                           type: string
                         name:
                           description: |-
                             Name of the referent.
                             More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                           maxLength: 253
+                          minLength: 1
                           type: string
                       required:
                       - key
@@ -301,12 +303,14 @@ spec:
                 properties:
                   job:
                     description: The job name of the RadixDeployment to select.
+                    minLength: 1
                     type: string
                   name:
                     description: |-
                       Name of the referent.
                       More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
                     maxLength: 253
+                    minLength: 1
                     type: string
                 required:
                 - job
