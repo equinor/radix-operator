@@ -2,7 +2,6 @@ package utils
 
 import (
 	"net/http"
-	"os"
 
 	certclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	"github.com/equinor/radix-operator/api-server/api/metrics"
@@ -19,7 +18,7 @@ import (
 	tektonclient "github.com/tektoncd/pipeline/pkg/client/clientset/versioned"
 	"k8s.io/client-go/kubernetes"
 	restclient "k8s.io/client-go/rest"
-	"k8s.io/client-go/tools/clientcmd"
+	k8sconfig "sigs.k8s.io/controller-runtime/pkg/client/config"
 	secretproviderclient "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned"
 )
 
@@ -71,9 +70,9 @@ func (ku *kubeUtil) GetServerKubernetesClient(options ...RestClientConfigOption)
 }
 
 func getUserClientConfig(token string, impersonation accounts.Impersonation, options []RestClientConfigOption) *restclient.Config {
-	cfg := getServerClientConfig(options)
+	cfg := k8sconfig.GetConfigOrDie()
 
-	kubeConfig := &restclient.Config{
+	cfg = &restclient.Config{
 		Host:        cfg.Host,
 		BearerToken: token,
 		Insecure:    cfg.Insecure,
@@ -89,29 +88,24 @@ func getUserClientConfig(token string, impersonation accounts.Impersonation, opt
 			Groups:   impersonation.Groups,
 		}
 
-		kubeConfig.Impersonate = impersonationConfig
+		cfg.Impersonate = impersonationConfig
 	}
-	kubeConfig.Wrap(logs.NewRoundtripLogger(func(e *zerolog.Event) {
+
+	cfg.Wrap(logs.NewRoundtripLogger(func(e *zerolog.Event) {
 		e.Str("client", "user")
 	}))
 
-	return addCommonConfigs(kubeConfig, options)
+	return addCommonConfigs(cfg, options)
 }
 
 func getServerClientConfig(options []RestClientConfigOption) *restclient.Config {
-	kubeConfigPath := os.Getenv("HOME") + "/.kube/config"
-	config, err := clientcmd.BuildConfigFromFlags("", kubeConfigPath)
-	if err != nil {
-		config, err = restclient.InClusterConfig()
-		if err != nil {
-			log.Fatal().Err(err).Msg("failed to create in cluster config")
-		}
-	}
-	config.Wrap(logs.NewRoundtripLogger(func(e *zerolog.Event) {
+	cfg := k8sconfig.GetConfigOrDie()
+
+	cfg.Wrap(logs.NewRoundtripLogger(func(e *zerolog.Event) {
 		e.Str("client", "server")
 	}))
 
-	return addCommonConfigs(config, options)
+	return addCommonConfigs(cfg, options)
 }
 
 func addCommonConfigs(config *restclient.Config, options []RestClientConfigOption) *restclient.Config {
