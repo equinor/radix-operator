@@ -230,48 +230,135 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 		rb.Spec.Jobs[0].Stop = new(true)
 		assert.NoError(t, c.Patch(t.Context(), rb, client.MergeFrom(original), client.DryRunAll))
 	})
-}
 
-// TestRadixBatchWebhookSmokeTest tests that the resource requirements validator is
-// registered for RadixBatch admission.
-func TestRadixBatchWebhookSmokeTest(t *testing.T) {
-	t.Parallel()
-	c := getClient(t)
+	t.Run("job status and restart", func(t *testing.T) {
+		statusTests := []struct {
+			name          string
+			phase         v1.RadixBatchJobPhase
+			statusRestart string
+			specRestart   string
+			wantError     bool
+		}{
+			{name: "waiting job is validated", phase: v1.BatchJobPhaseWaiting, wantError: true},
+			{name: "active job is validated", phase: v1.BatchJobPhaseActive, wantError: true},
+			{name: "running job is validated", phase: v1.BatchJobPhaseRunning, wantError: true},
+			{name: "succeeded job is not validated", phase: v1.BatchJobPhaseSucceeded},
+			{name: "failed job is not validated", phase: v1.BatchJobPhaseFailed},
+			{name: "stopped job is not validated", phase: v1.BatchJobPhaseStopped},
+			{name: "completed job with applied restart is not validated", phase: v1.BatchJobPhaseSucceeded, statusRestart: "restart-1", specRestart: "restart-1"},
+			{name: "completed job with new restart is validated", phase: v1.BatchJobPhaseSucceeded, specRestart: "restart-1", wantError: true},
+			{name: "completed job with changed restart is validated", phase: v1.BatchJobPhaseFailed, statusRestart: "restart-1", specRestart: "restart-2", wantError: true},
+		}
+		for _, tt := range statusTests {
+			t.Run(tt.name, func(t *testing.T) {
+				rb := &v1.RadixBatch{
+					GenerateName: "test-batch-job-status-", Namespace: "default",
+					Spec: v1.RadixBatchSpec{
+						RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
+							LocalObjectReference: v1.LocalObjectReference{Name: "any-rd"},
+							Job:                  jobComponent,
+						},
+						Jobs: []v1.RadixBatchJob{{Name: "job-1", PayloadSecretRef: validRef}},
+					},
+				}
+				require.NoError(t, c.Create(t.Context(), rb))
+				t.Cleanup(func() {
+					assert.NoError(t, c.Delete(context.Background(), rb))
+				})
+				// The operator ignores RadixBatches without an app label, so the status set here is not overwritten.
+				rb.Status.JobStatuses = []v1.RadixBatchJobStatus{{Name: "job-1", Phase: tt.phase, Restart: tt.statusRestart}}
+				require.NoError(t, c.Status().Update(t.Context(), rb))
 
-	newBatch := func(resources *v1.ResourceRequirements) *v1.RadixBatch {
-		return &v1.RadixBatch{
-			Name:      "test-batch-validation",
-			Namespace: "default",
+				original := rb.DeepCopy()
+				rb.Spec.Jobs[0].PayloadSecretRef = missingSecretKey
+				rb.Spec.Jobs[0].Restart = tt.specRestart
+				err := c.Patch(t.Context(), rb, client.MergeFrom(original), client.DryRunAll)
+				if tt.wantError {
+					assert.ErrorContains(t, err, fmt.Sprintf("key missing in secret %s used by job(s) job-1: secret key not found", labeledSecret.Name))
+				} else {
+					assert.NoError(t, err)
+				}
+			})
+		}
+	})
+
+	t.Run("errors from all validators are reported", func(t *testing.T) {
+		rb := &v1.RadixBatch{
+			Name: "test-batch-payload-ref", Namespace: "default",
 			Spec: v1.RadixBatchSpec{
 				RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
 					LocalObjectReference: v1.LocalObjectReference{Name: "any-rd"},
-					Job:                  "compute",
+					Job:                  jobComponent,
 				},
-				Jobs: []v1.RadixBatchJob{
-					{Name: "job-1", Resources: resources},
-				},
+				Jobs: []v1.RadixBatchJob{{
+					Name:             "job-1",
+					PayloadSecretRef: missingSecretKey,
+					Resources:        &v1.ResourceRequirements{Requests: v1.ResourceList{"cpu": "one"}},
+				}},
 			},
 		}
+		err := c.Create(t.Context(), rb, client.DryRunAll)
+		assert.ErrorContains(t, err, `job "job-1" at index 0 resources.requests.cpu has invalid quantity "one"`)
+		assert.ErrorContains(t, err, fmt.Sprintf("key missing in secret %s used by job(s) job-1: secret key not found", labeledSecret.Name))
+	})
+}
+
+func TestRadixBatchResourceRequirementsValidation(t *testing.T) {
+	t.Parallel()
+	c := getClient(t)
+
+	resources := func(requests, limits v1.ResourceList) *v1.ResourceRequirements {
+		return &v1.ResourceRequirements{Requests: requests, Limits: limits}
 	}
 
-	t.Run("accepts job with valid resource requirements", func(t *testing.T) {
-		t.Parallel()
-		rb := newBatch(&v1.ResourceRequirements{
-			Requests: v1.ResourceList{"cpu": "250m", "memory": "256Mi"},
-			Limits:   v1.ResourceList{"cpu": "1", "memory": "1Gi"},
+	tests := []struct {
+		name       string
+		resources  []*v1.ResourceRequirements
+		wantErrors []string
+	}{
+		{name: "nil resources", resources: []*v1.ResourceRequirements{nil}},
+		{name: "valid resources", resources: []*v1.ResourceRequirements{resources(v1.ResourceList{"cpu": "250m", "memory": "256Mi"}, v1.ResourceList{"cpu": "1", "memory": "1Gi"})}},
+		{name: "request equal to limit", resources: []*v1.ResourceRequirements{resources(v1.ResourceList{"cpu": "1k", "memory": "1Gi"}, v1.ResourceList{"cpu": "1k", "memory": "1Gi"})}},
+		{name: "text quantity", resources: []*v1.ResourceRequirements{resources(v1.ResourceList{"cpu": "one"}, nil)}, wantErrors: []string{`job "job-1" at index 0 resources.requests.cpu has invalid quantity "one"`}},
+		{name: "unsupported resource type", resources: []*v1.ResourceRequirements{resources(nil, v1.ResourceList{"nvidia.com/gpu": "1"})}, wantErrors: []string{`job "job-1" at index 0 resources.limits contains unsupported resource "nvidia.com/gpu"`}},
+		{name: "zero quantity", resources: []*v1.ResourceRequirements{resources(v1.ResourceList{"memory": "0"}, nil)}, wantErrors: []string{`job "job-1" at index 0 resources.requests.memory has zero or negative quantity "0"`}},
+		{name: "negative quantity", resources: []*v1.ResourceRequirements{resources(nil, v1.ResourceList{"cpu": "-1"})}, wantErrors: []string{`job "job-1" at index 0 resources.limits.cpu has zero or negative quantity "-1"`}},
+		{name: "cpu request too high", resources: []*v1.ResourceRequirements{resources(v1.ResourceList{"cpu": "1001"}, nil)}, wantErrors: []string{`job "job-1" at index 0 resources.requests.cpu quantity "1001" is too high`}},
+		{name: "cpu limit too high", resources: []*v1.ResourceRequirements{resources(nil, v1.ResourceList{"cpu": "2k"})}, wantErrors: []string{`job "job-1" at index 0 resources.limits.cpu quantity "2k" is too high`}},
+		{name: "request exceeds limit", resources: []*v1.ResourceRequirements{resources(v1.ResourceList{"memory": "2Gi"}, v1.ResourceList{"memory": "1Gi"})}, wantErrors: []string{`job "job-1" at index 0 resource memory request 2Gi exceeds limit 1Gi`}},
+		{name: "invalid resources in second job", resources: []*v1.ResourceRequirements{nil, resources(v1.ResourceList{"cpu": "one"}, nil)}, wantErrors: []string{`job "job-2" at index 1 resources.requests.cpu has invalid quantity "one"`}},
+		{
+			name:      "multiple errors are reported",
+			resources: []*v1.ResourceRequirements{resources(v1.ResourceList{"cpu": "0"}, v1.ResourceList{"gpu": "1"})},
+			wantErrors: []string{
+				`job "job-1" at index 0 resources.requests.cpu has zero or negative quantity "0"`,
+				`job "job-1" at index 0 resources.limits contains unsupported resource "gpu"`,
+			},
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			rb := &v1.RadixBatch{
+				Name: "test-batch-resources", Namespace: "default",
+				Spec: v1.RadixBatchSpec{
+					RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
+						LocalObjectReference: v1.LocalObjectReference{Name: "any-rd"},
+						Job:                  "compute",
+					},
+				},
+			}
+			for i, jobResources := range tt.resources {
+				rb.Spec.Jobs = append(rb.Spec.Jobs, v1.RadixBatchJob{Name: fmt.Sprintf("job-%d", i+1), Resources: jobResources})
+			}
+			err := c.Create(t.Context(), rb, client.DryRunAll)
+			if len(tt.wantErrors) == 0 {
+				assert.NoError(t, err)
+				return
+			}
+			for _, wantError := range tt.wantErrors {
+				assert.ErrorContains(t, err, wantError)
+			}
 		})
-
-		err := c.Create(t.Context(), rb, client.DryRunAll)
-		assert.NoError(t, err, "Should accept job with valid resource requirements")
-	})
-
-	t.Run("rejects job with a text quantity", func(t *testing.T) {
-		t.Parallel()
-		rb := newBatch(&v1.ResourceRequirements{
-			Requests: v1.ResourceList{"cpu": "one"},
-		})
-
-		err := c.Create(t.Context(), rb, client.DryRunAll)
-		assert.ErrorContains(t, err, "invalid quantity")
-	})
+	}
 }
