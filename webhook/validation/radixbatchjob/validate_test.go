@@ -7,6 +7,7 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	apitest "github.com/equinor/radix-operator/pkg/apis/test"
+	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/equinor/radix-operator/webhook/validation/radixbatchjob"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -14,22 +15,34 @@ import (
 )
 
 func TestPayloadSecretValidator(t *testing.T) {
-	const namespace = "test-namespace"
+	const (
+		namespace         = "test-namespace"
+		jobComponent      = "compute"
+		otherJobComponent = "other-compute"
+	)
 
-	newSecret := func(name string, labels map[string]string, data map[string][]byte) *corev1.Secret {
+	newSecret := func(name string, secretLabels map[string]string, data map[string][]byte) *corev1.Secret {
 		return &corev1.Secret{
-			Name: name, Namespace: namespace, Labels: labels,
+			Name: name, Namespace: namespace, Labels: secretLabels,
 			Data: data,
 		}
 	}
+	payloadSecretLabels := func(componentName string) map[string]string {
+		return labels.Merge(labels.ForJobScheduleJobType(), labels.ForComponentName(componentName), labels.ForRadixSecretType(kube.RadixSecretJobPayload))
+	}
 	payloadSecret := newSecret(
 		"payload",
-		map[string]string{kube.RadixSecretTypeLabel: string(kube.RadixSecretJobPayload)},
+		payloadSecretLabels(jobComponent),
 		map[string][]byte{"first": []byte("one"), "second": []byte("two")},
 	)
 	wrongTypeSecret := newSecret(
 		"wrong-type",
-		map[string]string{kube.RadixSecretTypeLabel: "other"},
+		labels.Merge(labels.ForJobScheduleJobType(), labels.ForComponentName(jobComponent), labels.ForRadixSecretType("other")),
+		map[string][]byte{"value": []byte("value")},
+	)
+	otherComponentSecret := newSecret(
+		"other-component",
+		payloadSecretLabels(otherJobComponent),
 		map[string][]byte{"value": []byte("value")},
 	)
 
@@ -81,6 +94,14 @@ func TestPayloadSecretValidator(t *testing.T) {
 				"secret wrong-type: payload secret reference is invalid or unavailable",
 			},
 		},
+		"secret belongs to another job component": {
+			jobs:           []radixv1.RadixBatchJob{job("job-1", "other-component", "value")},
+			secrets:        []*corev1.Secret{otherComponentSecret},
+			expectedErrors: []error{radixbatchjob.ErrInvalidPayloadSecret},
+			expectedMessages: []string{
+				"secret other-component: payload secret reference is invalid or unavailable",
+			},
+		},
 		"missing key reports every referencing job": {
 			jobs: []radixv1.RadixBatchJob{
 				job("job-1", "payload", "missing"),
@@ -121,7 +142,10 @@ func TestPayloadSecretValidator(t *testing.T) {
 			}
 			radixBatch := &radixv1.RadixBatch{
 				Namespace: namespace,
-				Spec:      radixv1.RadixBatchSpec{Jobs: test.jobs},
+				Spec: radixv1.RadixBatchSpec{
+					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{Job: jobComponent},
+					Jobs:                  test.jobs,
+				},
 			}
 			warnings, err := radixbatchjob.CreateOnlineValidator(apitest.CreateClient(objects...)).Validate(context.Background(), radixBatch)
 

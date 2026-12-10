@@ -19,7 +19,7 @@ func GarbageCollectPayloadSecrets(ctx context.Context, kubeUtil *kube.Kube, name
 	if err != nil {
 		return err
 	}
-	payloadSecrets, err := kubeUtil.ListSecretsWithSelector(ctx, namespace, labels.GetRadixBatchDescendantsSelector(radixComponentName).String())
+	payloadSecrets, err := kubeUtil.ListSecretsWithSelector(ctx, namespace, labels.BatchPayloadSecretSelector(radixComponentName).String())
 	if err != nil {
 		return err
 	}

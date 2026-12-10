@@ -7,6 +7,7 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
@@ -62,9 +63,14 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 		})
 		return secret
 	}
-	labeledSecret := createSecret(map[string]string{kube.RadixSecretTypeLabel: string(kube.RadixSecretJobPayload)})
+	const jobComponent = "compute"
+	payloadSecretLabels := func(componentName string, secretType kube.RadixSecretType) map[string]string {
+		return labels.Merge(labels.ForJobScheduleJobType(), labels.ForComponentName(componentName), labels.ForRadixSecretType(secretType))
+	}
+	labeledSecret := createSecret(payloadSecretLabels(jobComponent, kube.RadixSecretJobPayload))
 	unlabeledSecret := createSecret(nil)
-	wrongLabelSecret := createSecret(map[string]string{kube.RadixSecretTypeLabel: "other"})
+	wrongLabelSecret := createSecret(payloadSecretLabels(jobComponent, "other"))
+	otherComponentSecret := createSecret(payloadSecretLabels("other-compute", kube.RadixSecretJobPayload))
 
 	ref := func(name, key string) *v1.PayloadSecretKeySelector {
 		return &v1.PayloadSecretKeySelector{Name: name, Key: key}
@@ -86,6 +92,7 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 		{name: "valid secret reference", refs: []*v1.PayloadSecretKeySelector{validRef}},
 		{name: "secret without label", refs: []*v1.PayloadSecretKeySelector{unlabeledRef}, wantError: fmt.Sprintf("secret %s: payload secret reference is invalid or unavailable", unlabeledSecret.Name)},
 		{name: "secret with incorrect label", refs: []*v1.PayloadSecretKeySelector{ref(wrongLabelSecret.Name, "payload")}, wantError: fmt.Sprintf("secret %s: payload secret reference is invalid or unavailable", wrongLabelSecret.Name)},
+		{name: "secret for another job component", refs: []*v1.PayloadSecretKeySelector{ref(otherComponentSecret.Name, "payload")}, wantError: fmt.Sprintf("secret %s: payload secret reference is invalid or unavailable", otherComponentSecret.Name)},
 		{name: "missing secret", refs: []*v1.PayloadSecretKeySelector{ref(labeledSecret.Name+"-missing", "payload")}, wantError: fmt.Sprintf("secret %s: payload secret reference is invalid or unavailable", labeledSecret.Name+"-missing")},
 		{name: "missing secret key", refs: []*v1.PayloadSecretKeySelector{missingSecretKey}, wantError: fmt.Sprintf("key missing in secret %s used by job(s) job-1: secret key not found", labeledSecret.Name)},
 		{name: "multiple jobs with empty name", refs: []*v1.PayloadSecretKeySelector{validRef, missingName}, wantError: "spec.jobs[1].payloadSecretRef.name"},
@@ -102,7 +109,7 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 				Spec: v1.RadixBatchSpec{
 					RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
 						LocalObjectReference: v1.LocalObjectReference{Name: "any-rd"},
-						Job:                  "compute",
+						Job:                  jobComponent,
 					},
 				},
 			}
@@ -125,7 +132,7 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 			Spec: v1.RadixBatchSpec{
 				RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
 					LocalObjectReference: v1.LocalObjectReference{Name: "any-rd"},
-					Job:                  "compute",
+					Job:                  jobComponent,
 				},
 				Jobs: []v1.RadixBatchJob{{Name: "job-1", PayloadSecretRef: ref(secret.Name, "payload")}},
 			},
@@ -149,7 +156,7 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 			Spec: v1.RadixBatchSpec{
 				RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
 					LocalObjectReference: v1.LocalObjectReference{Name: "any-rd"},
-					Job:                  "compute",
+					Job:                  jobComponent,
 				},
 				Jobs: []v1.RadixBatchJob{{Name: "job-1"}},
 			},

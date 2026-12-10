@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	corev1 "k8s.io/api/core/v1"
@@ -53,7 +52,7 @@ func createPayloadSecretValidator(reader client.Reader) validatorFunc {
 				continue
 			}
 
-			if !labels.ForRadixSecretType(kube.RadixSecretJobPayload).AsSelector().Matches(kubelabels.Set(secret.Labels)) {
+			if !labels.BatchPayloadSecretSelector(radixBatch.Spec.RadixDeploymentJobRef.Job).Matches(kubelabels.Set(secret.Labels)) {
 				errs = append(errs, fmt.Errorf("secret %s: %w", secretName, ErrInvalidPayloadSecret))
 				continue
 			}
