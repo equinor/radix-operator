@@ -109,6 +109,10 @@ func AddRadixBatchWithStatus(radixClient radixclient.Interface, jobName, compone
 		Namespace: namespace,
 		Labels:    labels,
 		Spec: v1.RadixBatchSpec{
+			RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
+				Name: "any-deployment",
+				Job:  componentName,
+			},
 			Jobs: []v1.RadixBatchJob{
 				{
 					Name: batchJobName,
@@ -139,7 +143,7 @@ func AddRadixBatchWithStatus(radixClient radixclient.Interface, jobName, compone
 }
 
 func CreateSecretForTest(appName, secretName, jobName, radixJobComponentName, namespace string, kubeClient kubernetes.Interface) {
-	batchName, batchJobName, _ := ParseBatchAndJobNameFromScheduledJobName(jobName)
+	_, batchJobName, _ := ParseBatchAndJobNameFromScheduledJobName(jobName)
 	twoDaysAgo := time.Now().Add(-50 * time.Hour).Local()
 	_, err := kubeClient.CoreV1().Secrets(namespace).Create(
 		context.TODO(),
@@ -148,7 +152,7 @@ func CreateSecretForTest(appName, secretName, jobName, radixJobComponentName, na
 			Labels: radixLabels.Merge(
 				radixLabels.ForApplicationName(appName),
 				radixLabels.ForComponentName(radixJobComponentName),
-				radixLabels.ForBatchName(batchName),
+				// radixLabels.ForBatchName(batchName),
 				radixLabels.ForJobScheduleJobType(),
 				radixLabels.ForRadixSecretType(kube.RadixSecretJobPayload),
 			),
