@@ -90,9 +90,8 @@ func TestValidatePipeline(t *testing.T) {
 			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Resolver: "http"}}},
 			expectedErrorIs: validation.ErrTaskRefNotAllowed,
 		},
-		"P4: taskRef with resolver params is rejected": {
-			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Params: pipelinev1.Params{{Name: "url"}}}}},
-			expectedErrorIs: validation.ErrTaskRefNotAllowed,
+		"P4: taskRef with params but no resolver is accepted": {
+			tasks: []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Params: pipelinev1.Params{{Name: "url"}}}}},
 		},
 		"P4: taskRef with a custom kind is rejected": {
 			tasks:           []pipelinev1.PipelineTask{{Name: "task1", TaskRef: &pipelinev1.TaskRef{Name: "hello", Kind: "Custom"}}},

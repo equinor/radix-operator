@@ -36,14 +36,16 @@ func validatePipelineTasks(pipeline *pipelinev1.Pipeline) []error {
 			errs = append(errs, fmt.Errorf("pipeline task %s has no taskRef: %w", task.Name, ErrInvalidPipelineTask))
 			continue
 		}
-		if taskRef.Resolver != "" || len(taskRef.Params) > 0 {
+		if taskRef.Resolver != "" {
 			errs = append(errs, fmt.Errorf("pipeline task %s uses a resolver in the taskRef: %w", task.Name, ErrTaskRefNotAllowed))
-		}
-		if taskRef.APIVersion != "" || (taskRef.Kind != "" && taskRef.Kind != pipelinev1.NamespacedTaskKind) {
-			errs = append(errs, fmt.Errorf("pipeline task %s sets apiVersion %q and kind %q in the taskRef, only the name is allowed: %w", task.Name, taskRef.APIVersion, taskRef.Kind, ErrTaskRefNotAllowed))
-		}
-		if taskRef.Name == "" && taskRef.Resolver == "" {
+		} else if taskRef.Name == "" {
 			errs = append(errs, fmt.Errorf("pipeline task %s has a taskRef without a name: %w", task.Name, ErrTaskRefNotAllowed))
+		}
+		if taskRef.APIVersion != "" {
+			errs = append(errs, fmt.Errorf("pipeline task %s sets apiVersion %q in the taskRef: %w", task.Name, taskRef.APIVersion, ErrTaskRefNotAllowed))
+		}
+		if taskRef.Kind != "" && taskRef.Kind != pipelinev1.NamespacedTaskKind {
+			errs = append(errs, fmt.Errorf("pipeline task %s sets kind %q in the taskRef: %w", task.Name, taskRef.Kind, ErrTaskRefNotAllowed))
 		}
 	}
 	return errs

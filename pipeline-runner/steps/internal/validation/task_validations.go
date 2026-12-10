@@ -89,7 +89,6 @@ func validateVolumes(task *pipelinev1.Task) []error {
 	return errs
 }
 
-// validateVolumeName stops users from overriding the volumes that Radix adds, which have names starting with radix.
 func validateVolumeName(volume corev1.Volume) []error {
 	if !strings.HasPrefix(volume.Name, "radix") {
 		return nil

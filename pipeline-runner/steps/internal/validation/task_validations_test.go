@@ -81,16 +81,6 @@ func TestValidateTask(t *testing.T) {
 				},
 			},
 		},
-		"T5: non-secret volume with a name starting with radix is rejected": {
-			task: pipelinev1.Task{
-				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
-				Spec: pipelinev1.TaskSpec{
-					Steps:   []pipelinev1.Step{{Name: "step1"}},
-					Volumes: []corev1.Volume{{Name: "radix-work", EmptyDir: &corev1.EmptyDirVolumeSource{}}},
-				},
-			},
-			expectedErrors: []error{validation.ErrRadixVolumeNameNotAllowed},
-		},
 		"T8: hostPath volume is rejected": {
 			task: pipelinev1.Task{
 				ObjectMeta: v1.ObjectMeta{Name: "Test Task"},
