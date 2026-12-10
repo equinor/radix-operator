@@ -104,7 +104,8 @@ func (s *stepTestSuite) Test_RunPipeline_TaskRunTemplate() {
 		ServiceAccountName: utils.GetSubPipelineServiceAccountName(internalTest.Env1),
 		PodTemplate: &pod.Template{
 			SecurityContext: &corev1.PodSecurityContext{
-				RunAsNonRoot: new(true),
+				RunAsNonRoot:   new(true),
+				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
 			},
 			NodeSelector: map[string]string{
 				corev1.LabelArchStable: "amd64",
