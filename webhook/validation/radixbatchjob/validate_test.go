@@ -61,8 +61,15 @@ func TestPayloadSecretValidator(t *testing.T) {
 		return j
 	}
 
+	restartJob := func(name, secretName, key, restart string) radixv1.RadixBatchJob {
+		j := job(name, secretName, key)
+		j.Restart = restart
+		return j
+	}
+
 	tests := map[string]struct {
 		jobs             []radixv1.RadixBatchJob
+		jobStatuses      []radixv1.RadixBatchJobStatus
 		secrets          []*corev1.Secret
 		expectedErrors   []error
 		expectedMessages []string
@@ -144,6 +151,51 @@ func TestPayloadSecretValidator(t *testing.T) {
 				"key missing in secret payload used by job(s) job-2: secret key not found",
 			},
 		},
+		"completed jobs are not validated": {
+			jobs: []radixv1.RadixBatchJob{
+				job("job-1", "missing", "value"),
+				job("job-2", "wrong-type", "value"),
+				restartJob("job-3", "payload", "missing", "2026-01-01T00:00:00Z"),
+			},
+			jobStatuses: []radixv1.RadixBatchJobStatus{
+				{Name: "job-1", Phase: radixv1.BatchJobPhaseSucceeded},
+				{Name: "job-2", Phase: radixv1.BatchJobPhaseFailed},
+				{Name: "job-3", Phase: radixv1.BatchJobPhaseStopped, Restart: "2026-01-01T00:00:00Z"},
+			},
+			secrets: []*corev1.Secret{wrongTypeSecret, payloadSecret},
+		},
+		"jobs in non-completed phases are validated": {
+			jobs: []radixv1.RadixBatchJob{
+				job("job-1", "payload", "missing"),
+				job("job-2", "payload", "missing"),
+				job("job-3", "payload", "missing"),
+			},
+			jobStatuses: []radixv1.RadixBatchJobStatus{
+				{Name: "job-1", Phase: radixv1.BatchJobPhaseWaiting},
+				{Name: "job-2", Phase: radixv1.BatchJobPhaseRunning},
+				{Name: "job-3", Phase: radixv1.BatchJobPhaseActive},
+			},
+			secrets:        []*corev1.Secret{payloadSecret},
+			expectedErrors: []error{radixbatchjob.ErrSecretKeyNotFound},
+			expectedMessages: []string{
+				"key missing in secret payload used by job(s) job-1, job-2, job-3: secret key not found",
+			},
+		},
+		"completed jobs scheduled for restart are validated": {
+			jobs: []radixv1.RadixBatchJob{
+				restartJob("job-1", "payload", "missing", "2026-01-02T00:00:00Z"),
+				restartJob("job-2", "payload", "missing", "2026-01-02T00:00:00Z"),
+			},
+			jobStatuses: []radixv1.RadixBatchJobStatus{
+				{Name: "job-1", Phase: radixv1.BatchJobPhaseFailed, Restart: "2026-01-01T00:00:00Z"},
+				{Name: "job-2", Phase: radixv1.BatchJobPhaseSucceeded},
+			},
+			secrets:        []*corev1.Secret{payloadSecret},
+			expectedErrors: []error{radixbatchjob.ErrSecretKeyNotFound},
+			expectedMessages: []string{
+				"key missing in secret payload used by job(s) job-1, job-2: secret key not found",
+			},
+		},
 		"aggregates errors across secrets and jobs": {
 			jobs: []radixv1.RadixBatchJob{
 				job("job-1", "missing", "value"),
@@ -177,6 +229,7 @@ func TestPayloadSecretValidator(t *testing.T) {
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{Job: jobComponent},
 					Jobs:                  test.jobs,
 				},
+				Status: radixv1.RadixBatchStatus{JobStatuses: test.jobStatuses},
 			}
 			warnings, err := radixbatchjob.CreateOnlineValidator(apitest.CreateClient(objects...)).Validate(context.Background(), radixBatch)
 

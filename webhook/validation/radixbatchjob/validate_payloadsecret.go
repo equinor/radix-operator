@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/equinor/radix-common/utils/slice"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	corev1 "k8s.io/api/core/v1"
@@ -29,6 +30,10 @@ func createPayloadSecretValidator(reader client.Reader) validatorFunc {
 
 		for _, job := range radixBatch.Spec.Jobs {
 			if job.Stop != nil && *job.Stop {
+				continue
+			}
+
+			if isJobCompleted(radixBatch, job.Name) && !isJobRestartRequested(radixBatch, job) {
 				continue
 			}
 
@@ -70,4 +75,33 @@ func createPayloadSecretValidator(reader client.Reader) validatorFunc {
 
 		return nil, errs
 	}
+}
+
+func findJobStatus(radixBatch *radixv1.RadixBatch, jobName string) (radixv1.RadixBatchJobStatus, bool) {
+	return slice.FindFirst(radixBatch.Status.JobStatuses, func(jobStatus radixv1.RadixBatchJobStatus) bool {
+		return jobStatus.Name == jobName
+	})
+}
+
+func isJobCompleted(radixBatch *radixv1.RadixBatch, jobName string) bool {
+	jobStatus, found := findJobStatus(radixBatch, jobName)
+	if !found {
+		return false
+	}
+
+	switch jobStatus.Phase {
+	case radixv1.BatchJobPhaseSucceeded, radixv1.BatchJobPhaseFailed, radixv1.BatchJobPhaseStopped:
+		return true
+	default:
+		return false
+	}
+}
+
+func isJobRestartRequested(radixBatch *radixv1.RadixBatch, job radixv1.RadixBatchJob) bool {
+	if job.Restart == "" {
+		return false
+	}
+
+	jobStatus, found := findJobStatus(radixBatch, job.Name)
+	return !found || job.Restart != jobStatus.Restart
 }
