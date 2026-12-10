@@ -36,7 +36,7 @@ func BuildComponents(
 	certRequests []cmv1.CertificateRequest, tlsValidator tlsvalidation.Validator, scaledObjects []v1alpha1.ScaledObject,
 ) []*deploymentModels.Component {
 	lastEventWarnings := event.ConvertToEventWarnings(eventList)
-	components := make([]*deploymentModels.Component, 0, len(rd.Spec.Components)+len(rd.Spec.Jobs))
+	components := make([]*deploymentModels.Component, 0, len(rd.Spec.Components)+len(rd.Spec.Jobs)) // TODO: encoding/json/v2. See https://github.com/equinor/radix-operator/issues/2132
 	for _, component := range rd.Spec.Components {
 		components = append(components, buildComponent(&component, ra, rd, deploymentList, podList, hpaList, secretList, certs, certRequests, lastEventWarnings, tlsValidator, scaledObjects))
 	}
