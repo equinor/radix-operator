@@ -794,6 +794,10 @@ func Test_GetJobPayload(t *testing.T) {
 				Name:   batchName,
 				Labels: labels.Merge(labels.ForApplicationName(anyAppName), labels.ForComponentName(anyJobName), labels.ForBatchType(kube.RadixBatchTypeJob)),
 				Spec: v1.RadixBatchSpec{
+					RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
+						Name: "any-rd",
+						Job:  anyJobName,
+					},
 					Jobs: []v1.RadixBatchJob{{Name: batchJobName, PayloadSecretRef: tt.payloadSecretRef}},
 				}}
 			_, err = radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), &rb, metav1.CreateOptions{})

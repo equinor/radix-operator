@@ -265,7 +265,7 @@ func (eh EnvironmentHandler) GetJobPayload(ctx context.Context, appName, envName
 		return nil, err
 	}
 
-	if !labels.BatchPayloadSecretSelector(jobComponentName).Matches(kubelabels.Set(secret.Labels)) {
+	if !labels.BatchPayloadSecretSelector(radixBatch.Spec.RadixDeploymentJobRef.Job).Matches(kubelabels.Set(secret.Labels)) {
 		return nil, environmentModels.ScheduledJobPayloadNotFoundError(appName, jobName)
 	}
 
