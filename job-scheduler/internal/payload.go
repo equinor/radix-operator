@@ -15,7 +15,7 @@ import (
 func GarbageCollectPayloadSecrets(ctx context.Context, kubeUtil *kube.Kube, namespace, radixComponentName string) error {
 	logger := log.Ctx(ctx)
 	logger.Debug().Msgf("Garbage collecting payload secrets")
-	payloadSecretRefNames, err := getJobComponentPayloadSecretRefNames(ctx, kubeUtil.RadixClient(), namespace, radixComponentName)
+	liveSecretNames, err := getLivePayloadSecretNames(ctx, kubeUtil.RadixClient(), namespace, radixComponentName)
 	if err != nil {
 		return err
 	}
@@ -23,10 +23,10 @@ func GarbageCollectPayloadSecrets(ctx context.Context, kubeUtil *kube.Kube, name
 	if err != nil {
 		return err
 	}
-	logger.Debug().Msgf("%d payload secrets, %d secret reference unique names", len(payloadSecrets), len(payloadSecretRefNames))
+	logger.Debug().Msgf("%d payload secrets, %d secret reference unique names", len(payloadSecrets), len(liveSecretNames))
 	yesterday := time.Now().Add(time.Hour * -24)
 	for _, payloadSecret := range payloadSecrets {
-		if _, ok := payloadSecretRefNames[payloadSecret.GetName()]; !ok {
+		if _, ok := liveSecretNames[payloadSecret.GetName()]; !ok {
 			if payloadSecret.GetCreationTimestamp().After(yesterday) {
 				logger.Debug().Msgf("skipping deletion of an orphaned payload secret %s, created within 24 hours", payloadSecret.GetName())
 				continue
@@ -41,13 +41,17 @@ func GarbageCollectPayloadSecrets(ctx context.Context, kubeUtil *kube.Kube, name
 	return nil
 }
 
-func getJobComponentPayloadSecretRefNames(ctx context.Context, radixClient radixclient.Interface, namespace, radixComponentName string) (map[string]bool, error) {
-	radixBatches, err := GetRadixBatches(ctx, radixClient, namespace, labels.ForComponentName(radixComponentName))
+func getLivePayloadSecretNames(ctx context.Context, radixClient radixclient.Interface, namespace, radixComponentName string) (map[string]bool, error) {
+	radixBatches, err := GetRadixBatches(ctx, radixClient, namespace)
 	if err != nil {
 		return nil, err
 	}
 	payloadSecretRefNames := make(map[string]bool)
 	for _, radixBatch := range radixBatches {
+		if radixBatch.Spec.RadixDeploymentJobRef.Job != radixComponentName {
+			continue
+		}
+
 		for _, job := range radixBatch.Spec.Jobs {
 			if job.PayloadSecretRef != nil {
 				payloadSecretRefNames[job.PayloadSecretRef.Name] = true
