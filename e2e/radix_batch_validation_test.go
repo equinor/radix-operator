@@ -84,6 +84,7 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 	tests := []struct {
 		name      string
 		refs      []*v1.PayloadSecretKeySelector
+		stopped   []bool
 		wantError string
 	}{
 		{name: "nil payload secret reference", refs: []*v1.PayloadSecretKeySelector{nil}},
@@ -101,6 +102,12 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 		{name: "multiple jobs with missing secret key", refs: []*v1.PayloadSecretKeySelector{validRef, missingSecretKey}, wantError: fmt.Sprintf("key missing in secret %s used by job(s) job-2: secret key not found", labeledSecret.Name)},
 		{name: "multiple jobs with valid references", refs: []*v1.PayloadSecretKeySelector{validRef, validRef}},
 		{name: "multiple jobs with same missing key", refs: []*v1.PayloadSecretKeySelector{missingSecretKey, missingSecretKey}, wantError: fmt.Sprintf("key missing in secret %s used by job(s) job-1, job-2: secret key not found", labeledSecret.Name)},
+		{name: "stopped job with unlabeled secret", refs: []*v1.PayloadSecretKeySelector{unlabeledRef}, stopped: []bool{true}},
+		{name: "stopped job with missing secret", refs: []*v1.PayloadSecretKeySelector{ref(labeledSecret.Name+"-missing", "payload")}, stopped: []bool{true}},
+		{name: "stopped job with missing secret key", refs: []*v1.PayloadSecretKeySelector{missingSecretKey}, stopped: []bool{true}},
+		{name: "job with stop false and missing secret key", refs: []*v1.PayloadSecretKeySelector{missingSecretKey}, stopped: []bool{false}, wantError: fmt.Sprintf("key missing in secret %s used by job(s) job-1: secret key not found", labeledSecret.Name)},
+		{name: "multiple jobs with same missing key, one stopped", refs: []*v1.PayloadSecretKeySelector{missingSecretKey, missingSecretKey}, stopped: []bool{true, false}, wantError: fmt.Sprintf("key missing in secret %s used by job(s) job-2: secret key not found", labeledSecret.Name)},
+		{name: "stopped job with empty secret name", refs: []*v1.PayloadSecretKeySelector{missingName}, stopped: []bool{true}, wantError: "spec.jobs[0].payloadSecretRef.name"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -114,7 +121,11 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 				},
 			}
 			for i, secretRef := range tt.refs {
-				rb.Spec.Jobs = append(rb.Spec.Jobs, v1.RadixBatchJob{Name: fmt.Sprintf("job-%d", i+1), PayloadSecretRef: secretRef})
+				job := v1.RadixBatchJob{Name: fmt.Sprintf("job-%d", i+1), PayloadSecretRef: secretRef}
+				if i < len(tt.stopped) {
+					job.Stop = new(tt.stopped[i])
+				}
+				rb.Spec.Jobs = append(rb.Spec.Jobs, job)
 			}
 			err := c.Create(t.Context(), rb, client.DryRunAll)
 			if tt.wantError == "" {
@@ -181,6 +192,43 @@ func TestRadixBatchPayloadSecretRefValidation(t *testing.T) {
 			err := c.Patch(t.Context(), rb, client.MergeFrom(original), client.DryRunAll)
 			assert.ErrorContains(t, err, fmt.Sprintf("secret %s: payload secret reference is invalid or unavailable", secretRef.Name))
 		}
+	})
+
+	t.Run("stop job after payload secret is deleted", func(t *testing.T) {
+		secret := &corev1.Secret{
+			GenerateName: "test-batch-stop-payload-",
+			Namespace:    "default",
+			Labels:       payloadSecretLabels(jobComponent, kube.RadixSecretJobPayload),
+			Data:         map[string][]byte{"payload": []byte("value")},
+		}
+		require.NoError(t, c.Create(t.Context(), secret))
+		t.Cleanup(func() {
+			assert.NoError(t, client.IgnoreNotFound(c.Delete(context.Background(), secret)))
+		})
+		rb := &v1.RadixBatch{
+			GenerateName: "test-batch-stop-payload-", Namespace: "default",
+			Spec: v1.RadixBatchSpec{
+				RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
+					LocalObjectReference: v1.LocalObjectReference{Name: "any-rd"},
+					Job:                  jobComponent,
+				},
+				Jobs: []v1.RadixBatchJob{{Name: "job-1", PayloadSecretRef: ref(secret.Name, "payload")}},
+			},
+		}
+		require.NoError(t, c.Create(t.Context(), rb))
+		t.Cleanup(func() {
+			assert.NoError(t, c.Delete(context.Background(), rb))
+		})
+		require.NoError(t, c.Delete(t.Context(), secret))
+
+		original := rb.DeepCopy()
+		rb.Spec.Jobs[0].JobId = "updated"
+		err := c.Patch(t.Context(), rb, client.MergeFrom(original), client.DryRunAll)
+		assert.ErrorContains(t, err, fmt.Sprintf("secret %s: payload secret reference is invalid or unavailable", secret.Name))
+
+		rb = original.DeepCopy()
+		rb.Spec.Jobs[0].Stop = new(true)
+		assert.NoError(t, c.Patch(t.Context(), rb, client.MergeFrom(original), client.DryRunAll))
 	})
 }
 

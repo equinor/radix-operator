@@ -28,6 +28,10 @@ func createPayloadSecretValidator(reader client.Reader) validatorFunc {
 		var secretRefs = make(map[string]map[string][]string)
 
 		for _, job := range radixBatch.Spec.Jobs {
+			if job.Stop != nil && *job.Stop {
+				continue
+			}
+
 			if job.PayloadSecretRef == nil || job.PayloadSecretRef.Name == "" || job.PayloadSecretRef.Key == "" {
 				continue
 			}

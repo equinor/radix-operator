@@ -55,6 +55,11 @@ func TestPayloadSecretValidator(t *testing.T) {
 			},
 		}
 	}
+	stoppedJob := func(name, secretName, key string, stop bool) radixv1.RadixBatchJob {
+		j := job(name, secretName, key)
+		j.Stop = &stop
+		return j
+	}
 
 	tests := map[string]struct {
 		jobs             []radixv1.RadixBatchJob
@@ -111,6 +116,32 @@ func TestPayloadSecretValidator(t *testing.T) {
 			expectedErrors: []error{radixbatchjob.ErrSecretKeyNotFound},
 			expectedMessages: []string{
 				"key missing in secret payload used by job(s) job-1, job-2: secret key not found",
+			},
+		},
+		"stopped jobs are not validated": {
+			jobs: []radixv1.RadixBatchJob{
+				stoppedJob("job-1", "missing", "value", true),
+				stoppedJob("job-2", "wrong-type", "value", true),
+				stoppedJob("job-3", "payload", "missing", true),
+			},
+			secrets: []*corev1.Secret{wrongTypeSecret, payloadSecret},
+		},
+		"jobs with stop false are validated": {
+			jobs:           []radixv1.RadixBatchJob{stoppedJob("job-1", "missing", "value", false)},
+			expectedErrors: []error{radixbatchjob.ErrInvalidPayloadSecret},
+			expectedMessages: []string{
+				"secret missing: payload secret reference is invalid or unavailable",
+			},
+		},
+		"missing key reports only jobs that are not stopped": {
+			jobs: []radixv1.RadixBatchJob{
+				stoppedJob("job-1", "payload", "missing", true),
+				job("job-2", "payload", "missing"),
+			},
+			secrets:        []*corev1.Secret{payloadSecret},
+			expectedErrors: []error{radixbatchjob.ErrSecretKeyNotFound},
+			expectedMessages: []string{
+				"key missing in secret payload used by job(s) job-2: secret key not found",
 			},
 		},
 		"aggregates errors across secrets and jobs": {
