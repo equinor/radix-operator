@@ -230,12 +230,6 @@ type RadixDeployComponent struct {
 	// +optional
 	VolumeMounts []RadixVolumeMount `json:"volumeMounts,omitempty"`
 
-	// Deprecated: use Runtime.NodeType instead.
-	// Defines GPU requirements for the component.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
-
 	// +optional
 	Authentication *Authentication `json:"authentication,omitempty"`
 
@@ -382,10 +376,6 @@ func (deployComponent *RadixDeployComponent) IsDNSAppAlias() bool {
 	return deployComponent.DNSAppAlias
 }
 
-func (deployComponent *RadixDeployComponent) GetNode() *RadixNode {
-	return &deployComponent.Node //nolint:staticcheck
-}
-
 func (deployComponent *RadixDeployComponent) GetAuthentication() *Authentication {
 	return deployComponent.Authentication
 }
@@ -501,10 +491,6 @@ func (deployJobComponent *RadixDeployJobComponent) IsDNSAppAlias() bool {
 	return false
 }
 
-func (deployJobComponent *RadixDeployJobComponent) GetNode() *RadixNode {
-	return &deployJobComponent.Node //nolint:staticcheck
-}
-
 func (deployJobComponent *RadixDeployJobComponent) GetAuthentication() *Authentication {
 	return nil
 }
@@ -608,10 +594,6 @@ type RadixDeployJobComponent struct {
 	// +optional
 	AlwaysPullImageOnDeploy bool `json:"alwaysPullImageOnDeploy"`
 
-	// Deprecated: use Runtime.NodeType instead.
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
-
 	// +kubebuilder:validation:Minimum=1
 	// +optional
 	TimeLimitSeconds *int64 `json:"timeLimitSeconds,omitempty"`
@@ -697,7 +679,6 @@ type RadixCommonDeployComponent interface {
 	IsPublic() bool
 	GetExternalDNS() []RadixDeployExternalDNS
 	IsDNSAppAlias() bool
-	GetNode() *RadixNode
 	GetAuthentication() *Authentication
 	GetIdentity() *Identity
 	GetReadOnlyFileSystem() *bool

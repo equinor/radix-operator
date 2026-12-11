@@ -24,8 +24,6 @@ type DeployComponentBuilder interface {
 	WithResource(map[string]string, map[string]string) DeployComponentBuilder
 	WithVolumeMounts(...v1.RadixVolumeMount) DeployComponentBuilder
 	WithHealthChecks(startupProbe, readynessProbe, livenessProbe *v1.RadixProbe) DeployComponentBuilder
-	WithNodeGpu(gpu string) DeployComponentBuilder
-	WithNodeGpuCount(gpuCount string) DeployComponentBuilder
 	WithSecrets([]string) DeployComponentBuilder
 	WithSecretRefs(v1.RadixSecretRefs) DeployComponentBuilder
 	WithDNSAppAlias(bool) DeployComponentBuilder
@@ -62,13 +60,11 @@ type deployComponentBuilder struct {
 	secretRefs              v1.RadixSecretRefs
 	dnsAppAlias             bool
 	// Deprecated: For backwards compatibility externalAppAlias is still supported, new code should use externalDNS instead
-	externalAppAlias  []string
-	externalDNS       []v1.RadixDeployExternalDNS
-	resources         v1.ResourceRequirements
-	horizontalScaling *v1.RadixHorizontalScaling
-	volumeMounts      []v1.RadixVolumeMount
-	// Deprecated: use runtime.NodeType instead.
-	node               v1.RadixNode
+	externalAppAlias   []string
+	externalDNS        []v1.RadixDeployExternalDNS
+	resources          v1.ResourceRequirements
+	horizontalScaling  *v1.RadixHorizontalScaling
+	volumeMounts       []v1.RadixVolumeMount
 	authentication     *v1.Authentication
 	identity           *v1.Identity
 	readOnlyFileSystem *bool
@@ -90,16 +86,6 @@ func (dcb *deployComponentBuilder) WithHealthChecks(startupProbe, readynessProbe
 		ReadinessProbe: readynessProbe,
 		StartupProbe:   startupProbe,
 	}
-	return dcb
-}
-
-func (dcb *deployComponentBuilder) WithNodeGpu(gpu string) DeployComponentBuilder {
-	dcb.node.Gpu = gpu
-	return dcb
-}
-
-func (dcb *deployComponentBuilder) WithNodeGpuCount(gpuCount string) DeployComponentBuilder {
-	dcb.node.GpuCount = gpuCount
 	return dcb
 }
 
@@ -286,7 +272,6 @@ func (dcb *deployComponentBuilder) BuildComponent() v1.RadixDeployComponent {
 		HorizontalScaling:       dcb.horizontalScaling,
 		VolumeMounts:            dcb.volumeMounts,
 		AlwaysPullImageOnDeploy: dcb.alwaysPullImageOnDeploy,
-		Node:                    dcb.node, //nolint:staticcheck
 		Authentication:          dcb.authentication,
 		Identity:                dcb.identity,
 		ReadOnlyFileSystem:      dcb.readOnlyFileSystem,

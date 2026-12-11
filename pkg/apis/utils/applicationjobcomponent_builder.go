@@ -20,7 +20,6 @@ type RadixApplicationJobComponentBuilder interface {
 	WithCommonResource(map[string]string, map[string]string) RadixApplicationJobComponentBuilder
 	WithSchedulerPort(*int32) RadixApplicationJobComponentBuilder
 	WithPayloadPath(*string) RadixApplicationJobComponentBuilder
-	WithNode(node v1.RadixNode) RadixApplicationJobComponentBuilder
 	WithVolumeMounts(volumeMounts []v1.RadixVolumeMount) RadixApplicationJobComponentBuilder
 	WithTimeLimitSeconds(*int64) RadixApplicationJobComponentBuilder
 	WithBackoffLimit(*int32) RadixApplicationJobComponentBuilder
@@ -52,7 +51,6 @@ type radixApplicationJobComponentBuilder struct {
 	resources          v1.ResourceRequirements
 	schedulerPort      *int32
 	payloadPath        *string
-	node               v1.RadixNode
 	volumes            []v1.RadixVolumeMount
 	timeLimitSeconds   *int64
 	backoffLimit       *int32
@@ -179,11 +177,6 @@ func (rcb *radixApplicationJobComponentBuilder) WithPayloadPath(path *string) Ra
 	return rcb
 }
 
-func (rcb *radixApplicationJobComponentBuilder) WithNode(node v1.RadixNode) RadixApplicationJobComponentBuilder {
-	rcb.node = node
-	return rcb
-}
-
 func (rcb *radixApplicationJobComponentBuilder) WithVolumeMounts(volumeMounts []v1.RadixVolumeMount) RadixApplicationJobComponentBuilder {
 	rcb.volumes = volumeMounts
 	return rcb
@@ -269,7 +262,6 @@ func (rcb *radixApplicationJobComponentBuilder) BuildJobComponent() v1.RadixJobC
 		Resources:          rcb.resources,
 		SchedulerPort:      rcb.schedulerPort,
 		Payload:            payload,
-		Node:               rcb.node, //nolint:staticcheck
 		TimeLimitSeconds:   rcb.timeLimitSeconds,
 		BackoffLimit:       rcb.backoffLimit,
 		Enabled:            rcb.enabled,
