@@ -547,36 +547,31 @@ func (s *syncerTestSuite) Test_JobVariables() {
 	const batchName, componentName, namespace, rdName, jobName1 = "any-batch", "compute", "any-ns", "any-rd", "job1"
 	expectedJobName := getKubeJobName(batchName, jobName1)
 
-	tests := []struct {
-		name                  string
+	tests := map[string]struct {
 		jobComponentVariables radixv1.EnvVarsMap
 		jobVariables          radixv1.EnvVarsMap
 		want                  map[string]string
 	}{
-		{
-			name: "no component and job env vars",
+		"no component and job env vars": {
 			want: map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName},
 		},
-		{
-			name:                  "component env vars, no job env vars",
+		"component env vars, no job env vars": {
 			jobComponentVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
 			want:                  map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value2"},
 		},
-		{
-			name:         "no component env vars, job env vars",
+		"no component env vars, job env vars": {
 			jobVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
 			want:         map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value2"},
 		},
-		{
-			name:                  "component env vars, job env vars",
+		"component env vars, job env vars": {
 			jobComponentVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
 			jobVariables:          radixv1.EnvVarsMap{"VAR2": "value11", "VAR3": "value3"},
 			want:                  map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value11", "VAR3": "value3"},
 		},
 	}
 
-	for _, tt := range tests {
-		s.Run(tt.name, func() {
+	for name, tt := range tests {
+		s.Run(name, func() {
 			batch := &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
@@ -1325,81 +1320,142 @@ func (s *syncerTestSuite) Test_JobImage() {
 }
 
 func (s *syncerTestSuite) Test_Batch_AffinityFromRuntime() {
-	appName, batchName, componentName, namespace, rdName, imageName := "any-app", "any-batch", "compute", "any-ns", "any-rd", "any-image"
-	jobName, runtimeArch := "job1", "customarch"
-	batch := &radixv1.RadixBatch{
-		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
-		Spec: radixv1.RadixBatchSpec{
-			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
-				LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
-				Job:                  componentName,
-			},
-			Jobs: []radixv1.RadixBatchJob{
-				{Name: jobName},
-			},
-		},
-	}
-	rd := &radixv1.RadixDeployment{
-		Name: rdName,
-		Spec: radixv1.RadixDeploymentSpec{
-			AppName: appName,
-			Jobs: []radixv1.RadixDeployJobComponent{
-				{
-					Name:                 componentName,
-					Image:                imageName,
-					EnvironmentVariables: radixv1.EnvVarsMap{"VAR1": "any-val", "VAR2": "any-val"},
-					Secrets:              []string{"SECRET1", "SECRET2"},
-					Runtime: &radixv1.Runtime{
-						Architecture: radixv1.RuntimeArchitecture(runtimeArch),
-					},
-				},
-			},
-		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	const batchName, componentName, namespace, rdName, imageName, jobName = "any-batch", "compute", "any-ns", "any-rd", "any-image", "job1"
+	const defaultArch, customArch, nodeType1, nodeType2 = defaults.DefaultNodeSelectorArchitecture, "customarch", "gpu-1", "gpu-2"
 
-	expectedAffinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: kube.RadixJobNodeLabel, Operator: corev1.NodeSelectorOpExists},
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{runtimeArch}},
-	}}}}}}
-	expectedTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
+	nodeAffinity := func(key, value string) *corev1.Affinity {
+		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
+			{Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{value}},
+		}}}}}}
+	}
 
-	sut := s.createSyncer(batch, config.Config{
+	defaultArchAffinity := nodeAffinity(corev1.LabelArchStable, defaultArch)
+	defaultArchTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpEqual, Value: defaultArch, Effect: corev1.TaintEffectNoSchedule}}
+
+	customArchAffinity := nodeAffinity(corev1.LabelArchStable, customArch)
+	customArchTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpEqual, Value: customArch, Effect: corev1.TaintEffectNoSchedule}}
+
+	nodeType1Affinity := nodeAffinity("radix-nodetype", nodeType1)
+	nodeType1Tolerations := []corev1.Toleration{{Key: "radix-nodetype", Operator: corev1.TolerationOpEqual, Value: nodeType1, Effect: corev1.TaintEffectNoSchedule}}
+
+	nodeType2Affinity := nodeAffinity("radix-nodetype", nodeType2)
+	nodeType2Tolerations := []corev1.Toleration{{Key: "radix-nodetype", Operator: corev1.TolerationOpEqual, Value: nodeType2, Effect: corev1.TaintEffectNoSchedule}}
+
+	cfg := config.Config{
 		Runtime: config.RuntimeConfig{
-			DefaultArchitecture: defaults.DefaultNodeSelectorArchitecture,
+			DefaultArchitecture: defaultArch,
 			Architectures: map[string]config.ArchitectureSpec{
-				defaults.DefaultNodeSelectorArchitecture: {
+				defaultArch: {
 					JobTemplate: corev1.PodTemplateSpec{
-						Spec: corev1.PodSpec{
-							Affinity: &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-								{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-							}}}}}},
-						},
+						Spec: corev1.PodSpec{Affinity: defaultArchAffinity, Tolerations: defaultArchTolerations},
 					},
 				},
-				runtimeArch: {
+				customArch: {
 					JobTemplate: corev1.PodTemplateSpec{
-						Spec: corev1.PodSpec{
-							Affinity:    expectedAffinity,
-							Tolerations: expectedTolerations,
-						},
+						Spec: corev1.PodSpec{Affinity: customArchAffinity, Tolerations: customArchTolerations},
+					},
+				},
+			},
+			NodeTypes: map[string]config.NodeTypeConfig{
+				nodeType1: {
+					Architecture: defaultArch,
+					WorkloadTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Affinity: nodeType1Affinity, Tolerations: nodeType1Tolerations},
+					},
+				},
+				nodeType2: {
+					Architecture: customArch,
+					WorkloadTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Affinity: nodeType2Affinity, Tolerations: nodeType2Tolerations},
 					},
 				},
 			},
 		},
-	})
-	s.Require().NoError(sut.OnSync(context.Background()))
+	}
 
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
-	s.Require().Len(allJobs.Items, 1)
-	kubejob := allJobs.Items[0]
-	s.Equal(expectedAffinity, kubejob.Spec.Template.Spec.Affinity, "affinity should use arch from runtime")
-	s.Len(kubejob.Spec.Template.Spec.Tolerations, 1)
-	s.ElementsMatch(expectedTolerations, kubejob.Spec.Template.Spec.Tolerations)
+	tests := map[string]struct {
+		rdRuntime           *radixv1.Runtime
+		batchJobRuntime     *radixv1.Runtime
+		expectedAffinity    *corev1.Affinity
+		expectedTolerations []corev1.Toleration
+	}{
+		"default architecture": {
+			expectedAffinity:    defaultArchAffinity,
+			expectedTolerations: defaultArchTolerations,
+		},
+		"RD runtime architecture": {
+			rdRuntime:           &radixv1.Runtime{Architecture: customArch},
+			expectedAffinity:    customArchAffinity,
+			expectedTolerations: customArchTolerations,
+		},
+		"RD runtime nodeType": {
+			rdRuntime:           &radixv1.Runtime{NodeType: new(nodeType1)},
+			expectedAffinity:    nodeType1Affinity,
+			expectedTolerations: nodeType1Tolerations,
+		},
+		"RD runtime nodeType overrides RD runtime architecture": {
+			rdRuntime:           &radixv1.Runtime{Architecture: customArch, NodeType: new(nodeType1)},
+			expectedAffinity:    nodeType1Affinity,
+			expectedTolerations: nodeType1Tolerations,
+		},
+		"BatchJob runtime architecture overrides RD runtime": {
+			rdRuntime:           &radixv1.Runtime{NodeType: new(nodeType1)},
+			batchJobRuntime:     &radixv1.Runtime{Architecture: customArch},
+			expectedAffinity:    customArchAffinity,
+			expectedTolerations: customArchTolerations,
+		},
+		"BatchJob runtime nodeType overrides RD runtime architecture": {
+			rdRuntime:           &radixv1.Runtime{Architecture: customArch},
+			batchJobRuntime:     &radixv1.Runtime{NodeType: new(nodeType1)},
+			expectedAffinity:    nodeType1Affinity,
+			expectedTolerations: nodeType1Tolerations,
+		},
+		"BatchJob runtime nodeType overrides RD runtime nodeType": {
+			rdRuntime:           &radixv1.Runtime{NodeType: new(nodeType1)},
+			batchJobRuntime:     &radixv1.Runtime{NodeType: new(nodeType2)},
+			expectedAffinity:    nodeType2Affinity,
+			expectedTolerations: nodeType2Tolerations,
+		},
+	}
+
+	for name, tt := range tests {
+		s.Run(name, func() {
+			batch := &radixv1.RadixBatch{
+				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
+				Spec: radixv1.RadixBatchSpec{
+					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
+						LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
+						Job:                  componentName,
+					},
+					Jobs: []radixv1.RadixBatchJob{
+						{Name: jobName, Runtime: tt.batchJobRuntime},
+					},
+				},
+			}
+			rd := &radixv1.RadixDeployment{
+				Name: rdName,
+				Spec: radixv1.RadixDeploymentSpec{
+					Jobs: []radixv1.RadixDeployJobComponent{
+						{Name: componentName, Image: imageName, Runtime: tt.rdRuntime},
+					},
+				},
+			}
+			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
+			s.Require().NoError(err)
+			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
+			s.Require().NoError(err)
+
+			sut := s.createSyncer(batch, cfg)
+			s.Require().NoError(sut.OnSync(s.T().Context()))
+
+			allJobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
+			s.Require().NoError(err)
+			s.Require().Len(allJobs.Items, 1)
+			kubejob := allJobs.Items[0]
+			s.Equal(tt.expectedAffinity, kubejob.Spec.Template.Spec.Affinity)
+			s.ElementsMatch(tt.expectedTolerations, kubejob.Spec.Template.Spec.Tolerations)
+		})
+	}
 }
 
 func (s *syncerTestSuite) Test_Batch_ImagePullSecrets() {
