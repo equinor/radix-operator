@@ -1,11 +1,9 @@
 package deployment
 
 import (
-	"context"
 	"fmt"
 	"maps"
 	"reflect"
-	"strconv"
 	"strings"
 
 	"dario.cat/mergo"
@@ -13,25 +11,7 @@ import (
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/pointers"
 	"github.com/google/uuid"
-	"github.com/rs/zerolog/log"
 )
-
-func updateComponentNode(ctx context.Context, component v1.RadixCommonComponent, node *v1.RadixNode) {
-	if len(node.Gpu) <= 0 {
-		node.Gpu = component.GetNode().Gpu
-	}
-
-	nodeGpuCount := node.GpuCount
-	if len(nodeGpuCount) <= 0 {
-		node.GpuCount = component.GetNode().GpuCount
-		return
-	}
-	if gpuCount, err := strconv.Atoi(nodeGpuCount); err != nil || gpuCount <= 0 {
-		// TODO: should the error be returned to caller?
-		log.Ctx(ctx).Error().Err(err).Msgf("Invalid environment node GPU count: %s in component %s", nodeGpuCount, component.GetName())
-		node.GpuCount = component.GetNode().GpuCount
-	}
-}
 
 func getRadixCommonComponentEnvVars(component v1.RadixCommonComponent, environmentSpecificConfig v1.RadixCommonEnvironmentConfig, defaultEnvVars v1.EnvVarsMap) v1.EnvVarsMap {
 	var variables v1.EnvVarsMap
@@ -65,15 +45,6 @@ func getRadixCommonComponentResources(component v1.RadixCommonComponent, environ
 		resources = component.GetResources()
 	}
 	return resources
-}
-
-func getRadixCommonComponentNode(ctx context.Context, radixComponent v1.RadixCommonComponent, environmentSpecificConfig v1.RadixCommonEnvironmentConfig) v1.RadixNode {
-	var node v1.RadixNode
-	if !pointers.IsNil(environmentSpecificConfig) {
-		node = environmentSpecificConfig.GetNode() // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-	}
-	updateComponentNode(ctx, radixComponent, &node)
-	return node
 }
 
 func getImagePath(componentName string, componentImage pipeline.DeployComponentImage, componentImageTagName string, environmentSpecificConfig v1.RadixCommonEnvironmentConfig) (string, error) {

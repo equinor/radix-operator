@@ -31,6 +31,40 @@ common:
         renewBefore: 768h
         duration: 2160h
 runtime:
+  defaultArchitecture: amd64
+  architectures:
+    amd64:
+      builderTemplate:
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: amd64-builder
+            kubernetes.io/os: linux
+      componentTemplate:
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: amd64-component
+            kubernetes.io/os: linux
+      jobTemplate:
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: amd64-job
+            kubernetes.io/os: linux
+    arm64:
+      builderTemplate:
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: arm64
+            kubernetes.io/os: linux
+  nodeTypes:
+    gpu-nvidia-v0:
+      description: "Nvidia GPU node 0"
+      architecture: amd64
+      workloadTemplate:
+        spec:
+          nodeSelector:
+            kubernetes.io/arch: amd64
+            kubernetes.io/os: linux
+
   oauth2SessionStoreTemplate:
     base:
       spec:
@@ -74,6 +108,20 @@ runtime:
         containers:
           - name: radix-pipeline
             image: ghcr.io/equinor/radix/pipeline:1.2.0
+  pipelineBuilderTemplate:
+    base:
+      spec:
+        containers:
+          - name: build
+            image: ghcr.io/equinor/radix/builder:1.0.0
+    overlay:
+      spec:
+        automountServiceAccountToken: false
+        securityContext:
+          runAsUser: 1000
+        containers:
+          - name: build
+            image: ghcr.io/equinor/radix/builder:1.2.0            
   jobSchedulerTemplate:
     base:
       spec:
@@ -102,76 +150,38 @@ runtime:
         containers:
           - name: aux
             image: docker.io/bash:5.3.20-alpine3.24
-            
-  # specialNodeTypes:
-  #   gpu-nvidia-v1:
-  #     description: "Nvidia GPU node"
-  #     architecture: amd64
-  #     template:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/os: linux
-  #           nodetype: gpu-nvidia-v1
-  #     builderTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/os: linux
-  #           nodetype: gpu-nvidia-v1
-  # defaultArchitecture: amd64
-  # architectures:
-  #   amd64:
-  #     enabled: true
-  #     builderTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: amd64
-  #           kubernetes.io/os: linux
-  #     jobTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: amd64
-  #           kubernetes.io/os: linux
-  #     componentTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: amd64
-  #           kubernetes.io/os: linux
-  #   arm64:
-  #     enabled: false
-  #     builderTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: arm64
-  #           kubernetes.io/os: linux
-  #     jobTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: arm64
-  #           kubernetes.io/os: linux
-  #     componentTemplate:
-  #       spec:
-  #         nodeSelector:
-  #           kubernetes.io/arch: arm64
-  #           kubernetes.io/os: linux
-  
+  componentTemplate:
+    base:
+      spec:
+        containers:
+          - name: component
+            image: docker.io/bash:latest
+    overlay:
+      spec:
+        automountServiceAccountToken: false
+        securityContext:
+          runAsUser: 1000
+        containers:
+          - name: component
+            image: docker.io/bash:5.3.20-alpine3.24
+  jobTemplate:
+    base:
+      spec:
+        containers:
+          - name: job
+            image: docker.io/job:latest
+    overlay:
+      spec:
+        automountServiceAccountToken: false
+        securityContext:
+          runAsUser: 1000
+        containers:
+          - name: job
+            image: docker.io/job:5.3.20-alpine3.24
+
 pipelineRunner:
   containerRegistry: "any.registry.com"
   cacheContainerRegistry: "app.registry.com"
-  builder:
-    resources:
-      limits:
-        memory: 500M
-        cpu: 2000m
-      requests:
-        memory: 500M
-        cpu: 200m
-    image:
-      repository: ghcr.io/equinor/radix/buildkit-builder
-      tag: v3.4.5
-    seccompProfileLocalhostProfile: "anyseccomp.json"
-  gitCloneImage:
-    repository: ghcr.io/equinor/radix-git-clone
-    tag: v1.0.0
 operator:
   logLevel: info
   logPrettyPrint: true

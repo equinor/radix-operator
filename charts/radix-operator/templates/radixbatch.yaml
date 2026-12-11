@@ -174,21 +174,6 @@ spec:
                       description: Defines the unique name of the job in a RadixBatch.
                       maxLength: 63
                       type: string
-                    node:
-                      description: |-
-                        Deprecated: use Runtime.NodeType instead.
-                        Specifies node attributes, where container should be scheduled.
-                        Overrides node configuration defined for job component in RadixDeployment.
-                      properties:
-                        gpu:
-                          description: |-
-                            Defines rules for allowed GPU types.
-                            More info: https://www.radix.equinor.com/radix-config#gpu
-                          type: string
-                        gpuCount:
-                          description: Defines minimum number of required GPUs.
-                          type: string
-                      type: object
                     payloadSecretRef:
                       description: Specifies the Secret name and data key containing
                         the payload for the job

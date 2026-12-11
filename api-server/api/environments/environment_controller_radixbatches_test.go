@@ -499,8 +499,6 @@ func Test_GetJob_AllProps(t *testing.T) {
 			WithJobComponents(utils.NewDeployJobComponentBuilder().
 				WithName(anyJobName).
 				WithTimeLimitSeconds(new(int64(123))).
-				WithNodeGpu("gpu1").
-				WithNodeGpuCount("2").
 				WithRuntime(&v1.Runtime{Architecture: v1.RuntimeArchitectureArm64}).
 				WithResource(map[string]string{"cpu": "50Mi", "memory": "250M"}, map[string]string{"cpu": "100Mi", "memory": "500M"}),
 				utils.NewDeployJobComponentBuilder().
@@ -534,10 +532,6 @@ func Test_GetJob_AllProps(t *testing.T) {
 						Resources: &v1.ResourceRequirements{
 							Limits:   v1.ResourceList{"cpu": "101Mi", "memory": "501M"},
 							Requests: v1.ResourceList{"cpu": "51Mi", "memory": "251M"},
-						},
-						Node: &v1.RadixNode{
-							Gpu:      "gpu2",
-							GpuCount: "3",
 						},
 					},
 				},
@@ -635,7 +629,6 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Limits:   models.Resources{CPU: "100Mi", Memory: "500M"},
 			Requests: models.Resources{CPU: "50Mi", Memory: "250M"},
 		},
-		Node:           &models.Node{Gpu: "gpu1", GpuCount: "2"},
 		DeploymentName: anyDeployment,
 		ReplicaList: []models.ReplicaSummary{{
 			Created: podCreationTime.Time,
@@ -664,7 +657,6 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Limits:   models.Resources{CPU: "101Mi", Memory: "501M"},
 			Requests: models.Resources{CPU: "51Mi", Memory: "251M"},
 		},
-		Node:           &models.Node{Gpu: "gpu2", GpuCount: "3"},
 		DeploymentName: anyDeployment,
 		Runtime: &models.Runtime{
 			Architecture: "amd64",

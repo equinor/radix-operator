@@ -36,21 +36,6 @@ config:
   pipelineRunner:
     containerRegistry: ""
     cacheContainerRegistry: ""
-    builder:
-      image:
-        repository: ghcr.io/equinor/radix/buildkit-builder
-        tag: "latest"
-      seccompProfileLocalhostProfile: ""
-      resources:
-        limits:
-          memory: 500M
-          cpu: 2000m
-        requests:
-          memory: 500M
-          cpu: 200m
-    gitCloneImage:
-      repository: docker.io/alpine/git
-      tag: "latest"
   operator:
     logLevel: info
     logPrettyPrint: false
@@ -148,7 +133,9 @@ config:
     pipelineRunnerTemplate:
       base: null # Defaults to content in file ./files/pipeline-runner-base.yaml
       overlay: null
-
+    pipelineBuilderTemplate:
+      base: null # Defaults to content in file ./files/pipeline-builder-base.yaml
+      overlay: null
     oauth2ProxyTemplate:
       # Must expose port 4180!
       base: null # Defaults to content in file ./files/oauth2-proxy-base.yaml
@@ -156,6 +143,12 @@ config:
     oauth2SessionStoreTemplate:
       # Must expose port 6379!
       base: null # Defaults to content in file ./files/oauth2-session-store-base.yaml
+      overlay: null
+    componentTemplate:
+      base: null # Defaults to content in file ./files/component-base.yaml
+      overlay: null
+    jobTemplate:
+      base: null # Defaults to content in file ./files/job-base.yaml
       overlay: null
 
     # defaultArchitecture: amd64
@@ -167,19 +160,8 @@ config:
       base: null # Defaults to content in file ./files/job-aux-base.yaml
       overlay: null
 
-    # specialNodeTypes: {}
-    # gpu-nvidia-v1:
-    #   description: "Nvidia GPU node"
-    #   architecture: amd64
-    #   template:
-    #     spec:
-    #       nodeSelector:
-    #         nodetype: gpu-nvidia-v1
-    #   builderTemplate:
-    #     spec:
-    #       nodeSelector:
-    #         nodetype: gpu-nvidia-v1
-    # architectures: {}
+    defaultArchitecture: "" # amd64
+    architectures: {}
     # amd64:
     #   enabled: true
     #   builderTemplate:
@@ -213,6 +195,15 @@ config:
     #     spec:
     #       nodeSelector:
     #         kubernetes.io/arch: arm64
+    #         kubernetes.io/os: linux
+    nodeTypes: {}
+    # gpu-nvidia-v0:
+    #   description: "Nvidia GPU node 0"
+    #   architecture: amd64
+    #   workloadTemplate:
+    #     spec:
+    #       nodeSelector:
+    #         kubernetes.io/arch: amd64
     #         kubernetes.io/os: linux
 
 replicaCount: 1

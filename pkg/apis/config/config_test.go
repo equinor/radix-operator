@@ -19,6 +19,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+	"sigs.k8s.io/yaml"
 )
 
 //go:embed testdata/config-happypath.yaml
@@ -90,29 +91,59 @@ func TestParse_HappyPath(t *testing.T) {
 			},
 		},
 		Runtime: config.RuntimeConfig{
-			// DefaultArchitecture: "amd64",
-			// SpecialNodeTypes: map[string]config.NodeTypeConfig{
-			// 	"gpu-nvidia-v1": {
-			// 		Description:     "Nvidia GPU node",
-			// 		Architecture:    "amd64",
-			// 		Template:        podTemplateWithNodeSelector(map[string]string{"kubernetes.io/os": "linux", "nodetype": "gpu-nvidia-v1"}),
-			// 		BuilderTemplate: podTemplateWithNodeSelector(map[string]string{"kubernetes.io/os": "linux", "nodetype": "gpu-nvidia-v1"}),
-			// 	},
-			// },
-			// Architectures: map[string]config.ArchitectureSpec{
-			// 	"amd64": {
-			// 		Enabled:           true,
-			// 		BuilderTemplate:   podTemplateWithNodeSelector(map[string]string{"kubernetes.io/arch": "amd64", "kubernetes.io/os": "linux"}),
-			// 		JobTemplate:       podTemplateWithNodeSelector(map[string]string{"kubernetes.io/arch": "amd64", "kubernetes.io/os": "linux"}),
-			// 		ComponentTemplate: podTemplateWithNodeSelector(map[string]string{"kubernetes.io/arch": "amd64", "kubernetes.io/os": "linux"}),
-			// 	},
-			// 	"arm64": {
-			// 		Enabled:           false,
-			// 		BuilderTemplate:   podTemplateWithNodeSelector(map[string]string{"kubernetes.io/arch": "arm64", "kubernetes.io/os": "linux"}),
-			// 		JobTemplate:       podTemplateWithNodeSelector(map[string]string{"kubernetes.io/arch": "arm64", "kubernetes.io/os": "linux"}),
-			// 		ComponentTemplate: podTemplateWithNodeSelector(map[string]string{"kubernetes.io/arch": "arm64", "kubernetes.io/os": "linux"}),
-			// 	},
-			// },
+			DefaultArchitecture: "amd64",
+			Architectures: map[string]config.ArchitectureSpec{
+				"amd64": {
+					BuilderTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "amd64-builder",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
+					JobTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "amd64-job",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
+					ComponentTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "amd64-component",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
+				},
+				"arm64": {
+					BuilderTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "arm64",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
+				},
+			},
+			NodeTypes: map[string]config.NodeTypeConfig{
+				"gpu-nvidia-v0": {
+					Description:  "Nvidia GPU node 0",
+					Architecture: "amd64",
+					WorkloadTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{
+								"kubernetes.io/arch": "amd64",
+								"kubernetes.io/os":   "linux",
+							},
+						},
+					},
+				},
+			},
 			Oauth2SessionStoreTemplate: config.RuntimeBaseOverlayPodConfig{
 				Base: corev1.PodTemplateSpec{
 					Spec: corev1.PodSpec{
@@ -243,32 +274,90 @@ func TestParse_HappyPath(t *testing.T) {
 					},
 				},
 			},
+			ComponentTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name:  "component",
+								Image: "docker.io/bash:latest",
+							},
+						},
+					},
+				},
+				Overlay: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						SecurityContext: &corev1.PodSecurityContext{
+							RunAsUser: new(int64(1000)),
+						},
+						Containers: []corev1.Container{
+							{
+								Name:  "component",
+								Image: "docker.io/bash:5.3.20-alpine3.24",
+							},
+						},
+					},
+				},
+			},
+			JobTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name:  "job",
+								Image: "docker.io/job:latest",
+							},
+						},
+					},
+				},
+				Overlay: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						SecurityContext: &corev1.PodSecurityContext{
+							RunAsUser: new(int64(1000)),
+						},
+						Containers: []corev1.Container{
+							{
+								Name:  "job",
+								Image: "docker.io/job:5.3.20-alpine3.24",
+							},
+						},
+					},
+				},
+			},
+			PipelineBuilderTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name:  "build",
+								Image: "ghcr.io/equinor/radix/builder:1.0.0",
+							},
+						},
+					},
+				},
+				Overlay: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						SecurityContext: &corev1.PodSecurityContext{
+							RunAsUser: new(int64(1000)),
+						},
+						Containers: []corev1.Container{
+							{
+								Name:  "build",
+								Image: "ghcr.io/equinor/radix/builder:1.2.0",
+							},
+						},
+					},
+				},
+			},
 		},
 		PipelineRunner: config.PipelineRunnerConfig{
 			ContainerRegistry:      "any.registry.com",
 			CacheContainerRegistry: "app.registry.com",
-			Builder: config.BuilderConfig{
-				Resources: config.Resources{
-					Limits: config.ResourceRequirements{
-						Memory: resource.MustParse("500M"),
-						CPU:    resource.MustParse("2000m"),
-					},
-					Requests: config.ResourceRequirements{
-						Memory: resource.MustParse("500M"),
-						CPU:    resource.MustParse("200m"),
-					},
-				},
-				Image: config.ContainerImage{
-					Repository: "ghcr.io/equinor/radix/buildkit-builder",
-					Tag:        "v3.4.5",
-				},
-				SeccompProfileLocalhostProfile: "anyseccomp.json",
-			},
-			GitCloneImage: config.ContainerImage{
-				Repository: "ghcr.io/equinor/radix-git-clone",
-				Tag:        "v1.0.0",
-			},
 		},
+
 		Operator: config.OperatorConfig{
 			MetricsPort:                       9000,
 			LogLevel:                          "info",
@@ -659,79 +748,184 @@ func TestParse_OrphanedEnvironmentsValidation(t *testing.T) {
 
 }
 
-// func TestParse_RuntimeDefaultArchitectureValidation(t *testing.T) {
-// 	tests := map[string]struct {
-// 		mutateConfig  MutateConfigFunc
-// 		expectedError string
-// 	}{
-// 		"enabled architecture should pass": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "amd64"
-// 			},
-// 		},
-// 		"disabled architecture should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "arm64"
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" did not pass validation expression`,
-// 		},
-// 		"architecture enabled alongside the default should pass": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				arm64 := cfg.Runtime.Architectures["arm64"]
-// 				arm64.Enabled = true
-// 				cfg.Runtime.Architectures["arm64"] = arm64
-// 				cfg.Runtime.DefaultArchitecture = "arm64"
-// 			},
-// 		},
-// 		"architecture not defined as a key should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "s390x"
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" did not pass validation expression`,
-// 		},
-// 		"architecture matching a node type name should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = "gpu-nvidia-v1"
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" did not pass validation expression`,
-// 		},
-// 		"missing default architecture should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.DefaultArchitecture = ""
-// 			},
-// 			expectedError: `field "Runtime.DefaultArchitecture" is required but not set`,
-// 		},
-// 		"empty architectures should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
-// 			},
-// 			expectedError: `field "Runtime.Architectures" did not pass validation expression`,
-// 		},
-// 		"omitted architectures should fail": {
-// 			mutateConfig: func(cfg *config.Config) {
-// 				cfg.Runtime.Architectures = nil
-// 			},
-// 			expectedError: `field "Runtime.Architectures" did not pass validation expression`,
-// 		},
-// 	}
+func TestParse_RuntimeDefaultArchitectureValidation(t *testing.T) {
+	tests := map[string]struct {
+		mutateConfig  MutateConfigFunc
+		expectedError string
+	}{
+		"defined architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "arm64"
+			},
+		},
+		"empty default architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = ""
+			},
+		},
+		"empty architectures and empty default architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = ""
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
+				cfg.Runtime.NodeTypes = nil
+			},
+		},
+		"undefined architecture should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "s390x"
+			},
+			expectedError: `failed to validate config: field "Runtime.DefaultArchitecture" did not pass validation expression`,
+		},
+		"architecture matching node type name should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "gpu-nvidia-v1"
+			},
+			expectedError: `failed to validate config: field "Runtime.DefaultArchitecture" did not pass validation expression`,
+		},
+		"defined default architecture with empty architectures should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
+				cfg.Runtime.NodeTypes = nil
+			},
+			expectedError: `failed to validate config: field "Runtime.DefaultArchitecture" did not pass validation expression`,
+		},
+	}
 
-// 	for name, test := range tests {
-// 		t.Run(name, func(t *testing.T) {
-// 			configYaml := []byte(mutateConfig(t, test.mutateConfig))
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			configYaml := []byte(mutateConfig(t, test.mutateConfig))
 
-// 			var cfg config.Config
-// 			err := configcodec.Decode(configYaml, &cfg)
-// 			if test.expectedError == "" {
-// 				require.NoError(t, err)
-// 				return
-// 			}
+			var cfg config.Config
+			err := configcodec.Decode(configYaml, &cfg)
 
-//				require.Error(t, err)
-//				assert.ErrorContains(t, err, test.expectedError)
-//				assert.Empty(t, cfg)
-//			})
-//		}
-//	}
+			if test.expectedError == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, cfg)
+			assert.ErrorContains(t, err, test.expectedError)
+		})
+	}
+}
+
+func TestParse_RuntimeNodeTypesArchitectureValidation(t *testing.T) {
+	tests := map[string]struct {
+		mutateConfig  MutateConfigFunc
+		expectedError string
+	}{
+		"defined architecture should pass": {
+			mutateConfig: func(cfg *config.Config) {
+				nt := cfg.Runtime.NodeTypes["gpu-nvidia-v1"]
+				nt.Architecture = "arm64"
+				cfg.Runtime.NodeTypes["gpu-nvidia-v1"] = nt
+			},
+		},
+		"undefined architecture should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				nt := cfg.Runtime.NodeTypes["gpu-nvidia-v1"]
+				nt.Architecture = "s390x"
+				cfg.Runtime.NodeTypes["gpu-nvidia-v1"] = nt
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
+		},
+		"missing architecture should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				nt := cfg.Runtime.NodeTypes["gpu-nvidia-v1"]
+				nt.Architecture = ""
+				cfg.Runtime.NodeTypes["gpu-nvidia-v1"] = nt
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" is required but not set`,
+		},
+		"node type architecture with empty architectures should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = ""
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{}
+				cfg.Runtime.NodeTypes = map[string]config.NodeTypeConfig{
+					"gpu-nvidia-v1": {
+						Architecture: "amd64",
+					},
+				}
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
+		},
+		"node type architecture not matching configured architectures should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "arm64"
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{
+					"arm64": {},
+					"amd64": {},
+				}
+				cfg.Runtime.NodeTypes = map[string]config.NodeTypeConfig{
+					"gpu-nvidia-v1": {
+						Architecture: "s390x",
+					},
+				}
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			configYaml := []byte(mutateConfig(t, test.mutateConfig))
+
+			var cfg config.Config
+			err := configcodec.Decode(configYaml, &cfg)
+
+			if test.expectedError == "" {
+				require.NoError(t, err)
+				return
+			}
+			require.Error(t, err)
+			assert.Empty(t, cfg)
+			assert.ErrorContains(t, err, test.expectedError)
+		})
+	}
+}
+
+func TestParse_RuntimeTemplatesBaseRequiredValidation(t *testing.T) {
+	tests := map[string]struct {
+		templateKey   string
+		expectedError string
+	}{
+		"missing PipelineBuilderTemplate.Base should fail": {
+			templateKey:   "pipelineBuilderTemplate",
+			expectedError: `failed to validate config: field "Runtime.PipelineBuilderTemplate.Base" is required but not set`,
+		},
+		"missing ComponentTemplate.Base should fail": {
+			templateKey:   "componentTemplate",
+			expectedError: `failed to validate config: field "Runtime.ComponentTemplate.Base" is required but not set`,
+		},
+		"missing JobTemplate.Base should fail": {
+			templateKey:   "jobTemplate",
+			expectedError: `failed to validate config: field "Runtime.JobTemplate.Base" is required but not set`,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var raw map[string]any
+			require.NoError(t, yaml.Unmarshal([]byte(configHappyYaml), &raw))
+			runtimeMap, ok := raw["runtime"].(map[string]any)
+			require.True(t, ok)
+			templateMap, ok := runtimeMap[test.templateKey].(map[string]any)
+			require.True(t, ok)
+			delete(templateMap, "base")
+
+			configYaml, err := yaml.Marshal(raw)
+			require.NoError(t, err)
+
+			var cfg config.Config
+			err = configcodec.Decode(configYaml, &cfg)
+
+			require.Error(t, err)
+			assert.Empty(t, cfg)
+			assert.ErrorContains(t, err, test.expectedError)
+		})
+	}
+}
+
 func TestParse_CertificateAutomationDefaultIssuerValidation(t *testing.T) {
 	tests := map[string]struct {
 		mutateConfig  MutateConfigFunc
@@ -785,17 +979,11 @@ func TestParse_FieldValidator(t *testing.T) {
 		mutateConfig  MutateConfigFunc
 		expectedError string
 	}{
-		"repository is required": {
+		"deployment history limit must be at least 3": {
 			mutateConfig: func(cfg *config.Config) {
-				cfg.PipelineRunner.GitCloneImage.Repository = ""
+				cfg.Operator.DeploymentHistoryLimit = 2
 			},
-			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: repository is required`,
-		},
-		"tag is required": {
-			mutateConfig: func(cfg *config.Config) {
-				cfg.PipelineRunner.GitCloneImage.Tag = ""
-			},
-			expectedError: `field "PipelineRunner.GitCloneImage" validation failed: tag is required`,
+			expectedError: `failed to validate config: field "Operator.DeploymentHistoryLimit" did not pass validation expression`,
 		},
 	}
 
@@ -809,49 +997,6 @@ func TestParse_FieldValidator(t *testing.T) {
 			require.Error(t, err)
 			assert.Empty(t, cfg)
 			assert.ErrorContains(t, err, test.expectedError)
-		})
-	}
-}
-
-func TestParse_BuilderResourceLimits(t *testing.T) {
-	tests := map[string]struct {
-		modifyConfig MutateConfigFunc
-		errorPath    string
-	}{
-		"equivalent CPU quantities are valid": {
-			modifyConfig: func(cfg *config.Config) {
-				cfg.PipelineRunner.Builder.Resources.Limits.CPU = resource.MustParse("1")
-				cfg.PipelineRunner.Builder.Resources.Requests.CPU = resource.MustParse("1000m")
-			},
-		},
-		"CPU limit below request is invalid": {
-			modifyConfig: func(cfg *config.Config) {
-				cfg.PipelineRunner.Builder.Resources.Limits.CPU = resource.MustParse("100m")
-			},
-			errorPath: "PipelineRunner.Builder.Resources",
-		},
-		"memory limit below request is invalid": {
-			modifyConfig: func(cfg *config.Config) {
-				cfg.PipelineRunner.Builder.Resources.Limits.Memory = resource.MustParse("499M")
-			},
-			errorPath: "PipelineRunner.Builder.Resources",
-		},
-	}
-
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			configYaml := []byte(mutateConfig(t, test.modifyConfig))
-
-			var cfg config.Config
-			err := configcodec.Decode(configYaml, &cfg)
-			if test.errorPath == "" {
-				require.NoError(t, err)
-				return
-			}
-
-			require.Error(t, err)
-			assert.Empty(t, cfg)
-			assert.ErrorContains(t, err, test.errorPath)
 		})
 	}
 }

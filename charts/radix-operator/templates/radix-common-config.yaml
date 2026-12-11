@@ -27,11 +27,6 @@ metadata:
 data:
   configYaml: |
     {{- $chartValues := dict
-      "pipelineRunner" (dict
-        "builder" (dict
-          "seccompProfileLocalhostProfile" (.Values.config.pipelineRunner.builder.seccompProfileLocalhostProfile | default .Values.seccompProfile.fileNameOnNode)
-        )
-      )
       "operator" (dict
         "metricsPort" (include "radix-operator.metricsPort" . | int)
       )
@@ -63,6 +58,15 @@ data:
         )
         "jobAuxTemplate" (dict
           "base" (.Values.config.runtime.jobAuxTemplate.base | default (tpl (.Files.Get "files/job-aux-base.yaml") . | fromYaml))
+        )
+        "pipelineBuilderTemplate" (dict
+          "base" (.Values.config.runtime.pipelineBuilderTemplate.base | default (tpl (.Files.Get "files/pipeline-builder-base.yaml") . | fromYaml))
+        )
+        "componentTemplate" (dict
+          "base" (.Values.config.runtime.componentTemplate.base | default (tpl (.Files.Get "files/component-base.yaml") . | fromYaml))
+        )
+        "jobTemplate" (dict
+          "base" (.Values.config.runtime.jobTemplate.base | default (tpl (.Files.Get "files/job-base.yaml") . | fromYaml))
         )
       )
     -}}
