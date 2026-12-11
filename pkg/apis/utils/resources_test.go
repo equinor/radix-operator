@@ -123,18 +123,15 @@ func TestSanitizePodResources(t *testing.T) {
 		return resource.MustParse(s)
 	}
 
-	tests := []struct {
-		name    string
+	tests := map[string]struct {
 		podSpec *corev1.PodSpec
 		want    *corev1.PodSpec
 	}{
-		{
-			name:    "nil pod spec",
+		"nil pod spec": {
 			podSpec: nil,
 			want:    nil,
 		},
-		{
-			name: "lifts limits below requests across all resource types",
+		"lifts limits below requests across all resource types": {
 			podSpec: &corev1.PodSpec{
 				Containers: []corev1.Container{
 					{
@@ -178,8 +175,7 @@ func TestSanitizePodResources(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "keeps limits equal to or above requests unchanged",
+		"keeps limits equal to or above requests unchanged": {
 			podSpec: &corev1.PodSpec{
 				Containers: []corev1.Container{
 					{
@@ -215,8 +211,7 @@ func TestSanitizePodResources(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "does not set limit when limit is not already configured",
+		"does not set limit when limit is not already configured": {
 			podSpec: &corev1.PodSpec{
 				Containers: []corev1.Container{
 					{
@@ -266,8 +261,7 @@ func TestSanitizePodResources(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "keeps limits without matching requests unchanged",
+		"keeps limits without matching requests unchanged": {
 			podSpec: &corev1.PodSpec{
 				Containers: []corev1.Container{
 					{
@@ -293,8 +287,7 @@ func TestSanitizePodResources(t *testing.T) {
 				},
 			},
 		},
-		{
-			name: "sanitizes all containers, init containers, ephemeral containers, and pod-level resources",
+		"sanitizes all containers, init containers, ephemeral containers, and pod-level resources": {
 			podSpec: &corev1.PodSpec{
 				Containers: []corev1.Container{
 					{
@@ -378,8 +371,8 @@ func TestSanitizePodResources(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			utils.SanitizePodResources(tt.podSpec)
 			assert.Equal(t, tt.want, tt.podSpec)
 		})
