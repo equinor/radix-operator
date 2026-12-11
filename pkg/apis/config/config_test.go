@@ -849,6 +849,21 @@ func TestParse_RuntimeNodeTypesArchitectureValidation(t *testing.T) {
 			},
 			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
 		},
+		"node type architecture not matching configured architectures should fail": {
+			mutateConfig: func(cfg *config.Config) {
+				cfg.Runtime.DefaultArchitecture = "arm64"
+				cfg.Runtime.Architectures = map[string]config.ArchitectureSpec{
+					"arm64": {},
+					"amd64": {},
+				}
+				cfg.Runtime.NodeTypes = map[string]config.NodeTypeConfig{
+					"gpu-nvidia-v1": {
+						Architecture: "s390x",
+					},
+				}
+			},
+			expectedError: `failed to validate config: field "Runtime.NodeTypes[gpu-nvidia-v1].Architecture" did not pass validation expression`,
+		},
 	}
 
 	for name, test := range tests {
