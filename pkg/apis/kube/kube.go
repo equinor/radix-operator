@@ -140,7 +140,6 @@ type Kube struct {
 	RoleLister               rbacListers.RoleLister
 	ClusterRoleLister        rbacListers.ClusterRoleLister
 	ServiceAccountLister     coreListers.ServiceAccountLister
-	LimitRangeLister         coreListers.LimitRangeLister
 	JobLister                batchListers.JobLister
 	ScaledObjectLister       kedav1listers.ScaledObjectLister
 	TriggerAuthLister        kedav1listers.TriggerAuthenticationLister
@@ -184,7 +183,6 @@ func NewWithListers(client kubernetes.Interface,
 		ClusterRoleBindingLister: kubeInformerFactory.Rbac().V1().ClusterRoleBindings().Lister(),
 		RoleLister:               kubeInformerFactory.Rbac().V1().Roles().Lister(),
 		ClusterRoleLister:        kubeInformerFactory.Rbac().V1().ClusterRoles().Lister(),
-		LimitRangeLister:         kubeInformerFactory.Core().V1().LimitRanges().Lister(),
 		JobLister:                kubeInformerFactory.Batch().V1().Jobs().Lister(),
 	}
 

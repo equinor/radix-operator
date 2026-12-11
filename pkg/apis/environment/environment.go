@@ -82,9 +82,6 @@ func (env *Environment) reconcile(ctx context.Context) error {
 	if err := env.applyRadixPipelineRunnerRoleBinding(ctx); err != nil {
 		return fmt.Errorf("failed to apply pipeline RBAC: %w", err)
 	}
-	if err := env.applyLimitRange(ctx); err != nil {
-		return fmt.Errorf("failed to apply limit range: %w", err)
-	}
 	if err := env.networkPolicy.UpdateEnvEgressRules(ctx, env.environment.Spec.Egress.Rules, env.environment.Spec.Egress.AllowRadix, env.environment.Spec.AppName, env.environment.Spec.EnvName); err != nil {
 		return fmt.Errorf("failed to add egress rules: %w", err)
 	}
@@ -197,29 +194,6 @@ func (env *Environment) applyRadixPipelineRunnerRoleBinding(ctx context.Context)
 	}
 	roleBinding.SetOwnerReferences(env.AsOwnerReference())
 	return env.kubeutil.ApplyRoleBinding(ctx, namespace, roleBinding)
-}
-
-const limitRangeName = "mem-cpu-limit-range-env"
-
-// applyLimitRange sets resource usage limits to provided namespace
-func (env *Environment) applyLimitRange(ctx context.Context) error {
-	namespace := utils.GetEnvironmentNamespace(env.environment.Spec.AppName, env.environment.Spec.EnvName)
-	defaultMemoryLimit := env.cfg.Operator.EnvNsLimitRange.DefaultMemory
-	defaultCPURequest := env.cfg.Operator.EnvNsLimitRange.DefaultRequestCPU
-	defaultMemoryRequest := env.cfg.Operator.EnvNsLimitRange.DefaultRequestMemory
-
-	// if not all limits are defined, then don't put any limits on namespace
-	if defaultMemoryLimit == nil ||
-		defaultCPURequest == nil ||
-		defaultMemoryRequest == nil {
-		env.logger.Warn().Msgf("Not all limits are defined for the Operator, so no limitrange will be put on namespace %s", namespace)
-		return nil
-	}
-
-	limitRange := env.kubeutil.BuildLimitRange(namespace, limitRangeName, env.environment.Spec.AppName, defaultMemoryLimit, defaultCPURequest, defaultMemoryRequest)
-	limitRange.SetOwnerReferences(env.AsOwnerReference())
-
-	return env.kubeutil.ApplyLimitRange(ctx, namespace, limitRange)
 }
 
 // AsOwnerReference creates an OwnerReference to this environment object

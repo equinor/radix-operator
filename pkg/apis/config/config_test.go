@@ -17,7 +17,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 	"sigs.k8s.io/yaml"
 )
@@ -381,16 +380,6 @@ func TestParse_HappyPath(t *testing.T) {
 
 			DefaultAppAdminGroups: []string{"default-app-admin-group1", "default-app-admin-group2"},
 
-			AppNsLimitRange: config.LimitRangeConfig{
-				DefaultMemory:        new(resource.MustParse("500M")),
-				DefaultRequestMemory: new(resource.MustParse("450M")),
-				DefaultRequestCPU:    new(resource.MustParse("100m")),
-			},
-			EnvNsLimitRange: config.LimitRangeConfig{
-				DefaultMemory:        new(resource.MustParse("555M")),
-				DefaultRequestMemory: new(resource.MustParse("444M")),
-				DefaultRequestCPU:    new(resource.MustParse("111m")),
-			},
 			PodSecurityStandard: config.PodSecurityStandardConfig{
 				AppNamespace: config.PodSecurityStandardPolicyConfig{
 					Enforce: config.PodSecurityStandardModeConfig{
@@ -943,13 +932,13 @@ func TestParse_CertificateAutomationDefaultIssuerValidation(t *testing.T) {
 
 func TestParse_RequiredStructMustNotBeZero(t *testing.T) {
 	configYaml := []byte(mutateConfig(t, func(cfg *config.Config) {
-		cfg.Operator.AppNsLimitRange = config.LimitRangeConfig{}
+		cfg.Operator.Gateway = config.GatewayConfig{}
 	}))
 	var cfg config.Config
 	err := configcodec.Decode(configYaml, &cfg)
 
 	require.Error(t, err)
-	assert.ErrorContains(t, err, `field "Operator.AppNsLimitRange" is required but not set`)
+	assert.ErrorContains(t, err, `field "Operator.Gateway" is required but not set`)
 }
 
 func TestParse_FieldValidator(t *testing.T) {

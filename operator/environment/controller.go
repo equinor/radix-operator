@@ -109,16 +109,6 @@ func NewController(ctx context.Context,
 		panic(err)
 	}
 
-	limitrangeInformer := kubeInformerFactory.Core().V1().LimitRanges()
-	if _, err := limitrangeInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
-		DeleteFunc: func(obj any) {
-			// attempt to sync environment if it is the owner of this limit-range
-			controller.HandleObject(ctx, obj, v1.KindRadixEnvironment, getOwner)
-		},
-	}); err != nil {
-		panic(err)
-	}
-
 	if _, err := registrationInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		UpdateFunc: func(old, cur any) {
 			newRr := cur.(*v1.RadixRegistration)

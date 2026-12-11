@@ -85,16 +85,6 @@ config:
           level: ""
           version: ""
 
-    appNsLimitRange:
-      defaultMemory: 450M
-      defaultRequestMemory: 450M
-      defaultRequestCPU: 100m
-
-    envNsLimitRange:
-      defaultMemory: 500M
-      defaultRequestMemory: 500M
-      defaultRequestCPU: 100m
-
     gateway:
       name: ""
       namespace: ""

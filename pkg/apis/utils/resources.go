@@ -4,19 +4,17 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/equinor/radix-operator/pkg/apis/config"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 )
 
-func GetResourceRequirements(cfg config.Config, deployComponent v1.RadixCommonDeployComponent) (corev1.ResourceRequirements, error) {
-	return BuildResourceRequirement(cfg, deployComponent.GetResources())
+func GetResourceRequirements(deployComponent v1.RadixCommonDeployComponent) (corev1.ResourceRequirements, error) {
+	return BuildResourceRequirement(deployComponent.GetResources())
 }
 
-func BuildResourceRequirement(cfg config.Config, source *v1.ResourceRequirements) (corev1.ResourceRequirements, error) {
+func BuildResourceRequirement(source *v1.ResourceRequirements) (corev1.ResourceRequirements, error) {
 	var errs []error
-	defaultMemoryLimit := cfg.Operator.EnvNsLimitRange.DefaultMemory
 	limits, err := mapResourceList(source.Limits)
 	if err != nil {
 		errs = append(errs, err)
@@ -24,17 +22,6 @@ func BuildResourceRequirement(cfg config.Config, source *v1.ResourceRequirements
 	requests, err := mapResourceList(source.Requests)
 	if err != nil {
 		errs = append(errs, err)
-	}
-
-	// LimitRanger will set a default Memory Limit of not specified
-	// If the default is lower than requested, the Pod *will* break
-	_, hasMemLimit := limits[corev1.ResourceMemory]
-	memReq, hasMemRequest := requests[corev1.ResourceMemory]
-	if hasMemRequest && !hasMemLimit && defaultMemoryLimit != nil {
-		// if requested is higher than default limit, set limit
-		if memReq.Cmp(*defaultMemoryLimit) == 1 {
-			limits[corev1.ResourceMemory] = memReq.DeepCopy()
-		}
 	}
 
 	if len(limits) <= 0 && len(requests) <= 0 {
