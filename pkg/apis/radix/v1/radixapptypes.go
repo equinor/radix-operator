@@ -1403,19 +1403,6 @@ const (
 	MountTypeBlobFuse2Fuse2CsiAzure MountType = "blobfuse2-fuse2"
 )
 
-// Deprecated: Node field has been removed. Use Runtime.NodeType instead.
-// RadixNode defines node attributes, where container should be scheduled
-type RadixNode struct {
-	// Defines rules for allowed GPU types.
-	// More info: https://www.radix.equinor.com/radix-config#gpu
-	// +optional
-	Gpu string `json:"gpu,omitempty"`
-
-	// Defines minimum number of required GPUs.
-	// +optional
-	GpuCount string `json:"gpuCount,omitempty"`
-}
-
 // MonitoringConfig Monitoring configuration
 type MonitoringConfig struct {
 	// Defines which port in the ports list where metrics is served. If not specified, the first port is used.
