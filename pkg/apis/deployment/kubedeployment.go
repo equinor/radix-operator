@@ -203,7 +203,7 @@ func (deploy *Deployment) setDesiredDeploymentProperties(ctx context.Context, de
 	desiredDeployment.Spec.Template.Spec.Containers[0].Ports = getContainerPorts(deployComponent)
 	desiredDeployment.Spec.Template.Spec.Containers[0].ImagePullPolicy = corev1.PullAlways
 	desiredDeployment.Spec.Template.Spec.Containers[0].SecurityContext = containerSecurityCtx
-	resources, err := utils.GetResourceRequirements(deploy.cfg, deployComponent)
+	resources, err := utils.GetResourceRequirements(deployComponent)
 	if err != nil {
 		return err
 	}

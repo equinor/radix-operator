@@ -21,7 +21,6 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -33,11 +32,6 @@ import (
 var testConfig2 = config.Config{
 	Operator: config.OperatorConfig{
 		DefaultAppAdminGroups: []string{"group1", "group2"},
-		AppNsLimitRange: config.LimitRangeConfig{
-			DefaultMemory:        new(resource.MustParse("250M")),
-			DefaultRequestMemory: new(resource.MustParse("200M")),
-			DefaultRequestCPU:    new(resource.MustParse("100m")),
-		},
 		PodSecurityStandard: config.PodSecurityStandardConfig{
 			AppNamespace: config.PodSecurityStandardPolicyConfig{
 				Enforce: config.PodSecurityStandardModeConfig{
@@ -305,34 +299,6 @@ func TestOnSync_NoUserGroupDefined_DefaultUserGroupSet(t *testing.T) {
 	clusterRoleBindings, _ := client.RbacV1().ClusterRoleBindings().List(context.Background(), metav1.ListOptions{})
 	assert.ElementsMatch(t, expectedSubjects, getClusterRoleBindingByName("radix-platform-user-rr-any-app", clusterRoleBindings).Subjects)
 	assert.Len(t, getClusterRoleBindingByName("radix-platform-user-rr-reader-any-app", clusterRoleBindings).Subjects, 0)
-}
-
-func TestOnSync_LimitsDefined_LimitsSet(t *testing.T) {
-	// Setup
-	tu, client, kubeUtil, radixClient, _ := setupTest(t)
-
-	// Test
-	_, err := applyRegistrationWithSync(tu, client, kubeUtil, radixClient, utils.ARadixRegistration().
-		WithName("any-app"), testConfig2)
-	require.NoError(t, err)
-
-	limitRanges, _ := client.CoreV1().LimitRanges(utils.GetAppNamespace("any-app")).List(context.Background(), metav1.ListOptions{})
-	assert.Equal(t, 1, len(limitRanges.Items), "Number of limit ranges was not expected")
-	assert.Equal(t, "mem-cpu-limit-range-app", limitRanges.Items[0].GetName(), "Expected limit range to be there by default")
-
-}
-
-func TestOnSync_NoLimitsDefined_NoLimitsSet(t *testing.T) {
-	// Setup
-	tu, client, kubeUtil, radixClient, _ := setupTest(t)
-
-	// Test
-	_, err := applyRegistrationWithSync(tu, client, kubeUtil, radixClient, utils.ARadixRegistration().
-		WithName("any-app"), config.Config{})
-	require.NoError(t, err)
-
-	limitRanges, _ := client.CoreV1().LimitRanges(utils.GetAppNamespace("any-app")).List(context.Background(), metav1.ListOptions{})
-	assert.Equal(t, 0, len(limitRanges.Items), "Number of limit ranges was not expected")
 }
 
 func applyRegistrationWithSync(tu test.Utils, client kubernetes.Interface, kubeUtil *kube.Kube,

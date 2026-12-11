@@ -2,8 +2,6 @@ package config
 
 import (
 	"time"
-
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 type OperatorConfig struct {
@@ -28,9 +26,6 @@ type OperatorConfig struct {
 
 	DefaultRollingUpdateMaxUnavailable string `json:"defaultRollingUpdateMaxUnavailable" required:"true"`
 	DefaultRollingUpdateMaxSurge       string `json:"defaultRollingUpdateMaxSurge" required:"true"`
-
-	AppNsLimitRange LimitRangeConfig `json:"appNsLimitRange" required:"true"`
-	EnvNsLimitRange LimitRangeConfig `json:"envNsLimitRange" required:"true"`
 
 	PodSecurityStandard PodSecurityStandardConfig `json:"podSecurityStandard"`
 
@@ -64,10 +59,4 @@ type PodSecurityStandardPolicyConfig struct {
 type PodSecurityStandardModeConfig struct {
 	Level   string `json:"level"`
 	Version string `json:"version"`
-}
-
-type LimitRangeConfig struct {
-	DefaultMemory        *resource.Quantity `json:"defaultMemory" required:"true"`
-	DefaultRequestMemory *resource.Quantity `json:"defaultRequestMemory" required:"true"`
-	DefaultRequestCPU    *resource.Quantity `json:"defaultRequestCPU" required:"true"`
 }

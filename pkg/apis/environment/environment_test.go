@@ -22,7 +22,6 @@ import (
 	"github.com/stretchr/testify/require"
 	core "k8s.io/api/core/v1"
 	rbac "k8s.io/api/rbac/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/client-go/kubernetes"
@@ -40,11 +39,6 @@ const (
 
 var testCfg2 config.Config = config.Config{
 	Operator: config.OperatorConfig{
-		EnvNsLimitRange: config.LimitRangeConfig{
-			DefaultMemory:        new(resource.MustParse("321M")),
-			DefaultRequestCPU:    new(resource.MustParse("234m")),
-			DefaultRequestMemory: new(resource.MustParse("123M")),
-		},
 		PodSecurityStandard: config.PodSecurityStandardConfig{
 			AppNamespace: config.PodSecurityStandardPolicyConfig{
 				Enforce: config.PodSecurityStandardModeConfig{
@@ -272,29 +266,6 @@ func Test_Create_RoleBinding(t *testing.T) {
 	assert.Equal(t, rr.Spec.ReaderAdUsers[0], subjects[1].Name)
 }
 
-func Test_Create_LimitRange(t *testing.T) {
-	_, client, kubeUtil, radixclient := setupTest(t)
-	defer os.Clearenv()
-	_, _, env, err := newEnv(client, kubeUtil, radixclient, envConfigFileName)
-	require.NoError(t, err)
-
-	err = env.OnSync(context.Background())
-	require.NoError(t, err)
-
-	limitranges, _ := client.CoreV1().LimitRanges(namespaceName).List(context.Background(), metav1.ListOptions{})
-
-	commonAsserts(t, env, limitRangesAsMeta(limitranges.Items), "mem-cpu-limit-range-env")
-
-	t.Run("Received correct limitrange values", func(t *testing.T) {
-		limits := limitranges.Items[0].Spec.Limits[0]
-		assert.True(t, limits.Default.Cpu().IsZero())
-
-		assert.Equal(t, testCfg2.Operator.EnvNsLimitRange.DefaultRequestCPU.String(), limits.DefaultRequest.Cpu().String())
-		assert.Equal(t, testCfg2.Operator.EnvNsLimitRange.DefaultMemory.String(), limits.Default.Memory().String())
-		assert.Equal(t, testCfg2.Operator.EnvNsLimitRange.DefaultRequestMemory.String(), limits.DefaultRequest.Memory().String())
-	})
-}
-
 func Test_Orphaned_Status(t *testing.T) {
 	_, client, kubeUtil, radixclient := setupTest(t)
 	defer os.Clearenv()
@@ -360,13 +331,6 @@ func namespacesAsMeta(items []core.Namespace) []metav1.Object {
 	return slice
 }
 func roleBindingsAsMeta(items []rbac.RoleBinding) []metav1.Object {
-	var slice []metav1.Object
-	for _, w := range items {
-		slice = append(slice, w.GetObjectMeta())
-	}
-	return slice
-}
-func limitRangesAsMeta(items []core.LimitRange) []metav1.Object {
 	var slice []metav1.Object
 	for _, w := range items {
 		slice = append(slice, w.GetObjectMeta())
