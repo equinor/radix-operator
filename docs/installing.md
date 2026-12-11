@@ -22,8 +22,8 @@ Install these CRDs before installing the `radix-operator` Helm chart:
 The registration and job controllers expect the following `Opaque` Secrets in the `default` namespace and copy them into each application namespace:
 
 - **`radix-known-hosts-git`** — key `known_hosts` containing SSH host keys for cloning application Git repositories in pipelines
-- **`radix-sp-buildah-azure`** — key `sp_credentials.json` containing container registry credentials for image builds
-- **`radix-app-registry`** — key `sp_credentials.json` containing credentials for the application/cache container registry
+- **`radix-sp-buildah-azure`** — keys `username` and `password` containing container registry credentials for image builds
+- **`radix-app-registry`** — keys `username` and `password` containing credentials for the application/cache container registry
 
 ### Optional cluster components
 
