@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	"github.com/equinor/radix-operator/pkg/apis/utils/pointers"
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
@@ -521,12 +522,6 @@ type RadixComponent struct {
 	// +optional
 	AlwaysPullImageOnDeploy *bool `json:"alwaysPullImageOnDeploy,omitempty"`
 
-	// Deprecated: use Runtime.NodeType instead.
-	// Defines GPU requirements for the component.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
-
 	// Configuration for TLS client certificate or OAuth2 authentication.
 	// More info: https://www.radix.equinor.com/radix-config#authentication
 	// +optional
@@ -654,12 +649,6 @@ type RadixEnvironmentConfig struct {
 	// Forces check/pull of images using static tags, e.g. myimage:latest, when deploying using deploy-only.
 	// +optional
 	AlwaysPullImageOnDeploy *bool `json:"alwaysPullImageOnDeploy,omitempty"`
-
-	// Deprecated: use Runtime.NodeType instead.
-	// Environment specific GPU requirements for the component.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
 
 	// Environment specific configuration for TLS client certificate or OAuth2 authentication.
 	// More info: https://www.radix.equinor.com/radix-config#authentication
@@ -818,12 +807,6 @@ type RadixJobComponent struct {
 	// More info: https://www.radix.equinor.com/radix-config#resources-common-2
 	// +optional
 	Resources ResourceRequirements `json:"resources,omitempty"`
-
-	// Deprecated: use Runtime.NodeType instead.
-	// Defines GPU requirements for the job.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
 
 	// The maximum number of seconds the job can run.
 	// More info: https://www.radix.equinor.com/radix-config#timelimitseconds
@@ -1046,12 +1029,6 @@ type RadixJobComponentEnvironmentConfig struct {
 	// More info: https://www.radix.equinor.com/radix-config#volumemounts-2
 	// +optional
 	VolumeMounts []RadixVolumeMount `json:"volumeMounts,omitempty"`
-
-	// Deprecated: use Runtime.NodeType instead.
-	// Environment specific GPU requirements for the job.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
 
 	// Environment specific configuration for external secret stores, like Azure KeyVault.
 	// More info: https://www.radix.equinor.com/radix-config#secretrefs
@@ -1426,18 +1403,6 @@ const (
 	MountTypeBlobFuse2Fuse2CsiAzure MountType = "blobfuse2-fuse2"
 )
 
-// RadixNode defines node attributes, where container should be scheduled
-type RadixNode struct {
-	// Defines rules for allowed GPU types.
-	// More info: https://www.radix.equinor.com/radix-config#gpu
-	// +optional
-	Gpu string `json:"gpu,omitempty"`
-
-	// Defines minimum number of required GPUs.
-	// +optional
-	GpuCount string `json:"gpuCount,omitempty"`
-}
-
 // MonitoringConfig Monitoring configuration
 type MonitoringConfig struct {
 	// Defines which port in the ports list where metrics is served. If not specified, the first port is used.
@@ -1768,7 +1733,9 @@ type ComponentSource struct {
 type RuntimeArchitecture string
 
 const (
+	// Deprecated: Remove after migration to the new config
 	RuntimeArchitectureAmd64 RuntimeArchitecture = "amd64"
+	// Deprecated: Remove after migration to the new config
 	RuntimeArchitectureArm64 RuntimeArchitecture = "arm64"
 )
 
@@ -1837,8 +1804,6 @@ type RadixCommonComponent interface {
 	GetImageForEnvironment(environment string) string
 	// GetSourceForEnvironment Gets source for the environment
 	GetSourceForEnvironment(environment string) ComponentSource
-	// GetNode Gets component node parameters
-	GetNode() *RadixNode
 	// GetVariables Gets component environment variables
 	GetVariables() EnvVarsMap
 	// GetPorts Gets component ports
@@ -1918,10 +1883,6 @@ func (component *RadixComponent) GetImageForEnvironment(environment string) stri
 
 func (component *RadixComponent) GetSourceForEnvironment(environment string) ComponentSource {
 	return getSourceForEnvironment(component, environment)
-}
-
-func (component *RadixComponent) GetNode() *RadixNode {
-	return &component.Node
 }
 
 func (component *RadixComponent) GetVariables() EnvVarsMap {
@@ -2078,10 +2039,6 @@ func (component *RadixJobComponent) GetImageForEnvironment(environment string) s
 
 func (component *RadixJobComponent) GetSourceForEnvironment(environment string) ComponentSource {
 	return getSourceForEnvironment(component, environment)
-}
-
-func (component *RadixJobComponent) GetNode() *RadixNode {
-	return &component.Node
 }
 
 func (component *RadixJobComponent) GetVariables() EnvVarsMap {
@@ -2405,4 +2362,46 @@ func getArgsForEnvironmentConfig(commonComponent RadixCommonComponent, envConfig
 		return *envConfig.GetArgs()
 	}
 	return commonComponent.GetArgs()
+}
+
+func (r *ResourceRequirements) ToCoreV1() (corev1.ResourceRequirements, error) {
+	if r == nil {
+		return corev1.ResourceRequirements{}, nil
+	}
+
+	limits, err := r.Limits.ToCoreV1()
+	if err != nil {
+		return corev1.ResourceRequirements{}, fmt.Errorf("invalid resource limits: %w", err)
+	}
+	requests, err := r.Requests.ToCoreV1()
+	if err != nil {
+		return corev1.ResourceRequirements{}, fmt.Errorf("invalid resource requests: %w", err)
+	}
+
+	return corev1.ResourceRequirements{
+		Limits:   limits,
+		Requests: requests,
+	}, nil
+}
+
+func (rl ResourceList) ToCoreV1() (corev1.ResourceList, error) {
+	if len(rl) == 0 {
+		return nil, nil
+	}
+
+	result := make(corev1.ResourceList, len(rl))
+	for name, rawQuantity := range rl {
+		if rawQuantity == "" {
+			continue
+		}
+		quantity, err := resource.ParseQuantity(rawQuantity)
+		if err != nil {
+			return nil, fmt.Errorf("failed to parse resource quantity %q for %s: %w", rawQuantity, name, err)
+		}
+		result[corev1.ResourceName(name)] = quantity
+	}
+	if len(result) == 0 {
+		return nil, nil
+	}
+	return result, nil
 }

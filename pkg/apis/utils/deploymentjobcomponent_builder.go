@@ -18,8 +18,6 @@ type DeployJobComponentBuilder interface {
 	WithResourceRequestsOnly(map[string]string) DeployJobComponentBuilder
 	WithResource(map[string]string, map[string]string) DeployJobComponentBuilder
 	WithVolumeMounts(...v1.RadixVolumeMount) DeployJobComponentBuilder
-	WithNodeGpu(gpu string) DeployJobComponentBuilder
-	WithNodeGpuCount(gpuCount string) DeployJobComponentBuilder
 	WithSecrets([]string) DeployJobComponentBuilder
 	WithSecretRefs(v1.RadixSecretRefs) DeployJobComponentBuilder
 	WithSchedulerPort(*int32) DeployJobComponentBuilder
@@ -49,7 +47,6 @@ type deployJobComponentBuilder struct {
 	volumeMounts            []v1.RadixVolumeMount
 	schedulerPort           *int32
 	payloadPath             *string
-	node                    v1.RadixNode
 	timeLimitSeconds        *int64
 	identity                *v1.Identity
 	notifications           *v1.Notifications
@@ -62,16 +59,6 @@ type deployJobComponentBuilder struct {
 
 func (dcb *deployJobComponentBuilder) WithVolumeMounts(volumeMounts ...v1.RadixVolumeMount) DeployJobComponentBuilder {
 	dcb.volumeMounts = volumeMounts
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithNodeGpu(gpu string) DeployJobComponentBuilder {
-	dcb.node.Gpu = gpu
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithNodeGpuCount(gpuCount string) DeployJobComponentBuilder {
-	dcb.node.GpuCount = gpuCount
 	return dcb
 }
 
@@ -225,7 +212,6 @@ func (dcb *deployJobComponentBuilder) BuildJobComponent() v1.RadixDeployJobCompo
 		SchedulerPort:           dcb.schedulerPort,
 		Payload:                 payload,
 		AlwaysPullImageOnDeploy: dcb.alwaysPullImageOnDeploy,
-		Node:                    dcb.node, //nolint:staticcheck
 		TimeLimitSeconds:        dcb.timeLimitSeconds,
 		Identity:                dcb.identity,
 		Notifications:           dcb.notifications,

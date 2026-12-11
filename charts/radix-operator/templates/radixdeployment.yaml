@@ -1114,21 +1114,6 @@ spec:
                       minLength: 1
                       pattern: ^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$
                       type: string
-                    node:
-                      description: |-
-                        Deprecated: use Runtime.NodeType instead.
-                        Defines GPU requirements for the component.
-                        More info: https://www.radix.equinor.com/radix-config#node
-                      properties:
-                        gpu:
-                          description: |-
-                            Defines rules for allowed GPU types.
-                            More info: https://www.radix.equinor.com/radix-config#gpu
-                          type: string
-                        gpuCount:
-                          description: Defines minimum number of required GPUs.
-                          type: string
-                      type: object
                     ports:
                       items:
                         description: ComponentPort defines a named port.
@@ -1774,18 +1759,6 @@ spec:
                       minLength: 1
                       pattern: ^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$
                       type: string
-                    node:
-                      description: 'Deprecated: use Runtime.NodeType instead.'
-                      properties:
-                        gpu:
-                          description: |-
-                            Defines rules for allowed GPU types.
-                            More info: https://www.radix.equinor.com/radix-config#gpu
-                          type: string
-                        gpuCount:
-                          description: Defines minimum number of required GPUs.
-                          type: string
-                      type: object
                     notifications:
                       description: Notifications is the spec for notification about
                         internal events or changes

@@ -26,7 +26,6 @@ type RadixApplicationComponentBuilder interface {
 	WithEnvironmentConfigs(...RadixEnvironmentConfigBuilder) RadixApplicationComponentBuilder
 	WithCommonEnvironmentVariable(string, string) RadixApplicationComponentBuilder
 	WithCommonResource(map[string]string, map[string]string) RadixApplicationComponentBuilder
-	WithNode(radixv1.RadixNode) RadixApplicationComponentBuilder
 	WithAuthentication(*radixv1.Authentication) RadixApplicationComponentBuilder
 	WithVolumeMounts([]radixv1.RadixVolumeMount) RadixApplicationComponentBuilder
 	WithEnabled(bool) RadixApplicationComponentBuilder
@@ -57,7 +56,6 @@ type radixApplicationComponentBuilder struct {
 	environmentConfig  []RadixEnvironmentConfigBuilder
 	variables          radixv1.EnvVarsMap
 	resources          radixv1.ResourceRequirements
-	node               radixv1.RadixNode
 	authentication     *radixv1.Authentication
 	volumeMounts       []radixv1.RadixVolumeMount
 	enabled            *bool
@@ -179,11 +177,6 @@ func (rcb *radixApplicationComponentBuilder) WithCommonEnvironmentVariable(name,
 	return rcb
 }
 
-func (rcb *radixApplicationComponentBuilder) WithNode(node radixv1.RadixNode) RadixApplicationComponentBuilder {
-	rcb.node = node
-	return rcb
-}
-
 func (rcb *radixApplicationComponentBuilder) WithAuthentication(authentication *radixv1.Authentication) RadixApplicationComponentBuilder {
 	rcb.authentication = authentication
 	return rcb
@@ -269,7 +262,6 @@ func (rcb *radixApplicationComponentBuilder) BuildComponent() radixv1.RadixCompo
 		Variables:               rcb.variables,
 		Resources:               rcb.resources,
 		AlwaysPullImageOnDeploy: rcb.alwaysPullImageOnDeploy,
-		Node:                    rcb.node, //nolint:staticcheck
 		Authentication:          rcb.authentication,
 		Enabled:                 rcb.enabled,
 		Identity:                rcb.identity,

@@ -130,13 +130,6 @@ func GetScheduledJobSummary(radixBatch *radixv1.RadixBatch, radixBatchJob *radix
 			summary.BackoffLimit = *radixBatchJob.BackoffLimit
 		}
 
-		if radixDeployJobComponent.Node != (radixv1.RadixNode{}) { // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-			summary.Node = (*models.Node)(&radixDeployJobComponent.Node) // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-		}
-		if radixBatchJob.Node != nil { // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-			summary.Node = (*models.Node)(radixBatchJob.Node) // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-		}
-
 		if radixBatchJob.Resources != nil {
 			summary.Resources = models.ConvertRadixResourceRequirements(*radixBatchJob.Resources)
 		} else if len(radixDeployJobComponent.Resources.Requests) > 0 || len(radixDeployJobComponent.Resources.Limits) > 0 {
