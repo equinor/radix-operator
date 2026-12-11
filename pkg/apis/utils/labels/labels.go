@@ -248,18 +248,9 @@ func forAzureWorkloadUseIdentity() kubelabels.Set {
 	}
 }
 
-// GetRadixBatchDescendantsSelector returns selector for radix batch descendants - jobs, secrets, etc.
-func GetRadixBatchDescendantsSelector(componentName string) kubelabels.Selector {
-	return kubelabels.SelectorFromSet(Merge(ForJobScheduleJobType(), ForComponentName(componentName))).
-		Add(*requirementRadixBatchNameLabelExists())
-}
-
-func requirementRadixBatchNameLabelExists() *kubelabels.Requirement {
-	requirement, err := kubelabels.NewRequirement(kube.RadixBatchNameLabel, selection.Exists, []string{})
-	if err != nil {
-		panic(err)
-	}
-	return requirement
+// BatchPayloadSecretSelector returns selector for radix batch payload secrets
+func BatchPayloadSecretSelector(componentName string) kubelabels.Selector {
+	return kubelabels.SelectorFromSet(Merge(ForJobScheduleJobType(), ForComponentName(componentName), ForRadixSecretType(kube.RadixSecretJobPayload)))
 }
 
 // ForRadixSecretType returns labels describing the radix secret type,

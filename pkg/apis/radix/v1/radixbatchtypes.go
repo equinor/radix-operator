@@ -166,6 +166,7 @@ type PayloadSecretKeySelector struct {
 	LocalObjectReference `json:",inline"`
 
 	// The key of the secret to select from.
+	// +kubebuilder:validation:MinLength:=1
 	Key string `json:"key"`
 }
 
@@ -175,6 +176,7 @@ type RadixDeploymentJobComponentSelector struct {
 	LocalObjectReference `json:",inline"`
 
 	// The job name of the RadixDeployment to select.
+	// +kubebuilder:validation:MinLength:=1
 	Job string `json:"job"`
 }
 
@@ -432,6 +434,7 @@ type RadixBatchJobPodStatus struct {
 type LocalObjectReference struct {
 	// Name of the referent.
 	// More info: https://kubernetes.io/docs/concepts/overview/working-with-objects/names/#names
+	// +kubebuilder:validation:MinLength:=1
 	// +kubebuilder:validation:MaxLength:=253
 	Name string `json:"name"`
 }

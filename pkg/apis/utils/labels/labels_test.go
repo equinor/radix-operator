@@ -194,43 +194,42 @@ func Test_ForBlobCSIAzurePersistentVolumeClaim(t *testing.T) {
 	assert.Equal(t, expected, actual)
 }
 
-func Test_RequirementRadixBatchNameLabelExists(t *testing.T) {
-	actual := requirementRadixBatchNameLabelExists()
-	expected := kubelabels.Set{kube.RadixBatchNameLabel: "anyname"}
-	assert.True(t, actual.Matches(expected))
-}
-
 func TestGetRadixBatchDescendantsSelector(t *testing.T) {
-	type args struct {
+
+	tests := map[string]struct {
 		componentName string
 		labels        kubelabels.Set
-	}
-	tests := []struct {
-		name string
-		args args
-		want bool
+		want          bool
 	}{
-		{name: "No labels", args: args{componentName: "anycomponentname", labels: kubelabels.Set{}}, want: false},
-		{name: "Wrong component name", args: args{componentName: "different-comp",
-			labels: Merge(ForComponentName("comp1"), ForJobScheduleJobType(), ForBatchName("somebatch"))},
+		"No labels": {
+			componentName: "anycomponentname",
+			labels:        kubelabels.Set{},
+			want:          false},
+		"Wrong component name": {
+			componentName: "different-comp",
+			labels:        Merge(ForComponentName("comp1"), ForJobScheduleJobType(), ForRadixSecretType(kube.RadixSecretJobPayload)),
+			want:          false},
+		"No secret type": {
+			componentName: "comp1",
+			labels:        Merge(ForComponentName("comp1"), ForJobScheduleJobType()),
+			want:          false},
+		"No job type job schedule": {
+			componentName: "comp1",
+			labels:        Merge(ForComponentName("comp1"), ForRadixSecretType(kube.RadixSecretJobPayload)),
+			want:          false},
+		"Wrong job type job schedule": {
+			componentName: "different-comp",
+			labels: Merge(ForComponentName("comp1"), ForRadixSecretType(kube.RadixSecretJobPayload), kubelabels.Set{
+				kube.RadixJobTypeLabel: "other-type"}),
 			want: false},
-		{name: "No batch name", args: args{componentName: "comp1",
-			labels: Merge(ForComponentName("comp1"), ForJobScheduleJobType())},
-			want: false},
-		{name: "No job type job schedule", args: args{componentName: "different-comp",
-			labels: Merge(ForComponentName("comp1"), ForBatchName("somebatch"))},
-			want: false},
-		{name: "Wrong job type job schedule", args: args{componentName: "different-comp",
-			labels: Merge(ForComponentName("comp1"), ForBatchName("somebatch"), kubelabels.Set{
-				kube.RadixJobTypeLabel: "other-type"})},
-			want: false},
-		{name: "Correct component name and all labels exist", args: args{componentName: "comp1",
-			labels: Merge(ForComponentName("comp1"), ForJobScheduleJobType(), ForBatchName("somebatch"))},
-			want: true},
+		"Correct component name and all labels exist": {
+			componentName: "comp1",
+			labels:        Merge(ForComponentName("comp1"), ForJobScheduleJobType(), ForRadixSecretType(kube.RadixSecretJobPayload)),
+			want:          true},
 	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			assert.Equalf(t, tt.want, GetRadixBatchDescendantsSelector(tt.args.componentName).Matches(tt.args.labels), "GetRadixBatchDescendantsSelector(%v)", tt.args.componentName)
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			assert.Equal(t, tt.want, BatchPayloadSecretSelector(tt.componentName).Matches(tt.labels))
 		})
 	}
 }

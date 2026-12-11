@@ -699,85 +699,132 @@ func Test_GetJob_AllProps(t *testing.T) {
 }
 
 func Test_GetJobPayload(t *testing.T) {
-	namespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironment)
+	const (
+		payloadKey     = "payload1"
+		payloadContent = "job1payload"
+		batchName      = "job-batch1"
+		batchJobName   = "job1"
+	)
+	validLabels := labels.Merge(labels.ForComponentName(anyJobName), labels.ForJobScheduleJobType(), labels.ForRadixSecretType(kube.RadixSecretJobPayload))
 
-	// Setup
-	commonTestUtils, environmentControllerTestUtils, _, kubeClient, radixClient, _, _, _, _ := setupTest(t, nil)
-	_, err := commonTestUtils.ApplyRegistration(utils.NewRegistrationBuilder().
-		WithName(anyAppName))
-	require.NoError(t, err)
-	_, err = commonTestUtils.ApplyApplication(utils.NewRadixApplicationBuilder().
-		WithAppName(anyAppName))
-	require.NoError(t, err)
-	_, err = commonTestUtils.ApplyDeployment(
-		context.Background(),
-		utils.NewDeploymentBuilder().
-			WithAppName(anyAppName).
-			WithEnvironment(anyEnvironment).
-			WithJobComponents(utils.NewDeployJobComponentBuilder().
-				WithName(anyJobName)).
-			WithActiveFrom(time.Now()))
-	require.NoError(t, err)
-
-	// Insert test data
-	rb := v1.RadixBatch{
-		Name:   "job-batch1",
-		Labels: labels.Merge(labels.ForApplicationName(anyAppName), labels.ForComponentName(anyJobName), labels.ForBatchType(kube.RadixBatchTypeJob)),
-		Spec: v1.RadixBatchSpec{
-			Jobs: []v1.RadixBatchJob{
-				{Name: "job1"},
-				{Name: "job2", PayloadSecretRef: &v1.PayloadSecretKeySelector{
-					Key:  "payload1",
-					Name: anySecretName,
-				}},
-				{Name: "job3", PayloadSecretRef: &v1.PayloadSecretKeySelector{
-					Key:  "missingpayloadkey",
-					Name: anySecretName,
-				}},
-				{Name: "job4", PayloadSecretRef: &v1.PayloadSecretKeySelector{
-					Key:  "payload1",
-					Name: "otherSecret",
-				}},
-			},
-		}}
-	_, err = radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), &rb, metav1.CreateOptions{})
-	require.NoError(t, err)
-
-	secret := corev1.Secret{
-		Name: anySecretName,
-		Data: map[string][]byte{
-			"payload1": []byte("job1payload"),
+	tests := map[string]struct {
+		payloadSecretRef *v1.PayloadSecretKeySelector
+		secretLabels     map[string]string
+		expectedPayload  string
+		expectNotFound   bool
+	}{
+		"no payload secret reference": {
+			secretLabels: validLabels,
+		},
+		"valid labels": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			secretLabels:     validLabels,
+			expectedPayload:  payloadContent,
+		},
+		"missing key in secret": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: "missingpayloadkey"},
+			secretLabels:     validLabels,
+			expectNotFound:   true,
+		},
+		"missing secret": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: "otherSecret", Key: payloadKey},
+			secretLabels:     validLabels,
+			expectNotFound:   true,
+		},
+		"no labels": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			expectNotFound:   true,
+		},
+		"missing component": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			secretLabels:     labels.Merge(labels.ForJobScheduleJobType(), labels.ForRadixSecretType(kube.RadixSecretJobPayload)),
+			expectNotFound:   true,
+		},
+		"other component": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			secretLabels:     labels.Merge(labels.ForComponentName("other-job"), labels.ForJobScheduleJobType(), labels.ForRadixSecretType(kube.RadixSecretJobPayload)),
+			expectNotFound:   true,
+		},
+		"missing job type": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			secretLabels:     labels.Merge(labels.ForComponentName(anyJobName), labels.ForRadixSecretType(kube.RadixSecretJobPayload)),
+			expectNotFound:   true,
+		},
+		"incorrect job type": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			secretLabels:     labels.Merge(labels.ForComponentName(anyJobName), labels.ForJobType("other-type"), labels.ForRadixSecretType(kube.RadixSecretJobPayload)),
+			expectNotFound:   true,
+		},
+		"missing secret type": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			secretLabels:     labels.Merge(labels.ForComponentName(anyJobName), labels.ForJobScheduleJobType()),
+			expectNotFound:   true,
+		},
+		"incorrect secret type": {
+			payloadSecretRef: &v1.PayloadSecretKeySelector{Name: anySecretName, Key: payloadKey},
+			secretLabels:     labels.Merge(labels.ForComponentName(anyJobName), labels.ForJobScheduleJobType(), labels.ForRadixSecretType("other-type")),
+			expectNotFound:   true,
 		},
 	}
-	_, err = kubeClient.CoreV1().Secrets(namespace).Create(context.Background(), &secret, metav1.CreateOptions{})
-	require.NoError(t, err)
 
-	// Test job1 payload
-	responseChannel := environmentControllerTestUtils.ExecuteRequest("GET", fmt.Sprintf("/api/v1/applications/%s/environments/%s/jobcomponents/%s/jobs/%s/payload", anyAppName, anyEnvironment, anyJobName, "job-batch1-job1"))
-	response := <-responseChannel
-	assert.Equal(t, http.StatusOK, response.Code)
-	assert.Empty(t, response.Body.Bytes())
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
+			namespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironment)
 
-	// Test job2 payload
-	responseChannel = environmentControllerTestUtils.ExecuteRequest("GET", fmt.Sprintf("/api/v1/applications/%s/environments/%s/jobcomponents/%s/jobs/%s/payload", anyAppName, anyEnvironment, anyJobName, "job-batch1-job2"))
-	response = <-responseChannel
-	assert.Equal(t, http.StatusOK, response.Code)
-	assert.Equal(t, "job1payload", response.Body.String())
+			// Setup
+			commonTestUtils, environmentControllerTestUtils, _, kubeClient, radixClient, _, _, _, _ := setupTest(t, nil)
+			_, err := commonTestUtils.ApplyRegistration(utils.NewRegistrationBuilder().
+				WithName(anyAppName))
+			require.NoError(t, err)
+			_, err = commonTestUtils.ApplyApplication(utils.NewRadixApplicationBuilder().
+				WithAppName(anyAppName))
+			require.NoError(t, err)
+			_, err = commonTestUtils.ApplyDeployment(
+				context.Background(),
+				utils.NewDeploymentBuilder().
+					WithAppName(anyAppName).
+					WithEnvironment(anyEnvironment).
+					WithJobComponents(utils.NewDeployJobComponentBuilder().
+						WithName(anyJobName)).
+					WithActiveFrom(time.Now()))
+			require.NoError(t, err)
 
-	// Test job3 payload
-	responseChannel = environmentControllerTestUtils.ExecuteRequest("GET", fmt.Sprintf("/api/v1/applications/%s/environments/%s/jobcomponents/%s/jobs/%s/payload", anyAppName, anyEnvironment, anyJobName, "job-batch1-job3"))
-	response = <-responseChannel
-	assert.Equal(t, http.StatusNotFound, response.Code)
-	errorResponse, _ := test.GetErrorResponse(response)
-	assert.Equal(t, environmentModels.ScheduledJobPayloadNotFoundError(anyAppName, "job-batch1-job3"), errorResponse)
+			// Insert test data
+			rb := v1.RadixBatch{
+				Name:   batchName,
+				Labels: labels.Merge(labels.ForApplicationName(anyAppName), labels.ForComponentName(anyJobName), labels.ForBatchType(kube.RadixBatchTypeJob)),
+				Spec: v1.RadixBatchSpec{
+					RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
+						Name: "any-rd",
+						Job:  anyJobName,
+					},
+					Jobs: []v1.RadixBatchJob{{Name: batchJobName, PayloadSecretRef: tt.payloadSecretRef}},
+				}}
+			_, err = radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), &rb, metav1.CreateOptions{})
+			require.NoError(t, err)
 
-	// Test job4 payload
-	responseChannel = environmentControllerTestUtils.ExecuteRequest("GET", fmt.Sprintf("/api/v1/applications/%s/environments/%s/jobcomponents/%s/jobs/%s/payload", anyAppName, anyEnvironment, anyJobName, "job-batch1-job4"))
-	response = <-responseChannel
-	assert.Equal(t, http.StatusNotFound, response.Code)
-	errorResponse, _ = test.GetErrorResponse(response)
-	assert.Equal(t, environmentModels.ScheduledJobPayloadNotFoundError(anyAppName, "job-batch1-job4"), errorResponse)
+			secret := corev1.Secret{
+				Name:   anySecretName,
+				Labels: tt.secretLabels,
+				Data:   map[string][]byte{payloadKey: []byte(payloadContent)},
+			}
+			_, err = kubeClient.CoreV1().Secrets(namespace).Create(context.Background(), &secret, metav1.CreateOptions{})
+			require.NoError(t, err)
 
+			// Test
+			jobName := batchName + "-" + batchJobName
+			responseChannel := environmentControllerTestUtils.ExecuteRequest("GET", fmt.Sprintf("/api/v1/applications/%s/environments/%s/jobcomponents/%s/jobs/%s/payload", anyAppName, anyEnvironment, anyJobName, jobName))
+			response := <-responseChannel
+			if tt.expectNotFound {
+				assert.Equal(t, http.StatusNotFound, response.Code)
+				errorResponse, _ := test.GetErrorResponse(response)
+				assert.Equal(t, environmentModels.ScheduledJobPayloadNotFoundError(anyAppName, jobName), errorResponse)
+				return
+			}
+			assert.Equal(t, http.StatusOK, response.Code)
+			assert.Equal(t, tt.expectedPayload, response.Body.String())
+		})
+	}
 }
 
 func Test_GetBatch_JobList(t *testing.T) {

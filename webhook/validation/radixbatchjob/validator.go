@@ -6,6 +6,7 @@ import (
 
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/webhook/validation/genericvalidator"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
 )
 
@@ -17,10 +18,11 @@ type Validator struct {
 
 var _ genericvalidator.Validator[*radixv1.RadixBatch] = &Validator{}
 
-func CreateValidator() *Validator {
+func CreateOnlineValidator(reader client.Reader) *Validator {
 	return &Validator{
 		validators: []validatorFunc{
 			createResourceRequirementsValidator(),
+			createPayloadSecretValidator(reader),
 		},
 	}
 }
