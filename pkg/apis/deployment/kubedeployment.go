@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
@@ -9,7 +10,9 @@ import (
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/securitycontext"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	operatorUtils "github.com/equinor/radix-operator/pkg/apis/utils"
 	radixannotations "github.com/equinor/radix-operator/pkg/apis/utils/annotations"
+	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
@@ -71,13 +74,90 @@ func (deploy *Deployment) getDesiredDeployment(ctx context.Context, namespace st
 }
 
 func (deploy *Deployment) getDesiredCreatedDeploymentConfig(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*appsv1.Deployment, error) {
-	log.Ctx(ctx).Debug().Msgf("Get desired created deployment config for application: %s.", deploy.radixDeployment.Spec.AppName) //nolint:staticcheck
+	appName := deploy.radixDeployment.Spec.AppName //nolint:staticcheck
+	log.Ctx(ctx).Debug().Msgf("Get desired created deployment config for application: %s.", appName)
+
+	runtime := deployComponent.GetRuntime()
+	runtimeTemplate, err := deploy.cfg.Runtime.ResolveTemplate(runtime, config.ComponentTemplateSelector(), deployComponent.GetName())
+	if err != nil {
+		return nil, err
+	}
+	resources, err := utils.GetResourceRequirements(deploy.cfg, deployComponent)
+	if err != nil {
+		return nil, err
+	}
+
+	options := []securitycontext.ContainerOption{
+		securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault),
+		securitycontext.WithReadOnlyRootFileSystem(deployComponent.GetReadOnlyFileSystem()),
+	}
+
+	if runAsUser := deployComponent.GetRunAsUser(); runAsUser != nil {
+		options = append(options, securitycontext.WithContainerRunAsUser(*runAsUser))
+	}
+	containerSecurityCtx := securitycontext.Container(options...)
+
+	environmentVariables, err := GetEnvironmentVariablesForRadixOperator(ctx, deploy.kubeutil, deploy.cfg, appName, deploy.radixDeployment, deployComponent)
+	if err != nil {
+		return nil, err
+	}
+
+	podTemplate, err := kubemerge.MergePodTemplate(runtimeTemplate, corev1.PodTemplateSpec{
+		Labels:      deploy.getDeploymentPodLabels(deployComponent),
+		Annotations: deploy.getDeploymentPodAnnotations(deployComponent),
+		Spec: corev1.PodSpec{
+			Containers: []corev1.Container{
+				{
+					Name:            deployComponent.GetName(),
+					Image:           deployComponent.GetImage(),
+					ImagePullPolicy: corev1.PullAlways,
+					Env:             environmentVariables,
+					Ports:           getContainerPorts(deployComponent),
+					VolumeMounts:    volumeMounts,
+					SecurityContext: containerSecurityCtx,
+					Resources:       resources,
+					Command:         deployComponent.GetCommand(),
+					Args:            deployComponent.GetArgs(),
+				},
+			},
+			ImagePullSecrets:             deploy.getDeploymentPodImagePullSecrets(),
+			Affinity:                     utils.GetAffinityForDeployComponent(ctx, deployComponent, appName, deployComponent.GetName()),
+			Tolerations:                  utils.GetDeploymentPodSpecTolerations(deployComponent),
+			ServiceAccountName:           GetComponentServiceAccountName(deployComponent),
+			AutomountServiceAccountToken: new(false),
+			SecurityContext:              securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault)),
+			Volumes:                      volumes,
+		},
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to merge pod spec for component deployment %s: %w", deployComponent.GetName(), err)
+	}
+	operatorUtils.SanitizePodResources(&podTemplate.Spec)
+	//Sanitize ReadinessProbes:
+	if hc := deployComponent.GetHealthChecks(); hc != nil {
+		podTemplate.Spec.Containers[0].ReadinessProbe = hc.ReadinessProbe.MapToCoreProbe()
+		podTemplate.Spec.Containers[0].LivenessProbe = hc.LivenessProbe.MapToCoreProbe()
+		podTemplate.Spec.Containers[0].StartupProbe = hc.StartupProbe.MapToCoreProbe()
+	} else {
+		readinessProbe := getDefaultReadinessProbeForComponent(deploy.cfg, deployComponent)
+		podTemplate.Spec.Containers[0].ReadinessProbe = readinessProbe
+		podTemplate.Spec.Containers[0].LivenessProbe = nil
+		podTemplate.Spec.Containers[0].StartupProbe = nil
+	}
 
 	desiredDeployment := &appsv1.Deployment{
-		Labels: make(map[string]string), Annotations: make(map[string]string),
+		Name:            deployComponent.GetName(),
+		Labels:          deploy.getDeploymentLabels(deployComponent),
+		Annotations:     deploy.getDeploymentAnnotations(),
+		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(deploy.radixDeployment)},
 		Spec: appsv1.DeploymentSpec{
-			Replicas: new(defaults.DefaultReplicas),
-			Selector: &metav1.LabelSelector{MatchLabels: make(map[string]string)},
+			Replicas:             new(getDeployComponentReplicas(deployComponent)),
+			RevisionHistoryLimit: getRevisionHistoryLimit(deployComponent),
+			Strategy:             getDeploymentStrategy(deploy.cfg),
+
+			Selector: &metav1.LabelSelector{
+				MatchLabels: radixlabels.ForComponentName(deployComponent.GetName()),
+			},
 			Template: corev1.PodTemplateSpec{
 				ObjectMeta: metav1.ObjectMeta{Labels: make(map[string]string), Annotations: make(map[string]string)},
 				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: deployComponent.GetName()}}},
@@ -85,7 +165,6 @@ func (deploy *Deployment) getDesiredCreatedDeploymentConfig(ctx context.Context,
 		},
 	}
 
-	err := deploy.setDesiredDeploymentProperties(ctx, deployComponent, desiredDeployment, volumes, volumeMounts)
 	return desiredDeployment, err
 }
 
@@ -162,75 +241,6 @@ func (deploy *Deployment) getDeploymentAnnotations() map[string]string {
 		radixannotations.ForRadixBranch(branch),
 		radixannotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment),
 	)
-}
-
-func (deploy *Deployment) setDesiredDeploymentProperties(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, desiredDeployment *appsv1.Deployment, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
-	appName, componentName := deploy.radixDeployment.Spec.AppName, deployComponent.GetName() //nolint:staticcheck
-
-	desiredDeployment.ObjectMeta.Name = deployComponent.GetName()
-	desiredDeployment.ObjectMeta.OwnerReferences = []metav1.OwnerReference{getOwnerReferenceOfDeployment(deploy.radixDeployment)}
-	desiredDeployment.ObjectMeta.Labels = deploy.getDeploymentLabels(deployComponent)
-	desiredDeployment.ObjectMeta.Annotations = deploy.getDeploymentAnnotations()
-
-	desiredDeployment.Spec.Selector.MatchLabels = radixlabels.ForComponentName(componentName)
-	desiredDeployment.Spec.Replicas = new(getDeployComponentReplicas(deployComponent))
-	desiredDeployment.Spec.RevisionHistoryLimit = getRevisionHistoryLimit(deployComponent)
-	desiredDeployment.Spec.Strategy = getDeploymentStrategy(deploy.cfg)
-	desiredDeployment.Spec.Template.ObjectMeta.Labels = deploy.getDeploymentPodLabels(deployComponent)
-	desiredDeployment.Spec.Template.ObjectMeta.Annotations = deploy.getDeploymentPodAnnotations(deployComponent)
-
-	desiredDeployment.Spec.Template.Spec.ImagePullSecrets = deploy.getDeploymentPodImagePullSecrets()
-	desiredDeployment.Spec.Template.Spec.SecurityContext = securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault))
-
-	desiredDeployment.Spec.Template.Spec.AutomountServiceAccountToken = new(false)
-	desiredDeployment.Spec.Template.Spec.ServiceAccountName = GetComponentServiceAccountName(deployComponent)
-	desiredDeployment.Spec.Template.Spec.Affinity = utils.GetAffinityForDeployComponent(ctx, deployComponent, appName, componentName)
-	desiredDeployment.Spec.Template.Spec.Tolerations = utils.GetDeploymentPodSpecTolerations(deployComponent)
-
-	desiredDeployment.Spec.Template.Spec.Volumes = volumes
-
-	options := []securitycontext.ContainerOption{
-		securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault),
-		securitycontext.WithReadOnlyRootFileSystem(deployComponent.GetReadOnlyFileSystem()),
-	}
-
-	if runAsUser := deployComponent.GetRunAsUser(); runAsUser != nil {
-		options = append(options, securitycontext.WithContainerRunAsUser(*runAsUser))
-	}
-
-	containerSecurityCtx := securitycontext.Container(options...)
-	desiredDeployment.Spec.Template.Spec.Containers[0].Image = deployComponent.GetImage()
-	desiredDeployment.Spec.Template.Spec.Containers[0].Ports = getContainerPorts(deployComponent)
-	desiredDeployment.Spec.Template.Spec.Containers[0].ImagePullPolicy = corev1.PullAlways
-	desiredDeployment.Spec.Template.Spec.Containers[0].SecurityContext = containerSecurityCtx
-	resources, err := utils.GetResourceRequirements(deploy.cfg, deployComponent)
-	if err != nil {
-		return err
-	}
-	desiredDeployment.Spec.Template.Spec.Containers[0].Resources = resources
-	desiredDeployment.Spec.Template.Spec.Containers[0].Command = deployComponent.GetCommand()
-	desiredDeployment.Spec.Template.Spec.Containers[0].Args = deployComponent.GetArgs()
-
-	desiredDeployment.Spec.Template.Spec.Containers[0].VolumeMounts = volumeMounts
-
-	if hc := deployComponent.GetHealthChecks(); hc != nil {
-		desiredDeployment.Spec.Template.Spec.Containers[0].ReadinessProbe = hc.ReadinessProbe.MapToCoreProbe()
-		desiredDeployment.Spec.Template.Spec.Containers[0].LivenessProbe = hc.LivenessProbe.MapToCoreProbe()
-		desiredDeployment.Spec.Template.Spec.Containers[0].StartupProbe = hc.StartupProbe.MapToCoreProbe()
-	} else {
-		readinessProbe := getDefaultReadinessProbeForComponent(deploy.cfg, deployComponent)
-		desiredDeployment.Spec.Template.Spec.Containers[0].ReadinessProbe = readinessProbe
-		desiredDeployment.Spec.Template.Spec.Containers[0].LivenessProbe = nil
-		desiredDeployment.Spec.Template.Spec.Containers[0].StartupProbe = nil
-	}
-
-	environmentVariables, err := GetEnvironmentVariablesForRadixOperator(ctx, deploy.kubeutil, deploy.cfg, appName, deploy.radixDeployment, deployComponent)
-	if err != nil {
-		return err
-	}
-	desiredDeployment.Spec.Template.Spec.Containers[0].Env = environmentVariables
-
-	return nil
 }
 
 func (deploy *Deployment) getRadixBranchAndCommitId() (string, string) {
