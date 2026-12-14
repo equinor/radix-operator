@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	"github.com/equinor/radix-common/utils/slice"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -180,7 +181,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 
 	volumes = s.appendPayloadSecretVolumes(batchJob, jobComponent, slices.Clone(volumes))
 
-	runtimeTemplate, err := s.cfg.Runtime.ResolveJobTemplate(jobRuntime, jobComponent.Name)
+	runtimeTemplate, err := s.cfg.Runtime.ResolveTemplate(jobRuntime, config.JobTemplateSelector(), jobComponent.Name)
 	if err != nil {
 		return nil, err
 	}

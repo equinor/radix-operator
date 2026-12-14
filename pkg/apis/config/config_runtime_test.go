@@ -243,7 +243,7 @@ func TestRuntimeConfig_ResolveJobTemplate(t *testing.T) {
 
 	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			actual, err := tc.cfg.ResolveJobTemplate(tc.runtime, "my-job")
+			actual, err := tc.cfg.ResolveTemplate(tc.runtime, config.JobTemplateSelector(), "my-job")
 			if tc.expectedError != "" {
 				require.Error(t, err)
 				assert.ErrorContains(t, err, tc.expectedError)
@@ -299,7 +299,7 @@ func TestRuntimeConfig_ResolveJobTemplate(t *testing.T) {
 			},
 		}
 
-		actual, err := cfg.ResolveJobTemplate(nil, "dbmigration")
+		actual, err := cfg.ResolveTemplate(nil, config.JobTemplateSelector(), "dbmigration")
 		require.NoError(t, err)
 		require.Len(t, actual.Spec.Containers, 2)
 		assert.Equal(t, "dbmigration", actual.Spec.Containers[0].Name)
@@ -339,7 +339,7 @@ func TestRuntimeConfig_ResolveJobTemplate(t *testing.T) {
 			},
 		}
 
-		actual, err := cfg.ResolveJobTemplate(nil, "backend")
+		actual, err := cfg.ResolveTemplate(nil, config.JobTemplateSelector(), "backend")
 		require.NoError(t, err)
 		require.Len(t, actual.Spec.Containers, 2)
 		assert.Equal(t, corev1.Container{
@@ -371,14 +371,14 @@ func TestRuntimeConfig_ResolveJobTemplate(t *testing.T) {
 			},
 		}
 
-		archTmpl, err := cfg.ResolveJobTemplate(nil, "my-job")
+		archTmpl, err := cfg.ResolveTemplate(nil, config.JobTemplateSelector(), "my-job")
 		require.NoError(t, err)
 		archTmpl.Labels["mutated"] = "true"
 		assert.NotContains(t, cfg.JobTemplate.Base.Labels, "mutated")
 		assert.NotContains(t, cfg.JobTemplate.Overlay.Labels, "mutated")
 		assert.NotContains(t, cfg.Architectures["amd64"].JobTemplate.Labels, "mutated")
 
-		nodeTmpl, err := cfg.ResolveJobTemplate(&radixv1.Runtime{NodeType: new("gpu-nvidia-1-v1")}, "my-job")
+		nodeTmpl, err := cfg.ResolveTemplate(&radixv1.Runtime{NodeType: new("gpu-nvidia-1-v1")}, config.JobTemplateSelector(), "my-job")
 		require.NoError(t, err)
 		nodeTmpl.Labels["mutated"] = "true"
 		assert.NotContains(t, cfg.NodeTypes["gpu-nvidia-1-v1"].WorkloadTemplate.Labels, "mutated")
