@@ -102,8 +102,8 @@ func (t *handler) Sync(ctx context.Context, namespace, name string) error {
 	}
 
 	auxResourceManagers := []deployment.AuxiliaryResourceManager{
-		deployment.NewOAuthProxyResourceManager(rd, radixRegistration, t.kubeutil, t.config),
-		deployment.NewOAuthRedisResourceManager(rd, radixRegistration, t.kubeutil, t.config),
+		deployment.NewOAuthProxyResourceManager(rd, radixRegistration, t.kubeutil, t.dynamicClient, t.config),
+		deployment.NewOAuthRedisResourceManager(rd, radixRegistration, t.kubeutil, t.dynamicClient, t.config),
 	}
 
 	syncRD := rd.DeepCopy()

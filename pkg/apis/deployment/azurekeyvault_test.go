@@ -8,7 +8,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
 func Test_CreateOrUpdateCsiAzureKeyVaultResources(t *testing.T) {
@@ -124,10 +123,10 @@ func Test_CreateOrUpdateCsiAzureKeyVaultResources(t *testing.T) {
 					WithSecretRefs(v1.RadixSecretRefs{AzureKeyVaults: scenario.azureKeyVaults}))
 				return builders
 			})
-			tu, client, kubeUtil, radixClient, kedaClient, prometheusClient, _, certClient := SetupTest(t)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixClient, kedaClient, prometheusClient, certClient, rdBuilder)
+			tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
+			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, certClient, rdBuilder)
 			require.NoError(t, err)
-			deployment, err := client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, environment)).Get(t.Context(), scenario.componentName, metav1.GetOptions{})
+			deployment, err := getDeployment(t, dynamicClient, utils.GetEnvironmentNamespace(appName, environment), scenario.componentName)
 			require.NoError(t, err)
 			volumes := deployment.Spec.Template.Spec.Volumes
 			assert.Len(t, volumes, len(scenario.expectedVolumeProps))
@@ -166,10 +165,10 @@ func Test_CreateOrUpdateCsiAzureKeyVaultResources(t *testing.T) {
 				return builders
 			})
 
-			tu, client, kubeUtil, radixClient, kedaClient, prometheusClient, _, certClient := SetupTest(t)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixClient, kedaClient, prometheusClient, certClient, rdBuilder)
+			tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
+			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, certClient, rdBuilder)
 			require.NoError(t, err)
-			deployment, err := client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, environment)).Get(t.Context(), scenario.componentName, metav1.GetOptions{})
+			deployment, err := getDeployment(t, dynamicClient, utils.GetEnvironmentNamespace(appName, environment), scenario.componentName)
 			require.NoError(t, err)
 			volumeMounts := deployment.Spec.Template.Spec.Containers[0].VolumeMounts
 			assert.Len(t, volumeMounts, len(scenario.expectedVolumeProps))

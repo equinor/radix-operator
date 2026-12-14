@@ -35,7 +35,7 @@ func Test_EmptyDir(t *testing.T) {
 	require.NoError(t, err)
 	assert.NotNil(t, rd)
 
-	deployment, err := kubeclient.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).Get(context.Background(), compName, metav1.GetOptions{})
+	deployment, err := getDeployment(t, dynamicClient, utils.GetEnvironmentNamespace(appName, envName), compName)
 	require.NoError(t, err)
 	assert.Len(t, deployment.Spec.Template.Spec.Containers[0].VolumeMounts, 2)
 	assert.Len(t, deployment.Spec.Template.Spec.Volumes, 2)
@@ -68,7 +68,7 @@ func Test_BlobFuse2_ClaimIsKeptAcrossSyncsAndChangedOnSpecChange(t *testing.T) {
 			WithComponents(utils.NewDeployComponentBuilder().WithName(compName).WithVolumeMounts(blobFuse2TestVolumeMount(container)))
 	}
 	getClaimNames := func() []string {
-		deployment, err := kubeclient.AppsV1().Deployments(namespace).Get(context.Background(), compName, metav1.GetOptions{})
+		deployment, err := getDeployment(t, dynamicClient, namespace, compName)
 		require.NoError(t, err)
 		return pvcClaimNames(deployment.Spec.Template.Spec.Volumes)
 	}
@@ -117,7 +117,7 @@ func Test_BlobFuse2_CurrentMatchingClaimIsReused(t *testing.T) {
 	require.NoError(t, err)
 
 	// Replace the pair with a matching pair named like a previous operator version did
-	deployment, err := kubeclient.AppsV1().Deployments(namespace).Get(context.Background(), compName, metav1.GetOptions{})
+	deployment, err := getDeployment(t, dynamicClient, namespace, compName)
 	require.NoError(t, err)
 	hashPvc, err := kubeclient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), pvcClaimNames(deployment.Spec.Template.Spec.Volumes)[0], metav1.GetOptions{})
 	require.NoError(t, err)
@@ -139,7 +139,7 @@ func Test_BlobFuse2_CurrentMatchingClaimIsReused(t *testing.T) {
 
 	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, builderFor("rd-2"))
 	require.NoError(t, err)
-	deployment, err = kubeclient.AppsV1().Deployments(namespace).Get(context.Background(), compName, metav1.GetOptions{})
+	deployment, err = getDeployment(t, dynamicClient, namespace, compName)
 	require.NoError(t, err)
 	assert.Equal(t, []string{legacyPvc.Name}, pvcClaimNames(deployment.Spec.Template.Spec.Volumes))
 	pvcs, err := kubeclient.CoreV1().PersistentVolumeClaims(namespace).List(context.Background(), metav1.ListOptions{})
@@ -160,11 +160,11 @@ func Test_BlobFuse2_JobVolumesAreReconciledForJobAuxDeployment(t *testing.T) {
 			WithJobComponents(utils.NewDeployJobComponentBuilder().WithName(jobName).WithVolumeMounts(blobFuse2TestVolumeMount(container)))
 	}
 	getAuxClaimName := func() string {
-		scheduler, err := kubeclient.AppsV1().Deployments(namespace).Get(context.Background(), jobName, metav1.GetOptions{})
+		scheduler, err := getDeployment(t, dynamicClient, namespace, jobName)
 		require.NoError(t, err)
 		assert.Empty(t, scheduler.Spec.Template.Spec.Volumes, "the job scheduler must not have the job volumes")
 		assert.Empty(t, scheduler.Spec.Template.Spec.Containers[0].VolumeMounts)
-		aux, err := kubeclient.AppsV1().Deployments(namespace).Get(context.Background(), defaults.GetJobAuxKubeDeployName(jobName), metav1.GetOptions{})
+		aux, err := getDeployment(t, dynamicClient, namespace, defaults.GetJobAuxKubeDeployName(jobName))
 		require.NoError(t, err)
 		claimNames := pvcClaimNames(aux.Spec.Template.Spec.Volumes)
 		require.Len(t, claimNames, 1)

@@ -85,6 +85,11 @@ var testConfig = config.Config{
 		JobPerEnvironmentHistoryLimit:      10,
 	},
 	Runtime: config.RuntimeConfig{
+		DefaultArchitecture: defaults.DefaultNodeSelectorArchitecture,
+		Architectures: map[string]config.ArchitectureSpec{
+			defaults.DefaultNodeSelectorArchitecture: {},
+			"customarch":                             {},
+		},
 		JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
 			Base: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -130,6 +135,21 @@ func SetupTest(t *testing.T) (*test.Utils, *kubefake.Clientset, *kube.Kube, *rad
 	err := handlerTestUtils.CreateClusterPrerequisites()
 	require.NoError(t, err)
 	return &handlerTestUtils, kubeclient, kubeUtil, radixClient, kedaClient, dynamicClient, secretProviderClient, certClient
+}
+
+func getDeployment(t *testing.T, dynamicClient client.Client, namespace, name string) (*appsv1.Deployment, error) {
+	t.Helper()
+	depl := &appsv1.Deployment{}
+	err := dynamicClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: name}, depl)
+	return depl, err
+}
+
+func listDeployments(t *testing.T, dynamicClient client.Client, namespace string, opts ...client.ListOption) (*appsv1.DeploymentList, error) {
+	t.Helper()
+	list := &appsv1.DeploymentList{}
+	allOpts := append([]client.ListOption{client.InNamespace(namespace)}, opts...)
+	err := dynamicClient.List(t.Context(), list, allOpts...)
+	return list, err
 }
 
 func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
@@ -254,7 +274,7 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 			t.Run(fmt.Sprintf("%s: validate deploy", testScenario), func(t *testing.T) {
 				t.Parallel()
-				allDeployments, _ := kubeclient.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+				allDeployments, _ := listDeployments(t, prometheusclient, envNamespace)
 				deployments := getDeploymentsForRadixComponents(allDeployments.Items)
 				assert.Equal(t, 3, len(deployments), "Number of deployments wasn't as expected")
 				assert.Equal(t, componentNameApp, getDeploymentByName(componentNameApp, deployments).Name, "app deployment not there")
@@ -485,7 +505,7 @@ func TestObjectSynced_Components_AffinityAccordingToSpec(t *testing.T) {
 	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
 	require.NoError(t, err)
 
-	deployments, err := kubeclient.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, environment)).List(context.Background(), metav1.ListOptions{})
+	deployments, err := listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace(appName, environment))
 	require.NoError(t, err)
 
 	// Check affinity for comp1
@@ -604,12 +624,12 @@ func TestObjectSynced_ReadOnlyFileSystem(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+			tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
 			appName := "any-app"
 			envName := "any-env"
 			componentName := "readOnlyFileSystem-app"
 			envNamespace := utils.GetEnvironmentNamespace(appName, envName)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+			_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, utils.ARadixDeployment().
 				WithAppName(appName).
 				WithEnvironment(envName).
 				WithComponents(
@@ -618,7 +638,7 @@ func TestObjectSynced_ReadOnlyFileSystem(t *testing.T) {
 						WithReadOnlyFileSystem(test.readOnlyFileSystem)))
 
 			assert.NoError(t, err)
-			deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{LabelSelector: "radix-component=" + componentName})
+			deployments, _ := listDeployments(t, dynamicClient, envNamespace, client.MatchingLabels{kube.RadixComponentLabel: componentName})
 
 			assert.NotEmpty(t, deployments.Items)
 
@@ -643,12 +663,12 @@ func TestObjectSynced_RunAsUser(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+			tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
 			appName := "any-app"
 			envName := "any-env"
 			componentName := "runAsUser-app"
 			envNamespace := utils.GetEnvironmentNamespace(appName, envName)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+			_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, utils.ARadixDeployment().
 				WithAppName(appName).
 				WithEnvironment(envName).
 				WithComponents(
@@ -657,7 +677,7 @@ func TestObjectSynced_RunAsUser(t *testing.T) {
 						WithRunAsUser(test.runAsUser)))
 
 			assert.NoError(t, err)
-			deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{LabelSelector: "radix-component=" + componentName})
+			deployments, _ := listDeployments(t, dynamicClient, envNamespace, client.MatchingLabels{kube.RadixComponentLabel: componentName})
 
 			assert.NotEmpty(t, deployments.Items)
 
@@ -680,7 +700,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		require.NoError(t, err)
 		serviceAccounts, _ := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		deployments, _ := client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace("any-other-app", "test"))
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
@@ -708,7 +728,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		assert.Equal(t, map[string]string{"azure.workload.identity/client-id": clientId}, sa.Annotations)
 		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true"}, sa.Labels)
 
-		deployments, _ := client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace(appName, envName))
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
@@ -732,7 +752,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		assert.Equal(t, map[string]string{"azure.workload.identity/client-id": newClientId}, sa.Annotations)
 		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true"}, sa.Labels)
 
-		deployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		deployments, _ = listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace(appName, envName))
 		expectedDeployments = getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
@@ -748,7 +768,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
 
-		deployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		deployments, _ = listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace(appName, envName))
 		expectedDeployments = getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
@@ -860,7 +880,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		require.NoError(t, err)
 		serviceAccounts, _ := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		allDeployments, _ := client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		allDeployments, _ := listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace("any-other-app", "test"))
 		expectedDeployments := getDeploymentsForRadixComponents(allDeployments.Items)
 		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
@@ -875,8 +895,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		require.NoError(t, err)
 		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
 		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		allDeployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(),
-			metav1.ListOptions{})
+		allDeployments, _ = listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace("any-other-app", "test"))
 		expectedJobDeployments := getDeploymentsForRadixComponents(allDeployments.Items)
 		require.Equal(t, 1, len(expectedJobDeployments))
 		assert.Equal(t, new(true), expectedJobDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
@@ -896,7 +915,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		require.NoError(t, err)
 		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
 		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		allDeployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		allDeployments, _ = listDeployments(t, prometheusclient, utils.GetEnvironmentNamespace("any-other-app", "test"))
 		expectedDeployments = getDeploymentsForRadixComponents(allDeployments.Items)
 		assert.Equal(t, 1, len(expectedDeployments))
 		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
@@ -926,7 +945,7 @@ func TestObjectSynced_MultiComponentWithSameName_ContainsOneComponent(t *testing
 				WithPublicPort("http")))
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace("app", "test")
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 	expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 	assert.Equal(t, 1, len(expectedDeployments), "Number of deployments wasn't as expected")
 
@@ -1309,7 +1328,7 @@ func TestObjectSynced_NoEnvAndNoSecrets_ContainsDefaultEnvVariables(t *testing.T
 	envNamespace := utils.GetEnvironmentNamespace("app", "test")
 	t.Run("validate deploy", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 		container := deployments.Items[0].Spec.Template.Spec.Containers[0]
 		cm, _ := client.CoreV1().ConfigMaps(envNamespace).Get(context.Background(), kube.GetEnvVarsConfigMapName(container.Name), metav1.GetOptions{})
 
@@ -1356,7 +1375,7 @@ func TestObjectSynced_WithLabels_LabelsAppliedToDeployment(t *testing.T) {
 
 	t.Run("validate deploy labels", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 		assert.Equal(t, "master", deployments.Items[0].Annotations[kube.RadixBranchAnnotation])
 		assert.Equal(t, "0", deployments.Items[0].Annotations[kube.RadixDeploymentObservedGeneration])
 		assert.Equal(t, "4faca8595c5283a9d0f17a623b9255a0d9866a2e", deployments.Items[0].Labels["radix-commit"])
@@ -1388,7 +1407,7 @@ func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 				WithPublicPort("http")))
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace("app1", "prod")
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 	assert.Equal(t, firstUID, deployments.Items[0].OwnerReferences[0].UID, "First RD didn't take effect")
 
 	services, _ := client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
@@ -1408,7 +1427,7 @@ func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 				WithPort("http", 8080).
 				WithPublicPort("http")))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, prometheusclient, envNamespace)
 	assert.Equal(t, secondUID, deployments.Items[0].OwnerReferences[0].UID, "Second RD didn't take effect")
 
 	services, _ = client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
@@ -1431,7 +1450,7 @@ func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
 	require.NoError(t, err)
 
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, prometheusclient, envNamespace)
 	assert.Equal(t, secondUID, deployments.Items[0].OwnerReferences[0].UID, "Should still be second RD which is the effective in the namespace")
 
 	services, _ = client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
@@ -1456,7 +1475,7 @@ func Test_UpdateAndAddDeployment_DeploymentAnnotationIsCorrectlyUpdated(t *testi
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace("anyapp1", "test")
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 	firstDeployment := getDeploymentByName("first", deployments.Items)
 	assert.Equal(t, "first_deployment", firstDeployment.Spec.Template.Annotations[kube.RadixDeploymentNameAnnotation])
 	secondDeployment := getDeploymentByName("second", deployments.Items)
@@ -1475,7 +1494,7 @@ func Test_UpdateAndAddDeployment_DeploymentAnnotationIsCorrectlyUpdated(t *testi
 				WithName("second").
 				WithAlwaysPullImageOnDeploy(false)))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, prometheusclient, envNamespace)
 	firstDeployment = getDeploymentByName("first", deployments.Items)
 	assert.Equal(t, "second_deployment", firstDeployment.Spec.Template.Annotations[kube.RadixDeploymentNameAnnotation])
 	secondDeployment = getDeploymentByName("second", deployments.Items)
@@ -1498,7 +1517,7 @@ func TestObjectUpdated_ZeroReplicasExistsAndNotSpecifiedReplicas_SetsDefaultRepl
 				WithReplicas(new(0))))
 	require.NoError(t, err)
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 	assert.Equal(t, int32(0), *deployments.Items[0].Spec.Replicas)
 
 	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
@@ -1509,7 +1528,7 @@ func TestObjectUpdated_ZeroReplicasExistsAndNotSpecifiedReplicas_SetsDefaultRepl
 			utils.NewDeployComponentBuilder().
 				WithName("app")))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, prometheusclient, envNamespace)
 	assert.Equal(t, int32(1), *deployments.Items[0].Spec.Replicas)
 }
 
@@ -1533,19 +1552,19 @@ func TestObjectSynced_DeploymentReplicasSetAccordingToSpec(t *testing.T) {
 			utils.NewDeployComponentBuilder().WithName("comp7").WithHorizontalScaling(utils.NewHorizontalScalingBuilder().WithMinReplicas(5).WithMaxReplicas(10).Build()),
 		))
 	require.NoError(t, err)
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
-	comp2, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp2", metav1.GetOptions{})
+	comp2, _ := getDeployment(t, prometheusclient, envNamespace, "comp2")
 	assert.Equal(t, int32(2), *comp2.Spec.Replicas)
-	comp3, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp3", metav1.GetOptions{})
+	comp3, _ := getDeployment(t, prometheusclient, envNamespace, "comp3")
 	assert.Equal(t, int32(5), *comp3.Spec.Replicas)
-	comp4, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp4", metav1.GetOptions{})
+	comp4, _ := getDeployment(t, prometheusclient, envNamespace, "comp4")
 	assert.Equal(t, int32(6), *comp4.Spec.Replicas)
-	comp5, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp5", metav1.GetOptions{})
+	comp5, _ := getDeployment(t, prometheusclient, envNamespace, "comp5")
 	assert.Equal(t, int32(10), *comp5.Spec.Replicas)
-	comp6, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp6", metav1.GetOptions{})
+	comp6, _ := getDeployment(t, prometheusclient, envNamespace, "comp6")
 	assert.Equal(t, int32(0), *comp6.Spec.Replicas)
-	comp7, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp7", metav1.GetOptions{})
+	comp7, _ := getDeployment(t, prometheusclient, envNamespace, "comp7")
 	assert.Equal(t, int32(5), *comp7.Spec.Replicas)
 }
 
@@ -1564,12 +1583,12 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 
 	// Simulate HPA scaling up comp1 to 3 replicas
 	comp1.Spec.Replicas = new(int32(3))
-	_, err = client.AppsV1().Deployments(envNamespace).Update(context.Background(), comp1, metav1.UpdateOptions{})
+	err = prometheusclient.Update(context.Background(), comp1)
 	require.NoError(t, err)
 	// Resync existing RD should use replicas from current deployment for HPA enabled component
 	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
@@ -1581,7 +1600,7 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(3), *comp1.Spec.Replicas)
 
 	// Resync new RD should use replicas from current deployment for HPA enabled component
@@ -1594,7 +1613,7 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(3), *comp1.Spec.Replicas)
 
 	// Resync new RD with HPA removed should use replicas from RD spec
@@ -1607,7 +1626,7 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 }
 
@@ -1626,7 +1645,7 @@ func TestObjectSynced_StopAndStartDeploymentWhenHPAEnabled(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(2), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas 0 (stop) should set deployment replicas to 0
@@ -1643,7 +1662,7 @@ func TestObjectSynced_StopAndStartDeploymentWhenHPAEnabled(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(0), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas set back to original value (start) should use replicas from spec
@@ -1656,7 +1675,7 @@ func TestObjectSynced_StopAndStartDeploymentWhenHPAEnabled(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(2), *comp1.Spec.Replicas)
 }
 
@@ -1675,7 +1694,7 @@ func TestObjectSynced_ManuallyOverridingReplicasIsApplied(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas override to 5 should set deployment replicas to 5
@@ -1688,7 +1707,7 @@ func TestObjectSynced_ManuallyOverridingReplicasIsApplied(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(5), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas set back to original value (start) should use replicas from spec
@@ -1701,7 +1720,7 @@ func TestObjectSynced_ManuallyOverridingReplicasIsApplied(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 }
 
@@ -1720,9 +1739,9 @@ func TestObjectSynced_DeploymentRevisionHistoryLimit(t *testing.T) {
 			utils.NewDeployComponentBuilder().WithName("comp2").WithSecretRefs(radixv1.RadixSecretRefs{AzureKeyVaults: []radixv1.RadixAzureKeyVault{{}}}),
 		))
 	require.NoError(t, err)
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, prometheusclient, envNamespace, "comp1")
 	assert.Equal(t, new(int32(10)), comp1.Spec.RevisionHistoryLimit, "Invalid default RevisionHistoryLimit")
-	comp2, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp2", metav1.GetOptions{})
+	comp2, _ := getDeployment(t, prometheusclient, envNamespace, "comp2")
 	assert.Equal(t, new(int32(0)), comp2.Spec.RevisionHistoryLimit, "Invalid RevisionHistoryLimit")
 }
 
@@ -1826,7 +1845,7 @@ func TestObjectUpdated_MultipleReplicasExistsAndNotSpecifiedReplicas_SetsDefault
 				WithReplicas(new(3))))
 	require.NoError(t, err)
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 	assert.Equal(t, int32(3), *deployments.Items[0].Spec.Replicas)
 
 	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
@@ -1837,7 +1856,7 @@ func TestObjectUpdated_MultipleReplicasExistsAndNotSpecifiedReplicas_SetsDefault
 			utils.NewDeployComponentBuilder().
 				WithName("app")))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, prometheusclient, envNamespace)
 	assert.Equal(t, int32(1), *deployments.Items[0].Spec.Replicas)
 }
 
@@ -1875,7 +1894,7 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesChange(t *testing.T) {
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 	expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 	assert.Equal(t, 3, len(expectedDeployments), "Number of deployments wasn't as expected")
 	assert.Equal(t, componentOneName, deployments.Items[0].Name, "app deployment not there")
@@ -1896,7 +1915,7 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesChange(t *testing.T) {
 	require.NoError(t, err)
 	t.Run("validate deploy", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, 1, len(expectedDeployments), "Number of deployments wasn't as expected")
 		assert.Equal(t, componentTwoName, deployments.Items[0].Name, "app deployment not there")
@@ -2203,7 +2222,7 @@ func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
 				WithSchedulerPort(new(int32(8080)))))
 	require.NoError(t, err)
 
-	deployments, _ := kubeclient.AppsV1().Deployments("app-env").List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, "app-env")
 	comp := getDeploymentByName("comp", deployments.Items)
 	assert.Len(t, comp.Spec.Template.Spec.Containers[0].Ports, 2)
 	portTestFunc("port1", 8001, comp.Spec.Template.Spec.Containers[0].Ports)
@@ -2226,7 +2245,7 @@ func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
 				WithSchedulerPort(new(int32(9090)))))
 	require.NoError(t, err)
 
-	deployments, _ = kubeclient.AppsV1().Deployments("app-env").List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, dynamicClient, "app-env")
 	comp = getDeploymentByName("comp", deployments.Items)
 	assert.Len(t, comp.Spec.Template.Spec.Containers[0].Ports, 1)
 	portTestFunc("port2", 9002, comp.Spec.Template.Spec.Containers[0].Ports)
@@ -2324,7 +2343,7 @@ func Test_ComponentSynced_VolumeAndMounts(t *testing.T) {
 	require.NoError(t, err)
 
 	envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-	deployment, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), compName, metav1.GetOptions{})
+	deployment, _ := getDeployment(t, prometheusclient, envNamespace, compName)
 	require.NotNil(t, deployment)
 	assert.Len(t, deployment.Spec.Template.Spec.Volumes, 1, "incorrect number of volumes")
 	assert.Len(t, deployment.Spec.Template.Spec.Containers[0].VolumeMounts, 1, "incorrect number of volumemounts")
@@ -2357,7 +2376,7 @@ func Test_ComponentSynced_SecretRefs(t *testing.T) {
 	require.NoError(t, err)
 
 	envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
 	require.NotNil(t, deployments)
 	require.Len(t, deployments.Items, 1)
 	require.Equal(t, compName, deployments.Items[0].Name)
@@ -2840,10 +2859,10 @@ func Test_Deployment_ImagePullSecrets(t *testing.T) {
 			syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, promClient, certClient, rr, rd, nil, cfg)
 			err = syncer.OnSync(context.Background())
 			require.NoError(t, err)
-			compDeployment, err := kubeclient.AppsV1().Deployments("app-dev").Get(context.Background(), "comp", metav1.GetOptions{})
+			compDeployment, err := getDeployment(t, promClient, "app-dev", "comp")
 			require.NoError(t, err)
 			assert.ElementsMatch(t, scenario.expectedImagePullSecrets, compDeployment.Spec.Template.Spec.ImagePullSecrets, "comp deployment")
-			jobDeployment, err := kubeclient.AppsV1().Deployments("app-dev").Get(context.Background(), "job", metav1.GetOptions{})
+			jobDeployment, err := getDeployment(t, promClient, "app-dev", "job")
 			require.NoError(t, err)
 			assert.ElementsMatch(t, scenario.expectedJobImagePullSecrets, jobDeployment.Spec.Template.Spec.ImagePullSecrets, "job component")
 		})

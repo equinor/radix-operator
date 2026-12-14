@@ -11,10 +11,11 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
+	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
@@ -23,110 +24,97 @@ const (
 )
 
 func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Context, component *v1.RadixDeployJobComponent) error {
-	current, desired, err := deploy.getCurrentAndDesiredJobSchedulerDeployment(ctx, component)
+	depl := &appsv1.Deployment{
+		Name:      component.GetName(),
+		Namespace: deploy.radixDeployment.Namespace,
+	}
+
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, depl, func() error {
+		var imagePullSecrets []corev1.LocalObjectReference
+		if deploy.cfg.Common.ExternalRegistryAuthSecret != "" {
+			imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: deploy.cfg.Common.ExternalRegistryAuthSecret})
+		}
+
+		env := []corev1.EnvVar{
+			{
+				Name:  defaults.RadixAppEnvironmentVariable,
+				Value: deploy.registration.Name,
+			},
+			{
+				Name:  defaults.RadixComponentEnvironmentVariable,
+				Value: component.Name,
+			},
+			{
+				Name:  defaults.RadixDeploymentEnvironmentVariable,
+				Value: deploy.radixDeployment.Name,
+			},
+			{
+				Name:  defaults.EnvironmentnameEnvironmentVariable,
+				Value: deploy.radixDeployment.Spec.Environment,
+			},
+			{
+				Name:  defaults.JobSchedulerHistoryLimit,
+				Value: fmt.Sprintf("%d", deploy.cfg.Operator.JobPerEnvironmentHistoryLimit),
+			},
+		}
+
+		if val, ok := component.GetEnvironmentVariables()[defaults.RadixRestartEnvironmentVariable]; ok {
+			env = append(env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: val})
+		}
+
+		var ports []corev1.ContainerPort
+		if component.SchedulerPort != nil && *component.SchedulerPort > 0 {
+			ports = []corev1.ContainerPort{{
+				Name:          defaults.RadixJobSchedulerPortName,
+				ContainerPort: *component.SchedulerPort,
+			}}
+		}
+
+		podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.JobSchedulerTemplate.Base, deploy.cfg.Runtime.JobSchedulerTemplate.Overlay, corev1.PodTemplateSpec{
+			Labels: radixlabels.Merge(
+				radixlabels.ForApplicationName(deploy.registration.Name),
+				radixlabels.ForApplicationID(deploy.registration.Spec.AppID),
+				radixlabels.ForComponentName(component.Name),
+				radixlabels.ForCommitId(getDeployComponentCommitId(component)),
+				radixlabels.ForPodIsJobScheduler(),
+			),
+			Spec: corev1.PodSpec{
+				ImagePullSecrets:             imagePullSecrets,
+				ServiceAccountName:           defaults.RadixJobSchedulerServiceAccountName,
+				AutomountServiceAccountToken: new(true),
+				Containers: []corev1.Container{
+					{
+						Name:  schedulerContainerName,
+						Ports: ports,
+						Env:   env,
+					},
+				},
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("failed to merge pod spec for job scheduler %s: %w", component.Name, err)
+		}
+
+		depl.Labels = deploy.getDeploymentLabels(component)
+		depl.Annotations = annotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment)
+		depl.Spec.Replicas = new(int32(1))
+		depl.Spec.Strategy = getDeploymentStrategy(deploy.cfg)
+		depl.Spec.Selector = &metav1.LabelSelector{
+			MatchLabels: radixlabels.ForComponentName(component.Name),
+		}
+		depl.Spec.Template = podTemplate
+
+		depl.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(deploy.radixDeployment, depl, deploy.dynamicClient.Scheme())
+	})
 	if err != nil {
 		return err
 	}
-
-	return deploy.kubeutil.ApplyDeployment(ctx, deploy.radixDeployment.Namespace, current, desired)
-}
-
-func (deploy *Deployment) getCurrentAndDesiredJobSchedulerDeployment(ctx context.Context, component *v1.RadixDeployJobComponent) (*appsv1.Deployment, *appsv1.Deployment, error) {
-	currentDeployment, err := deploy.kubeutil.GetDeployment(ctx, deploy.radixDeployment.Namespace, component.GetName())
-	if err != nil && !kubeerrors.IsNotFound(err) {
-		return nil, nil, err
-	}
-	desiredDeployment, err := deploy.getDesiredJobSchedulerDeployment(component)
-	if err != nil {
-		return nil, nil, err
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", depl.Namespace).Str("deployment", depl.Name).Str("op", string(op)).Msg("reconcile job scheduler Deployment")
 	}
 
-	return currentDeployment, desiredDeployment, nil
-}
-
-func (deploy *Deployment) getDesiredJobSchedulerDeployment(component *v1.RadixDeployJobComponent) (*appsv1.Deployment, error) {
-
-	var imagePullSecrets []corev1.LocalObjectReference
-	if deploy.cfg.Common.ExternalRegistryAuthSecret != "" {
-		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: deploy.cfg.Common.ExternalRegistryAuthSecret})
-	}
-
-	env := []corev1.EnvVar{
-		{
-			Name:  defaults.RadixAppEnvironmentVariable,
-			Value: deploy.registration.Name,
-		},
-		{
-			Name:  defaults.RadixComponentEnvironmentVariable,
-			Value: component.Name,
-		},
-		{
-			Name:  defaults.RadixDeploymentEnvironmentVariable,
-			Value: deploy.radixDeployment.Name,
-		},
-		{
-			Name:  defaults.EnvironmentnameEnvironmentVariable,
-			Value: deploy.radixDeployment.Spec.Environment,
-		},
-		{
-			Name:  defaults.JobSchedulerHistoryLimit,
-			Value: fmt.Sprintf("%d", deploy.cfg.Operator.JobPerEnvironmentHistoryLimit),
-		},
-	}
-
-	if val, ok := component.GetEnvironmentVariables()[defaults.RadixRestartEnvironmentVariable]; ok {
-		env = append(env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: val})
-	}
-
-	var ports []corev1.ContainerPort
-	if component.SchedulerPort != nil && *component.SchedulerPort > 0 {
-		ports = []corev1.ContainerPort{{
-			Name:          defaults.RadixJobSchedulerPortName,
-			ContainerPort: *component.SchedulerPort,
-		}}
-	}
-
-	podTemplate, err := kubemerge.MergePodTemplate(deploy.cfg.Runtime.JobSchedulerTemplate.Base, deploy.cfg.Runtime.JobSchedulerTemplate.Overlay, corev1.PodTemplateSpec{
-		Labels: radixlabels.Merge(
-			radixlabels.ForApplicationName(deploy.registration.Name),
-			radixlabels.ForApplicationID(deploy.registration.Spec.AppID),
-			radixlabels.ForComponentName(component.Name),
-			radixlabels.ForCommitId(getDeployComponentCommitId(component)),
-			radixlabels.ForPodIsJobScheduler(),
-		),
-		Spec: corev1.PodSpec{
-			ImagePullSecrets:             imagePullSecrets,
-			ServiceAccountName:           defaults.RadixJobSchedulerServiceAccountName,
-			AutomountServiceAccountToken: new(true),
-			Containers: []corev1.Container{
-				{
-					Name:  schedulerContainerName,
-					Ports: ports,
-					Env:   env,
-				},
-			},
-		},
-	})
-	if err != nil {
-		return nil, fmt.Errorf("failed to merge pod spec for job scheduler %s: %w", component.Name, err)
-	}
-
-	desiredDeployment := &appsv1.Deployment{
-		Name:            component.GetName(),
-		Labels:          deploy.getDeploymentLabels(component),
-		Annotations:     annotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment),
-		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(deploy.radixDeployment)},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: new(int32(1)),
-			Strategy: getDeploymentStrategy(deploy.cfg),
-			Selector: &metav1.LabelSelector{
-				MatchLabels: radixlabels.ForComponentName(component.Name),
-			},
-			Template: podTemplate,
-		},
-	}
-
-	return desiredDeployment, nil
+	return nil
 }
 
 func (deploy *Deployment) garbageCollectScheduledJobsNoLongerInSpec(ctx context.Context) error {

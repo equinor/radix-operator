@@ -127,7 +127,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 
 		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, prometheusclient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 
 		assert.Equal(t, "my-job", got.Name)
@@ -138,7 +138,9 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 			kube.RadixCommitLabel:        "commit-123",
 		}, got.Labels)
 		assert.Equal(t, map[string]string{kube.RadixDeploymentObservedGeneration: "3"}, got.Annotations)
-		assert.Equal(t, []metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, got.OwnerReferences)
+		expectedOwnerRef := getOwnerReferenceOfDeployment(rd)
+		expectedOwnerRef.BlockOwnerDeletion = new(true)
+		assert.Equal(t, []metav1.OwnerReference{expectedOwnerRef}, got.OwnerReferences)
 		require.NotNil(t, got.Spec.Replicas)
 		assert.Equal(t, int32(1), *got.Spec.Replicas)
 		assert.Equal(t, appsv1.DeploymentStrategy{
@@ -221,7 +223,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 
 		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfgNoPullSecret)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, prometheusclient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 		assert.Empty(t, got.Spec.Template.Spec.ImagePullSecrets)
 	})
@@ -246,7 +248,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 
 		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, prometheusclient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 		require.Len(t, got.Spec.Template.Spec.Containers, 1)
 		env := got.Spec.Template.Spec.Containers[0].Env
@@ -274,7 +276,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 
 		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, prometheusclient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 		assert.NotContains(t, got.Spec.Template.Labels, "azure.workload.identity/use")
 		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, got.Spec.Template.Spec.ServiceAccountName)
@@ -304,7 +306,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 
 				syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
 
-				got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "cron-only-job", metav1.GetOptions{})
+				got, err := getDeployment(t, prometheusclient, rd.Namespace, "cron-only-job")
 				require.NoError(t, err)
 				require.Len(t, got.Spec.Template.Spec.Containers, 1)
 				assert.Equal(t, []corev1.ContainerPort{{Name: "readyz", ContainerPort: 18081}}, got.Spec.Template.Spec.Containers[0].Ports)
@@ -512,7 +514,7 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 			envNamespace := utils.GetEnvironmentNamespace(appName, environment)
 
 			t.Run("validate deploy", func(t *testing.T) {
-				allDeployments, err := kubeclient.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+				allDeployments, err := listDeployments(t, prometheusclient, envNamespace)
 				require.NoError(t, err)
 				deployments := getDeploymentsForRadixComponents(allDeployments.Items)
 				jobAuxDeployments := getDeploymentsForRadixJobAux(allDeployments.Items)
@@ -643,7 +645,7 @@ func TestJobScheduler_GarbageCollectDeployments(t *testing.T) {
 	deploymentBuilder.WithJobComponents(job1)
 	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, deploymentBuilder)
 	require.NoError(t, err)
-	deployments, err := kubeclient.AppsV1().Deployments(ns).List(context.Background(), metav1.ListOptions{})
+	deployments, err := listDeployments(t, prometheusclient, ns)
 	require.NoError(t, err)
 	actualDeploymentNames := slice.Map(deployments.Items, func(o appsv1.Deployment) string { return o.Name })
 	assert.ElementsMatch(t, []string{"job1", "job1-aux"}, actualDeploymentNames)

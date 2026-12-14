@@ -148,8 +148,8 @@ func (s *handlerSuite) Test_Sync() {
 		factory := deployment.NewMockDeploymentSyncerFactory(ctrl)
 
 		expectedAuxResources := []deployment.AuxiliaryResourceManager{
-			deployment.NewOAuthProxyResourceManager(activeRd, rr, s.kubeUtil, s.config),
-			deployment.NewOAuthRedisResourceManager(activeRd, rr, s.kubeUtil, s.config),
+			deployment.NewOAuthProxyResourceManager(activeRd, rr, s.kubeUtil, s.dynamicClient, s.config),
+			deployment.NewOAuthRedisResourceManager(activeRd, rr, s.kubeUtil, s.dynamicClient, s.config),
 		}
 		factory.
 			EXPECT().

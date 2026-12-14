@@ -1,0 +1,39 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixDeployment
+metadata:
+  name: deployment1
+  namespace: any-app-test
+  uid: 11111111-2222-3333-4444-555555555555
+spec:
+  appname: any-app
+  environment: test
+  components:
+    - name: comp1
+      image: any-image:latest
+      healthChecks:
+        readinessProbe:
+          httpGet:
+            port: 5000
+          initialDelaySeconds: 10
+          timeoutSeconds: 11
+          periodSeconds: 12
+          successThreshold: 13
+          failureThreshold: 14
+        livenessProbe:
+          tcpSocket:
+            port: 5000
+          initialDelaySeconds: 20
+          timeoutSeconds: 21
+          periodSeconds: 22
+          successThreshold: 23
+          failureThreshold: 24
+        startupProbe:
+          exec:
+            command:
+              - echo
+              - hello
+          initialDelaySeconds: 30
+          timeoutSeconds: 31
+          periodSeconds: 32
+          successThreshold: 33
+          failureThreshold: 34

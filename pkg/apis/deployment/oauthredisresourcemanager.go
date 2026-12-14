@@ -22,6 +22,8 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
@@ -30,22 +32,24 @@ const (
 )
 
 // NewOAuthRedisResourceManager creates a new RedisResourceManager
-func NewOAuthRedisResourceManager(rd *v1.RadixDeployment, rr *v1.RadixRegistration, kubeutil *kube.Kube, cfg config.Config) AuxiliaryResourceManager {
+func NewOAuthRedisResourceManager(rd *v1.RadixDeployment, rr *v1.RadixRegistration, kubeutil *kube.Kube, dynamicClient client.Client, cfg config.Config) AuxiliaryResourceManager {
 	return &oauthRedisResourceManager{
-		rd:       rd,
-		rr:       rr,
-		kubeutil: kubeutil,
-		logger:   log.Logger.With().Str("resource_kind", v1.KindRadixDeployment).Str("resource_name", cache.MetaObjectToName(&rd.ObjectMeta).String()).Str("aux", "oauth-redis").Logger(),
-		cfg:      cfg,
+		rd:            rd,
+		rr:            rr,
+		kubeutil:      kubeutil,
+		dynamicClient: dynamicClient,
+		logger:        log.Logger.With().Str("resource_kind", v1.KindRadixDeployment).Str("resource_name", cache.MetaObjectToName(&rd.ObjectMeta).String()).Str("aux", "oauth-redis").Logger(),
+		cfg:           cfg,
 	}
 }
 
 type oauthRedisResourceManager struct {
-	rd       *v1.RadixDeployment
-	rr       *v1.RadixRegistration
-	kubeutil *kube.Kube
-	logger   zerolog.Logger
-	cfg      config.Config
+	rd            *v1.RadixDeployment
+	rr            *v1.RadixRegistration
+	kubeutil      *kube.Kube
+	dynamicClient client.Client
+	logger        zerolog.Logger
+	cfg           config.Config
 }
 
 func (o *oauthRedisResourceManager) Sync(ctx context.Context) error {
@@ -83,14 +87,14 @@ func (o *oauthRedisResourceManager) garbageCollect(ctx context.Context) error {
 }
 
 func (o *oauthRedisResourceManager) garbageCollectDeployment(ctx context.Context) error {
-	deployments, err := o.kubeutil.ListDeployments(ctx, o.rd.Namespace)
-	if err != nil {
+	deployments := &appsv1.DeploymentList{}
+	if err := o.dynamicClient.List(ctx, deployments, client.InNamespace(o.rd.Namespace)); err != nil {
 		return err
 	}
 
-	for _, deployment := range deployments {
-		if o.isEligibleForGarbageCollection(deployment) {
-			if err := o.kubeutil.KubeClient().AppsV1().Deployments(deployment.Namespace).Delete(ctx, deployment.Name, metav1.DeleteOptions{}); err != nil && !kubeerrors.IsNotFound(err) {
+	for _, deployment := range deployments.Items {
+		if o.isEligibleForGarbageCollection(&deployment) {
+			if err := o.dynamicClient.Delete(ctx, &deployment); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 			o.logger.Info().Msgf("Deleted deployment: %s in namespace %s", deployment.GetName(), deployment.Namespace)
@@ -150,14 +154,16 @@ func (o *oauthRedisResourceManager) uninstall(ctx context.Context, component v1.
 }
 
 func (o *oauthRedisResourceManager) deleteDeployment(ctx context.Context, component v1.RadixCommonDeployComponent) error {
-	selector := labels.SelectorFromValidatedSet(radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component)).String() //nolint:staticcheck
-	deployments, err := o.kubeutil.ListDeploymentsWithSelector(ctx, o.rd.Namespace, selector)
-	if err != nil {
+	deployments := &appsv1.DeploymentList{}
+	if err := o.dynamicClient.List(ctx, deployments,
+		client.InNamespace(o.rd.Namespace),
+		client.MatchingLabels(radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component)), //nolint:staticcheck
+	); err != nil {
 		return err
 	}
 
-	for _, deployment := range deployments {
-		if err := o.kubeutil.KubeClient().AppsV1().Deployments(deployment.Namespace).Delete(ctx, deployment.Name, metav1.DeleteOptions{}); err != nil {
+	for _, deployment := range deployments.Items {
+		if err := o.dynamicClient.Delete(ctx, &deployment); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -206,75 +212,61 @@ func (o *oauthRedisResourceManager) buildServiceSpec(component v1.RadixCommonDep
 }
 
 func (o *oauthRedisResourceManager) createOrUpdateDeployment(ctx context.Context, component v1.RadixCommonDeployComponent) error {
-	current, desired, err := o.getCurrentAndDesiredDeployment(ctx, component)
-	if err != nil {
-		return err
-	}
-
-	return o.kubeutil.ApplyDeployment(ctx, o.rd.Namespace, current, desired)
-}
-
-func (o *oauthRedisResourceManager) getCurrentAndDesiredDeployment(ctx context.Context, component v1.RadixCommonDeployComponent) (*appsv1.Deployment, *appsv1.Deployment, error) {
-	deploymentName := utils.GetAuxiliaryComponentDeploymentName(component.GetName(), v1.OAuthRedisAuxiliaryComponentSuffix)
-
-	currentDeployment, err := o.kubeutil.GetDeployment(ctx, o.rd.Namespace, deploymentName)
-	if err != nil && !kubeerrors.IsNotFound(err) {
-		return nil, nil, err
-	}
-	desiredDeployment, err := o.getDesiredDeployment(component)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return currentDeployment, desiredDeployment, nil
-}
-
-func (o *oauthRedisResourceManager) getDesiredDeployment(component v1.RadixCommonDeployComponent) (*appsv1.Deployment, error) {
 	componentName := component.GetName()
 	deploymentName := utils.GetAuxiliaryComponentDeploymentName(componentName, v1.OAuthRedisAuxiliaryComponentSuffix)
 
-	var replicas int32 = 1
-	if isComponentStopped(component) || component.HasZeroReplicas() {
-		replicas = 0
+	depl := &appsv1.Deployment{
+		Name:      deploymentName,
+		Namespace: o.rd.Namespace,
 	}
 
-	var imagePullSecrets []corev1.LocalObjectReference
-	if o.cfg.Common.ExternalRegistryAuthSecret != "" {
-		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: o.cfg.Common.ExternalRegistryAuthSecret})
-	}
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, depl, func() error {
+		var replicas int32 = 1
+		if isComponentStopped(component) || component.HasZeroReplicas() {
+			replicas = 0
+		}
 
-	podTemplate, err := kubemerge.MergePodTemplate(o.cfg.Runtime.Oauth2SessionStoreTemplate.Base, o.cfg.Runtime.Oauth2SessionStoreTemplate.Overlay, corev1.PodTemplateSpec{
-		Labels: radixlabels.Merge(
-			radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-		),
-		Spec: corev1.PodSpec{
-			ImagePullSecrets: imagePullSecrets,
-			Containers: []corev1.Container{
-				{
-					Name: SessionStoreContainerName,
-					Env:  o.getEnvVars(component),
+		var imagePullSecrets []corev1.LocalObjectReference
+		if o.cfg.Common.ExternalRegistryAuthSecret != "" {
+			imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: o.cfg.Common.ExternalRegistryAuthSecret})
+		}
+
+		podTemplate, err := kubemerge.MergePodTemplate(o.cfg.Runtime.Oauth2SessionStoreTemplate.Base, o.cfg.Runtime.Oauth2SessionStoreTemplate.Overlay, corev1.PodTemplateSpec{
+			Labels: radixlabels.Merge(
+				radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
+			),
+			Spec: corev1.PodSpec{
+				ImagePullSecrets: imagePullSecrets,
+				Containers: []corev1.Container{
+					{
+						Name: SessionStoreContainerName,
+						Env:  o.getEnvVars(component),
+					},
 				},
 			},
-		},
+		})
+		if err != nil {
+			return fmt.Errorf("failed to merge pod spec for oauth2 session store: %w", err)
+		}
+
+		oauthutil.MergeAuxOAuthRedisComponentResourceLabels(depl, o.rd.Spec.AppName, component) //nolint:staticcheck
+		depl.Annotations = annotations.ForKubernetesDeploymentObservedGeneration(o.rd)
+		depl.Spec.Replicas = new(replicas)
+		depl.Spec.Selector = &metav1.LabelSelector{
+			MatchLabels: radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
+		}
+		depl.Spec.Template = podTemplate
+		depl.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(o.rd, depl, o.dynamicClient.Scheme())
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to merge pod spec for oauth2 session store: %w", err)
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", depl.Namespace).Str("deployment", depl.Name).Str("op", string(op)).Msg("reconcile oauth2 session store Deployment")
 	}
 
-	desiredDeployment := &appsv1.Deployment{
-		Name:            deploymentName,
-		Annotations:     annotations.ForKubernetesDeploymentObservedGeneration(o.rd),
-		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(o.rd)},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: new(replicas),
-			Selector: &metav1.LabelSelector{
-				MatchLabels: radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-			},
-			Template: podTemplate,
-		},
-	}
-	oauthutil.MergeAuxOAuthRedisComponentResourceLabels(desiredDeployment, o.rd.Spec.AppName, component) //nolint:staticcheck
-	return desiredDeployment, nil
+	return nil
 }
 func (o *oauthRedisResourceManager) getEnvVars(component v1.RadixCommonDeployComponent) []corev1.EnvVar {
 	var envVars []corev1.EnvVar

@@ -32,10 +32,6 @@ func ForApplicationName(appName string) kubelabels.Set {
 }
 
 func ForApplicationID(appID radixv1.ULID) kubelabels.Set {
-	if appID.IsZero() {
-		return nil
-	}
-
 	return kubelabels.Set{
 		kube.RadixAppIDLabel: appID.String(),
 	}

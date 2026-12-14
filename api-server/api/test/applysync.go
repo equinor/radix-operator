@@ -64,8 +64,8 @@ func ApplyDeploymentWithSync(client kubernetes.Interface, radixclient radixclien
 	rd, _ := commonTestUtils.ApplyDeployment(context.Background(), deploymentBuilder)
 	rr := registrationBuilder.BuildRR()
 	auxResourceManagers := []deployment.AuxiliaryResourceManager{
-		deployment.NewOAuthProxyResourceManager(rd, rr, kubeUtils, config.Config{}),
-		deployment.NewOAuthRedisResourceManager(rd, rr, kubeUtils, config.Config{}),
+		deployment.NewOAuthProxyResourceManager(rd, rr, kubeUtils, dynamicClient, config.Config{}),
+		deployment.NewOAuthRedisResourceManager(rd, rr, kubeUtils, dynamicClient, config.Config{}),
 	}
 	deploymentSyncer := deployment.NewDeploymentSyncer(client, kubeUtils, radixclient, dynamicClient, certClient, rr, rd, auxResourceManagers, config.Config{})
 	return deploymentSyncer.OnSync(context.Background())

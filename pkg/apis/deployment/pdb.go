@@ -14,7 +14,7 @@ import (
 )
 
 func componentShallHavePdb(component v1.RadixCommonDeployComponent) bool {
-	return getDeployComponentReplicas(component) > 1
+	return getDeployComponentReplicas(component, nil) > 1
 }
 
 func (deploy *Deployment) createOrUpdatePodDisruptionBudget(ctx context.Context, component v1.RadixCommonDeployComponent) error {

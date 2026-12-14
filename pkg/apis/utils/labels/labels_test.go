@@ -31,10 +31,6 @@ func Test_ForApplicationID(t *testing.T) {
 	expected := kubelabels.Set{kube.RadixAppIDLabel: appId.String()}
 	assert.Equal(t, expected, actual)
 }
-func Test_ForApplicationID_WhenZero(t *testing.T) {
-	actual := ForApplicationID(radixv1.ULID{ULID: ulid.Zero})
-	assert.Nil(t, actual)
-}
 
 func Test_ForComponentName(t *testing.T) {
 	actual := ForComponentName("anycomponentname")

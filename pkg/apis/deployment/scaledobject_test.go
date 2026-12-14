@@ -22,21 +22,20 @@ func TestScaler_DefaultConfigurationDoesNotHaveMemoryScaling(t *testing.T) {
 	raBuilder := utils.ARadixApplication().
 		WithRadixRegistration(rrBuilder)
 
-	var testScenarios = []struct {
-		name                 string
+	testScenarios := map[string]struct {
 		cpuTarget            *int
 		expectedCpuTarget    *int
 		memoryTarget         *int
 		expectedMemoryTarget *int
 	}{
-		{"cpu and memory are nil, cpu defaults to 80", nil, new(radixv1.DefaultTargetCPUUtilizationPercentage), nil, nil},
-		{"cpu is nil and memory is non-nil", nil, nil, new(70), new(70)},
-		{"cpu is non-nil and memory is nil", new(68), new(68), nil, nil},
-		{"cpu and memory are non-nil", new(68), new(68), new(70), new(70)},
+		"cpu and memory are nil, cpu defaults to 80": {nil, new(radixv1.DefaultTargetCPUUtilizationPercentage), nil, nil},
+		"cpu is nil and memory is non-nil":           {nil, nil, new(70), new(70)},
+		"cpu is non-nil and memory is nil":           {new(68), new(68), nil, nil},
+		"cpu and memory are non-nil":                 {new(68), new(68), new(70), new(70)},
 	}
 
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			// Test that memory scaling is not enabled by default
 			scalerBUilder := utils.NewHorizontalScalingBuilder().WithMinReplicas(1).WithMaxReplicas(3)
 			if testcase.cpuTarget != nil {
@@ -48,7 +47,7 @@ func TestScaler_DefaultConfigurationDoesNotHaveMemoryScaling(t *testing.T) {
 
 			rdBuilder := utils.ARadixDeployment().
 				WithRadixApplication(raBuilder).
-				WithComponents(utils.NewDeployComponentBuilder().WithHorizontalScaling(scalerBUilder.Build()))
+				WithComponents(utils.NewDeployComponentBuilder().WithName("comp1").WithHorizontalScaling(scalerBUilder.Build()))
 
 			rd, err := deployment.ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
 			assert.NoError(t, err)

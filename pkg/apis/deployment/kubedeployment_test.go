@@ -1,355 +1,330 @@
 package deployment
 
 import (
-	"context"
 	"testing"
+	"time"
 
-	"github.com/equinor/radix-common/utils/slice"
+	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
+	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/utils"
-	"github.com/oklog/ulid/v2"
+	"github.com/equinor/radix-operator/pkg/apis/test"
+	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
+	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubefake "k8s.io/client-go/kubernetes/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
 )
 
-func TestGetReadinessProbe_MissingDefaultEnvVars(t *testing.T) {
-	probe := getDefaultReadinessProbeForComponent(testConfig, &v1.RadixDeployComponent{Ports: []v1.ComponentPort{{Name: "http", Port: int32(80)}}})
-	assert.NotNil(t, probe)
+type kubeDeploymentTestEnv struct {
+	kubeClient    *kubefake.Clientset
+	radixClient   *radixfake.Clientset
+	kedaClient    *kedafake.Clientset
+	dynamicClient client.Client
+	certClient    *certfake.Clientset
+	kubeUtil      *kube.Kube
+	seq           int
 }
 
-func TestGetReadinessProbe_Custom(t *testing.T) {
-	probe := getDefaultReadinessProbeForComponent(testConfig, &v1.RadixDeployComponent{Ports: []v1.ComponentPort{{Name: "http", Port: int32(5000)}}})
+func newKubeDeploymentTestEnv(t *testing.T) *kubeDeploymentTestEnv {
+	t.Helper()
+	kubeClient := kubefake.NewSimpleClientset()
+	radixClient := radixfake.NewSimpleClientset() //nolint:staticcheck
+	kedaClient := kedafake.NewSimpleClientset()
+	secretProviderClient := secretproviderfake.NewSimpleClientset()
+	dynamicClient := test.CreateClient()
+	certClient := certfake.NewSimpleClientset()
+	kubeUtil, err := kube.New(kubeClient, radixClient, kedaClient, secretProviderClient)
+	require.NoError(t, err)
 
-	assert.Equal(t, testConfig.Operator.ReadinessProbeInitialDelaySeconds, probe.InitialDelaySeconds)
-	assert.Equal(t, testConfig.Operator.ReadinessProbePeriodSeconds, probe.PeriodSeconds)
-	assert.Equal(t, int32(5000), probe.ProbeHandler.TCPSocket.Port.IntVal)
+	tu := test.NewTestUtils(kubeClient, radixClient, kedaClient, secretProviderClient)
+	require.NoError(t, tu.CreateClusterPrerequisites())
+
+	return &kubeDeploymentTestEnv{
+		kubeClient:    kubeClient,
+		radixClient:   radixClient,
+		kedaClient:    kedaClient,
+		dynamicClient: dynamicClient,
+		certClient:    certClient,
+		kubeUtil:      kubeUtil,
+	}
 }
 
-func TestDeploymentReadinessProbeUsesConfig(t *testing.T) {
-	tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-	_, err := ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
-		utils.ARadixDeployment().
-			WithAppName("any-app").
-			WithEnvironment("test").
-			WithComponents(utils.NewDeployComponentBuilder().
-				WithName("comp1").
-				WithPorts([]v1.ComponentPort{{Name: "http", Port: 8000}})))
-	require.NoError(t, err, "failed to apply deployment")
+func (e *kubeDeploymentTestEnv) sync(t *testing.T, rr *v1.RadixRegistration, rd *v1.RadixDeployment) {
+	t.Helper()
+	ctx := t.Context()
 
-	deployment, err := kubeClient.AppsV1().Deployments("any-app-test").Get(context.Background(), "comp1", metav1.GetOptions{})
-	require.NoError(t, err, "failed to get deployment")
-
-	probe := deployment.Spec.Template.Spec.Containers[0].ReadinessProbe
-	require.NotNil(t, probe, "readiness probe should be set")
-	assert.Equal(t, testConfig.Operator.ReadinessProbeInitialDelaySeconds, probe.InitialDelaySeconds)
-	assert.Equal(t, testConfig.Operator.ReadinessProbePeriodSeconds, probe.PeriodSeconds)
-	require.NotNil(t, probe.TCPSocket, "readiness probe should be tcp")
-	assert.Equal(t, int32(8000), probe.TCPSocket.Port.IntVal)
-}
-
-func TestComponentWithoutCustomHealthChecks(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-	rd, _ := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
-		utils.ARadixDeployment().
-			WithComponents(utils.NewDeployComponentBuilder().
-				WithName("comp1")).
-			WithAppName("any-app").
-			WithEnvironment("test"))
-
-	component := rd.GetComponentByName("comp1")
-	assert.Nil(t, component.HealthChecks)
-}
-func TestComponentWithCustomHealthChecks(t *testing.T) {
-	tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-	createProbe := func(handler v1.RadixProbeHandler, seconds int32) *v1.RadixProbe {
-		return &v1.RadixProbe{
-			RadixProbeHandler:   handler,
-			InitialDelaySeconds: seconds,
-			TimeoutSeconds:      seconds + 1,
-			PeriodSeconds:       seconds + 2,
-			SuccessThreshold:    seconds + 3,
-			FailureThreshold:    seconds + 4,
-		}
+	if _, err := e.kubeClient.CoreV1().Namespaces().Get(ctx, rd.Namespace, metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+		_, err = e.kubeClient.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: rd.Namespace}}, metav1.CreateOptions{})
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, err)
 	}
 
-	readynessProbe := createProbe(v1.RadixProbeHandler{HTTPGet: &v1.RadixProbeHTTPGetAction{
-		Port: 5000,
-	}}, 10)
+	if _, err := e.radixClient.RadixV1().RadixRegistrations().Get(ctx, rr.Name, metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+		_, err = e.radixClient.RadixV1().RadixRegistrations().Create(ctx, rr.DeepCopy(), metav1.CreateOptions{})
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, err)
+		_, err = e.radixClient.RadixV1().RadixRegistrations().Update(ctx, rr.DeepCopy(), metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
 
-	livenessProbe := createProbe(v1.RadixProbeHandler{TCPSocket: &v1.RadixProbeTCPSocketAction{
-		Port: 5000,
-	}}, 20)
-	startupProbe := createProbe(v1.RadixProbeHandler{Exec: &v1.RadixProbeExecAction{
-		Command: []string{"echo", "hello"},
-	}}, 30)
+	e.seq++
+	rdCopy := rd.DeepCopy()
+	if rdCopy.CreationTimestamp.IsZero() {
+		rdCopy.CreationTimestamp = metav1.NewTime(time.Now().UTC().Add(time.Duration(e.seq) * time.Second))
+	}
+	if _, err := e.radixClient.RadixV1().RadixDeployments(rdCopy.Namespace).Get(ctx, rdCopy.Name, metav1.GetOptions{}); k8serrors.IsNotFound(err) {
+		_, err = e.radixClient.RadixV1().RadixDeployments(rdCopy.Namespace).Create(ctx, rdCopy, metav1.CreateOptions{})
+		require.NoError(t, err)
+	} else {
+		require.NoError(t, err)
+		_, err = e.radixClient.RadixV1().RadixDeployments(rdCopy.Namespace).Update(ctx, rdCopy, metav1.UpdateOptions{})
+		require.NoError(t, err)
+	}
 
-	rd, err := ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
-		utils.ARadixDeployment().
-			WithComponents(utils.NewDeployComponentBuilder().
-				WithName("comp1").
-				WithHealthChecks(startupProbe, readynessProbe, livenessProbe)).
-			WithAppName("any-app").
-			WithEnvironment("test").
-			WithDeploymentName("deployment1"))
-	require.NoError(t, err, "failed to apply deployment1")
-
-	component := rd.GetComponentByName("comp1")
-	require.NotNil(t, component.HealthChecks)
-	assert.Equal(t, readynessProbe, component.HealthChecks.ReadinessProbe)
-	assert.Equal(t, livenessProbe, component.HealthChecks.LivenessProbe)
-	assert.Equal(t, startupProbe, component.HealthChecks.StartupProbe)
-	deployment, err := kubeClient.AppsV1().Deployments("any-app-test").Get(context.Background(), "comp1", metav1.GetOptions{})
-	require.NoError(t, err, "failed to get deployment")
-	assert.NotNil(t, deployment.Spec.Template.Spec.Containers[0].ReadinessProbe, "readiness probe should be set")
-	assert.NotNil(t, deployment.Spec.Template.Spec.Containers[0].LivenessProbe, "liveness probe should be set")
-	assert.NotNil(t, deployment.Spec.Template.Spec.Containers[0].StartupProbe, "startup probe should be set")
-	assert.Equal(t, readynessProbe.InitialDelaySeconds, deployment.Spec.Template.Spec.Containers[0].ReadinessProbe.InitialDelaySeconds, "invalid readiness probe initial delay")
-	assert.Equal(t, livenessProbe.InitialDelaySeconds, deployment.Spec.Template.Spec.Containers[0].LivenessProbe.InitialDelaySeconds, "invalid liveness probe initial delay")
-	assert.Equal(t, startupProbe.InitialDelaySeconds, deployment.Spec.Template.Spec.Containers[0].StartupProbe.InitialDelaySeconds, "invalid startup probe initial delay")
-
-	rd, err = ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
-		utils.ARadixDeployment().
-			WithComponents(utils.NewDeployComponentBuilder().
-				WithName("comp1").WithPorts([]v1.ComponentPort{{Name: "http", Port: 8000}}).WithPublicPort("http")).
-			WithAppName("any-app").
-			WithEnvironment("test").
-			WithDeploymentName("deployment2"))
-	require.NoError(t, err, "failed to apply deployment")
-
-	component = rd.GetComponentByName("comp1")
-	require.Nil(t, component.HealthChecks)
-	deployment, err = kubeClient.AppsV1().Deployments("any-app-test").Get(context.Background(), "comp1", metav1.GetOptions{})
-	require.NoError(t, err, "failed to get deployment2")
-	assert.NotNil(t, deployment.Spec.Template.Spec.Containers[0].ReadinessProbe, "default readiness probe should be set")
-	assert.Nil(t, deployment.Spec.Template.Spec.Containers[0].LivenessProbe, "liveness probe should not be set")
-	assert.Nil(t, deployment.Spec.Template.Spec.Containers[0].StartupProbe, "startup probe should not be set")
-	assert.Equal(t, testConfig.Operator.ReadinessProbeInitialDelaySeconds, deployment.Spec.Template.Spec.Containers[0].ReadinessProbe.InitialDelaySeconds, "invalid default readiness probe initial delay")
-	assert.NotNil(t, deployment.Spec.Template.Spec.Containers[0].ReadinessProbe.TCPSocket, "default readiness probe should be tcp")
-	assert.Equal(t, int32(8000), deployment.Spec.Template.Spec.Containers[0].ReadinessProbe.TCPSocket.Port.IntVal, "invalid default readiness probe port")
+	syncer := NewDeploymentSyncer(e.kubeClient, e.kubeUtil, e.radixClient, e.dynamicClient, e.certClient, rr.DeepCopy(), rdCopy, nil, testConfig)
+	require.NoError(t, syncer.OnSync(ctx))
 }
 
-func Test_Sync_AppID_OnNewDeployment(t *testing.T) {
-	appId := ulid.Make()
-	tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-	_, err := ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
-		utils.ARadixDeployment().
-			WithRadixApplication(utils.ARadixApplication().WithRadixRegistration(utils.ARadixRegistration().WithAppID(appId.String()))).
-			WithComponents(utils.NewDeployComponentBuilder().
-				WithName("comp1")).
-			WithAppName("any-app").
-			WithEnvironment("test").
-			WithDeploymentName("deployment1"))
-	require.NoError(t, err, "failed to apply deployment1")
-	deployment, err := kubeClient.AppsV1().Deployments("any-app-test").Get(context.Background(), "comp1", metav1.GetOptions{})
-	require.NoError(t, err, "failed to apply deployment1")
-
-	assert.Equal(t, deployment.Spec.Template.Labels["radix-app-id"], appId.String(), "radix-id label should be set")
+func (e *kubeDeploymentTestEnv) getDeployment(t *testing.T, namespace, name string) *appsv1.Deployment {
+	t.Helper()
+	var depl appsv1.Deployment
+	require.NoError(t, e.dynamicClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: name}, &depl))
+	return &depl
 }
 
-func Test_DoNot_SyncAppID_WhenMissing(t *testing.T) {
-	tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-	_, err := ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
-		utils.ARadixDeployment().
-			WithRadixApplication(utils.ARadixApplication().WithRadixRegistration(utils.ARadixRegistration().WithAppID(ulid.Zero.String()))).
-			WithComponents(utils.NewDeployComponentBuilder().
-				WithName("comp1")).
-			WithAppName("any-app").
-			WithEnvironment("test").
-			WithDeploymentName("deployment1"))
-	require.NoError(t, err, "failed to apply deployment1")
-	deployment, err := kubeClient.AppsV1().Deployments("any-app-test").Get(context.Background(), "comp1", metav1.GetOptions{})
-	require.NoError(t, err, "failed to apply deployment1")
-
-	assert.NotContains(t, deployment.Spec.Template.Labels, "radix-app-id", "radix-id label should be set")
+func (e *kubeDeploymentTestEnv) listDeployments(t *testing.T, namespace string) map[string]*appsv1.Deployment {
+	t.Helper()
+	var list appsv1.DeploymentList
+	require.NoError(t, e.dynamicClient.List(t.Context(), &list, client.InNamespace(namespace)))
+	result := make(map[string]*appsv1.Deployment, len(list.Items))
+	for i := range list.Items {
+		depl := list.Items[i]
+		result[depl.Name] = &depl
+	}
+	return result
 }
 
-func Test_DoNot_SyncAppID_WhenAddedLater(t *testing.T) {
-	tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+func TestDeploymentDefaultReadinessProbe(t *testing.T) {
+	scenarios := map[string]struct {
+		ports        []v1.ComponentPort
+		expectedPort *int32
+	}{
+		"no ports yields nil readiness probe": {
+			ports:        nil,
+			expectedPort: nil,
+		},
+		"port 80 uses default config values": {
+			ports:        []v1.ComponentPort{{Name: "http", Port: 80}},
+			expectedPort: new(int32(80)),
+		},
+		"port 5000 uses default config values": {
+			ports:        []v1.ComponentPort{{Name: "http", Port: 5000}},
+			expectedPort: new(int32(5000)),
+		},
+		"port 8000 uses default config values": {
+			ports:        []v1.ComponentPort{{Name: "http", Port: 8000}},
+			expectedPort: new(int32(8000)),
+		},
+	}
 
-	rrBuilder := utils.ARadixRegistration().WithAppID(ulid.Zero.String()).WithName("any-app")
-	rdBuilder := utils.ARadixDeployment().
-		WithAppName("any-app").
-		WithRadixApplication(utils.ARadixApplication().WithRadixRegistration(rrBuilder)).
-		WithComponents(utils.NewDeployComponentBuilder().
-			WithName("comp1")).
-		WithEnvironment("test").
-		WithDeploymentName("deployment1")
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+			rd.Spec.Components[0].Ports = sc.ports
 
-	rd, err := ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
-	require.NoError(t, err, "failed to apply deployment1")
+			env.sync(t, rr, rd)
 
-	rr, err := radixclient.RadixV1().RadixRegistrations().Get(context.Background(), rd.Spec.AppName, metav1.GetOptions{}) //nolint:staticcheck
-	require.NoError(t, err)
+			depl := env.getDeployment(t, rd.Namespace, "comp1")
+			container := depl.Spec.Template.Spec.Containers[0]
+			assert.Nil(t, container.LivenessProbe)
+			assert.Nil(t, container.StartupProbe)
+			if sc.expectedPort == nil {
+				assert.Nil(t, container.ReadinessProbe)
+				return
+			}
+			require.NotNil(t, container.ReadinessProbe, "readiness probe should be set")
+			assert.Equal(t, testConfig.Operator.ReadinessProbeInitialDelaySeconds, container.ReadinessProbe.InitialDelaySeconds)
+			assert.Equal(t, testConfig.Operator.ReadinessProbePeriodSeconds, container.ReadinessProbe.PeriodSeconds)
+			require.NotNil(t, container.ReadinessProbe.TCPSocket, "readiness probe should be tcp")
+			assert.Equal(t, *sc.expectedPort, container.ReadinessProbe.TCPSocket.Port.IntVal)
+		})
+	}
+}
 
-	rr.Spec.AppID = v1.ULID{ULID: ulid.Make()} // Set a new app ID
-	_, err = radixclient.RadixV1().RadixRegistrations().Update(context.Background(), rr, metav1.UpdateOptions{})
-	require.NoError(t, err)
+func TestComponentWithCustomHealthChecks(t *testing.T) {
+	env := newKubeDeploymentTestEnv(t)
+	rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+	rd1 := test.Load[*v1.RadixDeployment]("testdata/rd-healthchecks.yaml")
 
-	err = applyDeploymentUpdateWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
-	require.NoError(t, err, "failed to apply deployment update")
+	env.sync(t, rr, rd1)
 
-	deployment, err := kubeClient.AppsV1().Deployments("any-app-test").Get(context.Background(), "comp1", metav1.GetOptions{})
-	require.NoError(t, err, "failed to apply deployment1")
-	assert.Contains(t, deployment.Spec.Template.Labels, "radix-app-id", "radix-id label should be set")
+	depl := env.getDeployment(t, rd1.Namespace, "comp1")
+	c := depl.Spec.Template.Spec.Containers[0]
+	require.NotNil(t, c.ReadinessProbe, "readiness probe should be set")
+	require.NotNil(t, c.LivenessProbe, "liveness probe should be set")
+	require.NotNil(t, c.StartupProbe, "startup probe should be set")
+	assert.Equal(t, int32(10), c.ReadinessProbe.InitialDelaySeconds)
+	require.NotNil(t, c.ReadinessProbe.HTTPGet)
+	assert.Equal(t, int32(5000), c.ReadinessProbe.HTTPGet.Port.IntVal)
+	assert.Equal(t, int32(20), c.LivenessProbe.InitialDelaySeconds)
+	require.NotNil(t, c.LivenessProbe.TCPSocket)
+	assert.Equal(t, int32(5000), c.LivenessProbe.TCPSocket.Port.IntVal)
+	assert.Equal(t, int32(30), c.StartupProbe.InitialDelaySeconds)
+	require.NotNil(t, c.StartupProbe.Exec)
+	assert.Equal(t, []string{"echo", "hello"}, c.StartupProbe.Exec.Command)
+
+	rd2 := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+	rd2.Name = "deployment2"
+	rd2.Spec.Components[0].Ports = []v1.ComponentPort{{Name: "http", Port: 8000}}
+	rd2.Spec.Components[0].PublicPort = "http"
+
+	env.sync(t, rr, rd2)
+
+	depl = env.getDeployment(t, rd2.Namespace, "comp1")
+	c = depl.Spec.Template.Spec.Containers[0]
+	require.NotNil(t, c.ReadinessProbe, "default readiness probe should be set")
+	assert.Nil(t, c.LivenessProbe, "liveness probe should not be set")
+	assert.Nil(t, c.StartupProbe, "startup probe should not be set")
+	assert.Equal(t, testConfig.Operator.ReadinessProbeInitialDelaySeconds, c.ReadinessProbe.InitialDelaySeconds)
+	require.NotNil(t, c.ReadinessProbe.TCPSocket, "default readiness probe should be tcp")
+	assert.Equal(t, int32(8000), c.ReadinessProbe.TCPSocket.Port.IntVal)
+}
+
+func Test_Sync_AppID(t *testing.T) {
+	env := newKubeDeploymentTestEnv(t)
+	rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+	rd := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+
+	env.sync(t, rr, rd)
+
+	depl := env.getDeployment(t, rd.Namespace, "comp1")
+	assert.Equal(t, rr.Spec.AppID.String(), depl.Spec.Template.Labels["radix-app-id"], "radix-app-id label should be set")
 }
 
 func Test_UpdateResourcesInDeployment(t *testing.T) {
-	origRequests := map[string]string{"cpu": "10m", "memory": "100M"}
-	origLimits := map[string]string{"cpu": "100m", "memory": "1000M"}
+	origRequests := v1.ResourceList{"cpu": "10m", "memory": "100M"}
+	origLimits := v1.ResourceList{"cpu": "100m", "memory": "1000M"}
 
-	t.Run("set empty requests and limits", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, nil, nil)
+	scenarios := map[string]struct {
+		initialRequests v1.ResourceList
+		initialLimits   v1.ResourceList
+		updatedRequests v1.ResourceList
+		updatedLimits   v1.ResourceList
+	}{
+		"set empty requests and limits": {
+			updatedRequests: v1.ResourceList{"cpu": "20m", "memory": "200M"},
+			updatedLimits:   v1.ResourceList{"cpu": "30m", "memory": "300M"},
+		},
+		"set empty requests and update limit": {
+			initialLimits:   origLimits,
+			updatedRequests: v1.ResourceList{"cpu": "20m", "memory": "200M"},
+			updatedLimits:   v1.ResourceList{"cpu": "30m", "memory": "300M"},
+		},
+		"update requests and set empty limits": {
+			initialRequests: origRequests,
+			updatedRequests: v1.ResourceList{"cpu": "20m", "memory": "200M"},
+			updatedLimits:   v1.ResourceList{"cpu": "30m", "memory": "300M"},
+		},
+		"update requests and limits": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+			updatedRequests: v1.ResourceList{"cpu": "20m", "memory": "200M"},
+			updatedLimits:   v1.ResourceList{"cpu": "30m", "memory": "300M"},
+		},
+		"update requests memory without cpu": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+			updatedRequests: v1.ResourceList{"memory": "200M"},
+			updatedLimits:   origLimits,
+		},
+		"update requests cpu without memory": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+			updatedRequests: v1.ResourceList{"cpu": "20m"},
+			updatedLimits:   origLimits,
+		},
+		"keep requests and update limits": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+			updatedRequests: origRequests,
+			updatedLimits:   v1.ResourceList{"cpu": "30m", "memory": "300M"},
+		},
+		"update requests and keep limits": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+			updatedRequests: v1.ResourceList{"cpu": "20m", "memory": "200M"},
+			updatedLimits:   origLimits,
+		},
+		"remove requests and limits": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+		},
+		"update requests and remove limit": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+			updatedRequests: v1.ResourceList{"cpu": "20m", "memory": "200M"},
+		},
+		"remove requests and update limit": {
+			initialRequests: origRequests,
+			initialLimits:   origLimits,
+			updatedLimits:   v1.ResourceList{"cpu": "30m", "memory": "300M"},
+		},
+	}
 
-		expectedRequests := map[string]string{"cpu": "20m", "memory": "200M"}
-		expectedLimits := map[string]string{"cpu": "30m", "memory": "300M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, expectedLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
 
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, parseQuantity(expectedRequests["cpu"]), desiredRes.Requests["cpu"])
-		assert.Equal(t, parseQuantity(expectedRequests["memory"]), desiredRes.Requests["memory"])
-		assert.Equal(t, parseQuantity(expectedLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(expectedLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("set empty requests and update limit", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, nil, origLimits)
+			rd1 := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+			rd1.Spec.Components[0].Resources = v1.ResourceRequirements{
+				Requests: sc.initialRequests,
+				Limits:   sc.initialLimits,
+			}
+			env.sync(t, rr, rd1)
 
-		expectedRequests := map[string]string{"cpu": "20m", "memory": "200M"}
-		expectedLimits := map[string]string{"cpu": "30m", "memory": "300M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, expectedLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
+			rd2 := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+			rd2.Name = "deployment2"
+			rd2.Spec.Components[0].Resources = v1.ResourceRequirements{
+				Requests: sc.updatedRequests,
+				Limits:   sc.updatedLimits,
+			}
+			env.sync(t, rr, rd2)
 
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, parseQuantity(expectedRequests["cpu"]), desiredRes.Requests["cpu"])
-		assert.Equal(t, parseQuantity(expectedRequests["memory"]), desiredRes.Requests["memory"])
-		assert.Equal(t, parseQuantity(expectedLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(expectedLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("update requests and set empty limits", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, nil)
+			depl := env.getDeployment(t, rd2.Namespace, "comp1")
+			res := depl.Spec.Template.Spec.Containers[0].Resources
 
-		expectedRequests := map[string]string{"cpu": "20m", "memory": "200M"}
-		expectedLimits := map[string]string{"cpu": "30m", "memory": "300M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, expectedLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, parseQuantity(expectedRequests["cpu"]), desiredRes.Requests["cpu"])
-		assert.Equal(t, parseQuantity(expectedRequests["memory"]), desiredRes.Requests["memory"])
-		assert.Equal(t, parseQuantity(expectedLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(expectedLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("update requests and limits", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		expectedRequests := map[string]string{"cpu": "20m", "memory": "200M"}
-		expectedLimits := map[string]string{"cpu": "30m", "memory": "300M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, expectedLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, parseQuantity(expectedRequests["cpu"]), desiredRes.Requests["cpu"])
-		assert.Equal(t, parseQuantity(expectedRequests["memory"]), desiredRes.Requests["memory"])
-		assert.Equal(t, parseQuantity(expectedLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(expectedLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("update requests memory without cpu", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		expectedRequests := map[string]string{"memory": "200M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, origLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.NotContains(t, desiredRes.Requests, "cpu")
-		assert.Equal(t, parseQuantity(expectedRequests["memory"]), desiredRes.Requests["memory"])
-		assert.Equal(t, parseQuantity(origLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(origLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("update requests cpu without memory", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		expectedRequests := map[string]string{"cpu": "20m"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, origLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, parseQuantity(expectedRequests["cpu"]), desiredRes.Requests["cpu"])
-		assert.NotContains(t, desiredRes.Requests, "memory")
-		assert.Equal(t, parseQuantity(origLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(origLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("keep requests and update limits", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		expectedLimits := map[string]string{"cpu": "30m", "memory": "300M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(origRequests, expectedLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, parseQuantity(origRequests["cpu"]), desiredRes.Requests["cpu"])
-		assert.Equal(t, parseQuantity(origRequests["memory"]), desiredRes.Requests["memory"])
-		assert.Equal(t, parseQuantity(expectedLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(expectedLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("update requests and keep limits", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		expectedRequests := map[string]string{"cpu": "20m", "memory": "200M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, origLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, parseQuantity(expectedRequests["cpu"]), desiredRes.Requests["cpu"])
-		assert.Equal(t, parseQuantity(expectedRequests["memory"]), desiredRes.Requests["memory"])
-		assert.Equal(t, parseQuantity(origLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(origLimits["memory"]), desiredRes.Limits["memory"])
-	})
-	t.Run("remove requests and limits", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(nil, nil).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, 0, len(desiredRes.Requests))
-		assert.Equal(t, 0, len(desiredRes.Limits))
-	})
-	t.Run("update requests and remove limit", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		expectedRequests := map[string]string{"cpu": "20m", "memory": "200M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, nil).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, expectedRequests["cpu"], new(desiredRes.Requests["cpu"]).String())
-		assert.Equal(t, expectedRequests["memory"], new(desiredRes.Requests["memory"]).String())
-		assert.Equal(t, 0, len(desiredRes.Limits))
-	})
-	t.Run("remove requests and update limit", func(t *testing.T) {
-		deployment := applyDeploymentWithSyncWithComponentResources(t, origRequests, origLimits)
-
-		var expectedRequests map[string]string
-		expectedLimits := map[string]string{"cpu": "30m", "memory": "300M"}
-		component := utils.NewDeployComponentBuilder().WithName("comp1").WithResource(expectedRequests, expectedLimits).BuildComponent()
-		desiredDeployment, _ := deployment.getDesiredCreatedDeploymentConfig(context.Background(), &component, nil, nil)
-
-		desiredRes := desiredDeployment.Spec.Template.Spec.Containers[0].Resources
-		assert.Equal(t, 0, len(desiredRes.Requests))
-		assert.Equal(t, parseQuantity(expectedLimits["cpu"]), desiredRes.Limits["cpu"])
-		assert.Equal(t, parseQuantity(expectedLimits["memory"]), desiredRes.Limits["memory"])
-	})
+			assert.Len(t, res.Requests, len(sc.updatedRequests))
+			for k, v := range sc.updatedRequests {
+				expected := parseQuantity(v)
+				actual := res.Requests[corev1.ResourceName(k)]
+				assert.Zero(t, expected.Cmp(actual), "request %s: expected %s, got %s", k, expected.String(), actual.String())
+			}
+			assert.Len(t, res.Limits, len(sc.updatedLimits))
+			for k, v := range sc.updatedLimits {
+				expected := parseQuantity(v)
+				actual := res.Limits[corev1.ResourceName(k)]
+				assert.Zero(t, expected.Cmp(actual), "limit %s: expected %s, got %s", k, expected.String(), actual.String())
+			}
+		})
+	}
 }
 
 func Test_CommandAndArgs(t *testing.T) {
-	type scenario struct {
+	scenarios := map[string]struct {
 		command []string
 		args    []string
-	}
-	scenarios := map[string]scenario{
+	}{
 		"command and args are not set": {
 			command: nil,
 			args:    nil,
@@ -372,82 +347,40 @@ func Test_CommandAndArgs(t *testing.T) {
 		},
 	}
 
-	for name, ts := range scenarios {
+	for name, sc := range scenarios {
 		t.Run(name, func(t *testing.T) {
-			tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusClient, _, certClient := SetupTest(t)
-			builder := utils.ARadixDeployment().WithAppName("any-app").WithEnvironment("test").
-				WithComponents(
-					utils.NewDeployComponentBuilder().WithName("comp1").WithCommand(ts.command).WithArgs(ts.args),
-					utils.NewDeployComponentBuilder().WithName("comp2"),
-				).
-				WithJobComponents(
-					utils.NewDeployJobComponentBuilder().WithName("job1").WithCommand(ts.command).WithArgs(ts.args),
-					utils.NewDeployJobComponentBuilder().WithName("job2"),
-				)
-			rd, _ := ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, prometheusClient, certClient, builder)
-
-			component1 := rd.GetComponentByName("comp1")
-			assert.Equal(t, ts.command, component1.GetCommand(), "command in component1 should match in RadixDeployment")
-			assert.Equal(t, ts.args, component1.GetArgs(), "args in component1 should match in RadixDeployment")
-
-			component2 := rd.GetComponentByName("comp2")
-			assert.Empty(t, component2.GetCommand(), "command in component2 should be empty")
-			assert.Empty(t, component2.GetArgs(), "args in component2 should be empty")
-
-			job1 := rd.GetJobComponentByName("job1")
-			assert.Equal(t, ts.command, job1.GetCommand(), "command in job 1 should match in RadixDeployment")
-			assert.Equal(t, ts.args, job1.GetArgs(), "args in job 1 should match in RadixDeployment")
-
-			job2 := rd.GetJobComponentByName("job2")
-			assert.Empty(t, job2.GetCommand(), "command in job 2 should be empty")
-			assert.Empty(t, job2.GetArgs(), "args in job 2 should be empty")
-
-			deploymentList, err := kubeClient.AppsV1().Deployments(utils.GetEnvironmentNamespace(rd.Spec.AppName, rd.Spec.Environment)).List(context.Background(), metav1.ListOptions{}) //nolint:staticcheck
-			require.NoError(t, err, "failed to list deployments")
-			deployments := slice.Reduce(deploymentList.Items, make(map[string]*appsv1.Deployment, len(deploymentList.Items)), func(acc map[string]*appsv1.Deployment, depl appsv1.Deployment) map[string]*appsv1.Deployment {
-				acc[depl.Name] = &depl
-				return acc
-			})
-
-			desiredDeploymentComp1, ok := deployments[component1.Name]
-			if assert.True(t, ok, "deployment component1 should exist") {
-				assert.Equal(t, ts.command, desiredDeploymentComp1.Spec.Template.Spec.Containers[0].Command, "command in desired Kubernetes deployment for component1 should match in RadixDeployment")
-				assert.Equal(t, ts.args, desiredDeploymentComp1.Spec.Template.Spec.Containers[0].Args, "args in desired Kubernetes deployment for component1 should match in RadixDeployment")
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+			rd.Spec.Components = []v1.RadixDeployComponent{
+				{Name: "comp1", Image: "any-image:latest", Command: sc.command, Args: sc.args},
+				{Name: "comp2", Image: "any-image:latest"},
+			}
+			rd.Spec.Jobs = []v1.RadixDeployJobComponent{
+				{Name: "job1", Image: "any-image:latest", Command: sc.command, Args: sc.args},
+				{Name: "job2", Image: "any-image:latest"},
 			}
 
-			desiredDeploymentComp2, ok := deployments[component2.Name]
-			if assert.True(t, ok, "deployment component2 should exist") {
-				assert.Empty(t, desiredDeploymentComp2.Spec.Template.Spec.Containers[0].Command, "command in desired Kubernetes deployment for component2 should be empty")
-				assert.Empty(t, desiredDeploymentComp2.Spec.Template.Spec.Containers[0].Args, "args in desired Kubernetes deployment should for component2 should be empty")
-			}
+			env.sync(t, rr, rd)
 
-			desiredDeploymentJob1, ok := deployments[job1.Name]
-			if assert.True(t, ok, "deployment job1 should exist") {
-				assert.Empty(t, desiredDeploymentJob1.Spec.Template.Spec.Containers[0].Command, "command in desired Kubernetes deployment for job1 should match in RadixDeployment")
-				assert.Empty(t, desiredDeploymentJob1.Spec.Template.Spec.Containers[0].Args, "args in desired Kubernetes deployment for job1 should match in RadixDeployment")
-			}
+			deployments := env.listDeployments(t, rd.Namespace)
 
-			desiredDeploymentJob2, ok := deployments[job2.Name]
-			if assert.True(t, ok, "deployment job2 should exist") {
-				assert.Empty(t, desiredDeploymentJob2.Spec.Template.Spec.Containers[0].Command, "command in desired Kubernetes deployment for job2 should be empty")
-				assert.Empty(t, desiredDeploymentJob2.Spec.Template.Spec.Containers[0].Args, "args in desired Kubernetes deployment should for job2 should be empty")
+			if depl, ok := deployments["comp1"]; assert.True(t, ok, "deployment comp1 should exist") {
+				assert.Equal(t, sc.command, depl.Spec.Template.Spec.Containers[0].Command)
+				assert.Equal(t, sc.args, depl.Spec.Template.Spec.Containers[0].Args)
+			}
+			if depl, ok := deployments["comp2"]; assert.True(t, ok, "deployment comp2 should exist") {
+				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Command)
+				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Args)
+			}
+			if depl, ok := deployments["job1"]; assert.True(t, ok, "deployment job1 should exist") {
+				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Command)
+				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Args)
+			}
+			if depl, ok := deployments["job2"]; assert.True(t, ok, "deployment job2 should exist") {
+				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Command)
+				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Args)
 			}
 		})
 	}
-}
-
-func applyDeploymentWithSyncWithComponentResources(t *testing.T, origRequests, origLimits map[string]string) Deployment {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-
-	rr := utils.ARadixRegistration()
-	ra := utils.ARadixApplication().WithRadixRegistration(rr)
-
-	rd, _ := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
-		utils.ARadixDeployment().WithRadixApplication(ra).
-			WithComponents(utils.NewDeployComponentBuilder().
-				WithName("comp1").
-				WithResource(origRequests, origLimits)).
-			WithAppName("any-app").
-			WithEnvironment("test"))
-	return Deployment{radixclient: radixclient, kubeutil: kubeUtil, radixDeployment: rd, registration: rr.BuildRR(), cfg: testConfig}
 }

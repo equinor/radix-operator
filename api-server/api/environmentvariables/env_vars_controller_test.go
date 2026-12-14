@@ -22,6 +22,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
+	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -230,5 +231,20 @@ func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.In
 		},
 	})
 
-	return deploymentSyncer.OnSync(context.Background())
+	if err := deploymentSyncer.OnSync(context.Background()); err != nil {
+		return err
+	}
+
+	// DeploymentSyncer writes component Deployments to dynamicClient, while envVarsHandler reads via kubeClient.
+	deploys := &appsv1.DeploymentList{}
+	if err := dynamicClient.List(context.Background(), deploys, dynamicclient.InNamespace(rd.Namespace)); err != nil {
+		return err
+	}
+	for i := range deploys.Items {
+		depl := deploys.Items[i].DeepCopy()
+		if _, err := kubeClient.AppsV1().Deployments(rd.Namespace).Create(context.Background(), depl, metav1.CreateOptions{}); err != nil {
+			return err
+		}
+	}
+	return nil
 }
