@@ -3087,10 +3087,18 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 
 func Test_EnvironmentNameNotReservedValidator(t *testing.T) {
 	// The testdata RA has app name "testapp". Application "testapp-dev" reserves every namespace prefixed "testapp-dev-".
+	existingEnvironment := func(appName, envName string) *radixv1.RadixEnvironment {
+		return &radixv1.RadixEnvironment{
+			Name:   utils.GetEnvironmentNamespace(appName, envName),
+			Labels: map[string]string{kube.RadixAppLabel: appName},
+			Spec:   radixv1.RadixEnvironmentSpec{AppName: appName, EnvName: envName},
+		}
+	}
 	tests := []struct {
 		name          string
 		registrations []string
 		environments  []string
+		existing      []client.Object
 		expectError   bool
 	}{
 		{
@@ -3125,6 +3133,26 @@ func Test_EnvironmentNameNotReservedValidator(t *testing.T) {
 			registrations: []string{"test"},
 			environments:  []string{"dev", "prod"},
 		},
+		{
+			name:          "existing environment owned by this app is allowed after longer app is registered",
+			registrations: []string{"testapp-dev"},
+			environments:  []string{"dev-prod"},
+			existing:      []client.Object{existingEnvironment("testapp", "dev-prod")},
+		},
+		{
+			name:          "new environment is rejected even if another environment of this app is exempt",
+			registrations: []string{"testapp-dev"},
+			environments:  []string{"dev-prod", "dev-test"},
+			existing:      []client.Object{existingEnvironment("testapp", "dev-prod")},
+			expectError:   true,
+		},
+		{
+			name:          "existing environment owned by the longer app is still rejected",
+			registrations: []string{"testapp-dev"},
+			environments:  []string{"dev-prod"},
+			existing:      []client.Object{existingEnvironment("testapp-dev", "prod")},
+			expectError:   true,
+		},
 	}
 
 	for _, tt := range tests {
@@ -3134,6 +3162,9 @@ func Test_EnvironmentNameNotReservedValidator(t *testing.T) {
 				rr := test.Load[*radixv1.RadixRegistration]("testdata/radixregistration.yaml")
 				rr.Name = name
 				require.NoError(t, c.Create(context.Background(), rr))
+			}
+			for _, obj := range tt.existing {
+				require.NoError(t, c.Create(context.Background(), obj))
 			}
 			ra := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			ra.Spec.Environments = slice.Map(tt.environments, func(name string) radixv1.Environment { return radixv1.Environment{Name: name} })
