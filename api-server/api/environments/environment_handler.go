@@ -237,12 +237,24 @@ func (eh EnvironmentHandler) CreateEnvironment(ctx context.Context, appName, env
 		WithRegistrationOwner(rr).
 		BuildRE(),
 		metav1.CreateOptions{})
-	// if an error is anything other than already-exist, return it
-	if err != nil && !errors.IsAlreadyExists(err) {
+	if err == nil {
+		return re, nil
+	}
+	if !errors.IsAlreadyExists(err) {
 		return nil, err
 	}
 
-	return re, nil
+	// The RadixEnvironment name <app>-<env> is not unique per application (e.g. app "a" env "b-c" and app "a-b" env "c"),
+	// so an existing object must be verified to belong to this application before treating the create as idempotent
+	existing, err := kubequery.GetRadixEnvironment(ctx, eh.accounts.ServiceAccount.RadixClient, appName, envName)
+	if err != nil {
+		return nil, err
+	}
+	if existing.Spec.AppName != appName || existing.Spec.EnvName != envName {
+		return nil, environmentModels.EnvironmentNameNotAvailable(appName, envName)
+	}
+
+	return existing, nil
 }
 
 func validateEnvironmentName(appName, envName string) error {

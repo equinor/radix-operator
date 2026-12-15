@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -3079,6 +3080,71 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 				assert.ErrorIs(t, err, tt.errorIs)
 			} else {
 				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func Test_EnvironmentNameNotReservedValidator(t *testing.T) {
+	// The testdata RA has app name "testapp". Application "testapp-dev" reserves every namespace prefixed "testapp-dev-".
+	tests := []struct {
+		name          string
+		registrations []string
+		environments  []string
+		expectError   bool
+	}{
+		{
+			name:          "no other registered applications",
+			registrations: nil,
+			environments:  []string{"dev-prod"},
+		},
+		{
+			name:          "environment under namespace prefix of longer registered app fails",
+			registrations: []string{"testapp-dev"},
+			environments:  []string{"dev-prod"},
+			expectError:   true,
+		},
+		{
+			name:          "environment reserving app namespace of longer registered app fails",
+			registrations: []string{"testapp-dev"},
+			environments:  []string{"dev-app"},
+			expectError:   true,
+		},
+		{
+			name:          "environment equal to suffix of longer registered app is allowed",
+			registrations: []string{"testapp-dev"},
+			environments:  []string{"dev"},
+		},
+		{
+			name:          "environment not under prefix of longer registered app is allowed",
+			registrations: []string{"testapp-dev"},
+			environments:  []string{"prod", "development"},
+		},
+		{
+			name:          "shorter registered app does not reserve namespaces of this app",
+			registrations: []string{"test"},
+			environments:  []string{"dev", "prod"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			c := test.CreateClient("testdata/radixregistration.yaml")
+			for _, name := range tt.registrations {
+				rr := test.Load[*radixv1.RadixRegistration]("testdata/radixregistration.yaml")
+				rr.Name = name
+				require.NoError(t, c.Create(context.Background(), rr))
+			}
+			ra := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
+			ra.Spec.Environments = slice.Map(tt.environments, func(name string) radixv1.Environment { return radixv1.Environment{Name: name} })
+
+			validator := radixapplication.CreateOnlineValidator(c, cfg)
+			_, err := validator.Validate(context.Background(), ra)
+
+			if tt.expectError {
+				assert.ErrorIs(t, err, radixapplication.ErrEnvironmentNameReserved)
+			} else {
+				assert.NotErrorIs(t, err, radixapplication.ErrEnvironmentNameReserved)
 			}
 		})
 	}

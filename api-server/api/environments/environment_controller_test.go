@@ -612,6 +612,40 @@ func TestCreateEnvironment(t *testing.T) {
 	assert.Equal(t, http.StatusOK, response.Code)
 }
 
+func TestCreateEnvironment_ExistingEnvironment(t *testing.T) {
+	// "any-app" + "dev1" and "any" + "app-dev1" both resolve to RadixEnvironment "any-app-dev1"
+	const prefixAppName, prefixEnvName = "any", "app-dev1"
+	testCases := map[string]struct {
+		existingAppName string
+		existingEnvName string
+		expectedCode    int
+	}{
+		"owned by the same application is idempotent": {existingAppName: anyAppName, existingEnvName: anyEnvironment, expectedCode: http.StatusOK},
+		"owned by another application is rejected":    {existingAppName: prefixAppName, existingEnvName: prefixEnvName, expectedCode: http.StatusBadRequest},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			commonTestUtils, environmentControllerTestUtils, _, kubeClient, radixClient, _, _, _, _ := setupTest(t, nil)
+			allowEnvironmentAdministration(t, kubeClient)
+			_, err := commonTestUtils.ApplyApplication(operatorutils.ARadixApplication().WithAppName(anyAppName))
+			require.NoError(t, err)
+			existing, err := radixClient.RadixV1().RadixEnvironments().Create(context.Background(),
+				operatorutils.NewEnvironmentBuilder().WithAppName(tc.existingAppName).WithEnvironmentName(tc.existingEnvName).BuildRE(), metav1.CreateOptions{})
+			require.NoError(t, err)
+			require.Equal(t, operatorutils.GetEnvironmentNamespace(anyAppName, anyEnvironment), existing.Name)
+
+			response := <-environmentControllerTestUtils.ExecuteRequest("POST", fmt.Sprintf("/api/v1/applications/%s/environments/%s", anyAppName, anyEnvironment))
+			assert.Equal(t, tc.expectedCode, response.Code, response.Body.String())
+
+			actual, err := radixClient.RadixV1().RadixEnvironments().Get(context.Background(), existing.Name, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.existingAppName, actual.Spec.AppName, "existing RadixEnvironment must not be modified")
+			assert.Equal(t, tc.existingEnvName, actual.Spec.EnvName, "existing RadixEnvironment must not be modified")
+		})
+	}
+}
+
 func TestCreateEnvironment_ValidatesEnvironmentName(t *testing.T) {
 	testCases := map[string]struct {
 		envName      string

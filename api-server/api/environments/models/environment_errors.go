@@ -17,6 +17,11 @@ func CannotDeleteNonOrphanedEnvironment(appName, envName string) error {
 	return radixhttp.ValidationError("Radix Application Environment", fmt.Sprintf("Cannot delete non-orphaned environment %s for application %s", envName, appName))
 }
 
+// EnvironmentNameNotAvailable The environment name resolves to a RadixEnvironment owned by another application
+func EnvironmentNameNotAvailable(appName, envName string) error {
+	return radixhttp.ValidationError("Radix Application Environment", fmt.Sprintf("Environment name %s is not available for application %s: it is already in use by another application", envName, appName))
+}
+
 // NonExistingComponent No component found by name
 func NonExistingComponent(appName, componentName string) error {
 	return radixhttp.TypeMissingError(fmt.Sprintf("Unable to get component %s for app %s", componentName, appName), nil)
