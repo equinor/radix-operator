@@ -4,14 +4,20 @@ import (
 	"testing"
 	"time"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
+	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/test"
+	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/types"
+	"k8s.io/apimachinery/pkg/util/intstr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -28,6 +34,16 @@ func newKubeDeploymentTestEnv(t *testing.T) *kubeDeploymentTestEnv {
 }
 
 func (e *kubeDeploymentTestEnv) sync(t *testing.T, rr *v1.RadixRegistration, rd *v1.RadixDeployment) {
+	t.Helper()
+	require.NoError(t, e.syncWithConfigErr(t, rr, rd, testConfig))
+}
+
+func (e *kubeDeploymentTestEnv) syncWithConfig(t *testing.T, rr *v1.RadixRegistration, rd *v1.RadixDeployment, cfg config.Config) {
+	t.Helper()
+	require.NoError(t, e.syncWithConfigErr(t, rr, rd, cfg))
+}
+
+func (e *kubeDeploymentTestEnv) syncWithConfigErr(t *testing.T, rr *v1.RadixRegistration, rd *v1.RadixDeployment, cfg config.Config) error {
 	t.Helper()
 	ctx := t.Context()
 
@@ -58,8 +74,8 @@ func (e *kubeDeploymentTestEnv) sync(t *testing.T, rr *v1.RadixRegistration, rd 
 		require.NoError(t, e.dynamicClient.Update(ctx, rdCopy))
 	}
 
-	syncer := NewDeploymentSyncer(e.dynamicClient, rr.DeepCopy(), rdCopy, nil, testConfig)
-	require.NoError(t, syncer.OnSync(ctx))
+	syncer := NewDeploymentSyncer(e.dynamicClient, rr.DeepCopy(), rdCopy, nil, cfg)
+	return syncer.OnSync(ctx)
 }
 
 func (e *kubeDeploymentTestEnv) getDeployment(t *testing.T, namespace, name string) *appsv1.Deployment {
@@ -350,6 +366,312 @@ func Test_CommandAndArgs(t *testing.T) {
 				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Command)
 				assert.Empty(t, depl.Spec.Template.Spec.Containers[0].Args)
 			}
+		})
+	}
+}
+
+func TestDeployment_RuntimeTemplateMerge(t *testing.T) {
+	env := newKubeDeploymentTestEnv(t)
+	rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+	rd := test.Load[*v1.RadixDeployment]("testdata/rd-template-merge.yaml")
+
+	templateNodeAffinity := &corev1.NodeAffinity{
+		RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{
+			NodeSelectorTerms: []corev1.NodeSelectorTerm{{
+				MatchExpressions: []corev1.NodeSelectorRequirement{{
+					Key:      corev1.LabelArchStable,
+					Operator: corev1.NodeSelectorOpIn,
+					Values:   []string{"amd64"},
+				}},
+			}},
+		},
+	}
+	templateTolerations := []corev1.Toleration{{
+		Key:      "template-taint",
+		Operator: corev1.TolerationOpExists,
+		Effect:   corev1.TaintEffectNoSchedule,
+	}}
+	templatePodSecCtx := &corev1.PodSecurityContext{
+		SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}
+
+	cfg := testConfig
+	cfg.Common.ExternalRegistryAuthSecret = "ext-pull-secret"
+	cfg.Runtime.ComponentTemplate = config.RuntimeBaseOverlayPodConfig{
+		Base: corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{
+				Labels:      map[string]string{"from-template": "true"},
+				Annotations: map[string]string{"from-template": "true"},
+			},
+			Spec: corev1.PodSpec{
+				AutomountServiceAccountToken: new(false),
+				SecurityContext:              templatePodSecCtx,
+				Tolerations:                  templateTolerations,
+				Affinity:                     &corev1.Affinity{NodeAffinity: templateNodeAffinity},
+				Containers: []corev1.Container{
+					{
+						Name:            config.WorkloadContainerName,
+						ImagePullPolicy: corev1.PullAlways,
+						Env:             []corev1.EnvVar{{Name: "TEMPLATE_ENV", Value: "from-template"}},
+						SecurityContext: &corev1.SecurityContext{
+							ReadOnlyRootFilesystem: new(true),
+							SeccompProfile:         &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+						},
+						Resources: corev1.ResourceRequirements{
+							Limits: corev1.ResourceList{
+								corev1.ResourceCPU:    resource.MustParse("500m"),
+								corev1.ResourceMemory: resource.MustParse("128Mi"),
+							},
+						},
+					},
+					{
+						Name:  "sidecar",
+						Image: "sidecar:v1",
+					},
+				},
+			},
+		},
+	}
+
+	env.syncWithConfig(t, rr, rd, cfg)
+
+	depl := env.getDeployment(t, rd.Namespace, "comp1")
+
+	assert.Equal(t, map[string]string{
+		kube.RadixAppLabel:           "any-app",
+		kube.RadixComponentLabel:     "comp1",
+		kube.RadixComponentTypeLabel: string(v1.RadixComponentTypeComponent),
+		kube.RadixCommitLabel:        "abc123",
+	}, depl.Labels)
+	assert.Equal(t, map[string]string{
+		kube.RadixBranchAnnotation:             "main",
+		kube.RadixDeploymentObservedGeneration: "7",
+	}, depl.Annotations)
+	assert.Equal(t, &metav1.LabelSelector{
+		MatchLabels: map[string]string{kube.RadixComponentLabel: "comp1"},
+	}, depl.Spec.Selector)
+	assert.Equal(t, new(int32(10)), depl.Spec.RevisionHistoryLimit)
+	assert.Equal(t, appsv1.DeploymentStrategy{
+		Type: appsv1.RollingUpdateDeploymentStrategyType,
+		RollingUpdate: &appsv1.RollingUpdateDeployment{
+			MaxUnavailable: &intstr.IntOrString{Type: intstr.String, StrVal: cfg.Operator.DefaultRollingUpdateMaxUnavailable},
+			MaxSurge:       &intstr.IntOrString{Type: intstr.String, StrVal: cfg.Operator.DefaultRollingUpdateMaxSurge},
+		},
+	}, depl.Spec.Strategy)
+	require.Len(t, depl.OwnerReferences, 1)
+	assert.Equal(t, rd.UID, depl.OwnerReferences[0].UID)
+
+	podTemplate := depl.Spec.Template
+	assert.Equal(t, map[string]string{
+		"from-template":             "true",
+		kube.RadixAppLabel:          "any-app",
+		kube.RadixAppIDLabel:        rr.Spec.AppID.String(),
+		kube.RadixComponentLabel:    "comp1",
+		kube.RadixCommitLabel:       "abc123",
+		"azure.workload.identity/use": "true",
+	}, podTemplate.Labels)
+	assert.Equal(t, map[string]string{
+		"from-template":                   "true",
+		kube.RadixBranchAnnotation:        "main",
+		kube.RadixDeploymentNameAnnotation: "deployment1",
+	}, podTemplate.Annotations)
+
+	podSpec := podTemplate.Spec
+	assert.Equal(t, new(false), podSpec.AutomountServiceAccountToken)
+	assert.Equal(t, templatePodSecCtx, podSpec.SecurityContext)
+	assert.Equal(t, templateTolerations, podSpec.Tolerations)
+	assert.Equal(t, utils.GetComponentServiceAccountName("comp1"), podSpec.ServiceAccountName)
+	assert.Equal(t, []corev1.LocalObjectReference{
+		{Name: "rd-pull-secret"},
+		{Name: "ext-pull-secret"},
+	}, podSpec.ImagePullSecrets)
+
+	require.NotNil(t, podSpec.Affinity)
+	assert.Equal(t, templateNodeAffinity, podSpec.Affinity.NodeAffinity)
+	assert.Equal(t, getComponentPodAntiAffinity("any-app", "comp1"), podSpec.Affinity.PodAntiAffinity)
+
+	require.Len(t, podSpec.Containers, 2)
+	c := podSpec.Containers[0]
+	assert.Equal(t, "comp1", c.Name)
+	assert.Equal(t, "any-image:v2", c.Image)
+	assert.Equal(t, corev1.PullAlways, c.ImagePullPolicy)
+	assert.Equal(t, []string{"sh", "-c"}, c.Command)
+	assert.Equal(t, []string{"echo hello"}, c.Args)
+	assert.Equal(t, []corev1.ContainerPort{{Name: "http", ContainerPort: 8080, Protocol: corev1.ProtocolTCP}}, c.Ports)
+	assert.Contains(t, c.Env, corev1.EnvVar{Name: "TEMPLATE_ENV", Value: "from-template"})
+	assert.Equal(t, &corev1.SecurityContext{
+		RunAsUser:              new(int64(1000)),
+		ReadOnlyRootFilesystem: new(true),
+		SeccompProfile:         &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
+	}, c.SecurityContext)
+
+	// Verify template limits merged with component requests and sanitized when request > template limit
+	assert.True(t, c.Resources.Requests[corev1.ResourceCPU].Equal(resource.MustParse("100m")))
+	assert.True(t, c.Resources.Requests[corev1.ResourceMemory].Equal(resource.MustParse("1Gi")))
+	assert.True(t, c.Resources.Limits[corev1.ResourceCPU].Equal(resource.MustParse("500m")))
+	assert.True(t, c.Resources.Limits[corev1.ResourceMemory].Equal(resource.MustParse("1Gi")), "memory limit should be raised to match request")
+
+	assert.Equal(t, corev1.Container{Name: "sidecar", Image: "sidecar:v1"}, podSpec.Containers[1])
+}
+
+func TestDeployment_CreateOrUpdateErrors(t *testing.T) {
+	scenarios := map[string]struct {
+		mutate        func(rd *v1.RadixDeployment)
+		expectedError string
+	}{
+		"unknown runtime architecture returns error": {
+			mutate: func(rd *v1.RadixDeployment) {
+				rd.Spec.Components[0].Runtime = &v1.Runtime{Architecture: "unknown-arch"}
+			},
+			expectedError: "architecture unknown-arch not found",
+		},
+		"unknown runtime nodeType returns error": {
+			mutate: func(rd *v1.RadixDeployment) {
+				rd.Spec.Components[0].Runtime = &v1.Runtime{NodeType: new("unknown-node")}
+			},
+			expectedError: "node type unknown-node not found",
+		},
+		"invalid resource quantity returns error": {
+			mutate: func(rd *v1.RadixDeployment) {
+				rd.Spec.Components[0].Resources = v1.ResourceRequirements{
+					Requests: v1.ResourceList{"memory": "not-a-quantity"},
+				}
+			},
+			expectedError: "failed to get core resource requirements",
+		},
+	}
+
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+			sc.mutate(rd)
+
+			err := env.syncWithConfigErr(t, rr, rd, testConfig)
+			require.Error(t, err)
+			assert.ErrorContains(t, err, sc.expectedError)
+			assert.Empty(t, env.listDeployments(t, rd.Namespace))
+		})
+	}
+}
+
+func TestDeployment_GarbageCollection(t *testing.T) {
+	const existingUID = types.UID("existing-deployment-uid")
+
+	scenarios := map[string]struct {
+		existingDeployments []appsv1.Deployment
+		mutateRD            func(rd *v1.RadixDeployment)
+		assertResult        func(t *testing.T, deployments map[string]*appsv1.Deployment)
+	}{
+		"deletes deployment for component removed from spec": {
+			existingDeployments: []appsv1.Deployment{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "removed-comp",
+					Namespace: "any-app-test",
+					Labels: map[string]string{
+						kube.RadixComponentLabel:     "removed-comp",
+						kube.RadixComponentTypeLabel: string(v1.RadixComponentTypeComponent),
+					},
+				},
+			}},
+			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
+				assert.NotContains(t, deployments, "removed-comp")
+				assert.Contains(t, deployments, "comp1")
+			},
+		},
+		"preserves deployment without component label": {
+			existingDeployments: []appsv1.Deployment{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "unmanaged",
+					Namespace: "any-app-test",
+					Labels:    map[string]string{"app": "other"},
+				},
+			}},
+			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
+				assert.Contains(t, deployments, "unmanaged")
+				assert.Contains(t, deployments, "comp1")
+			},
+		},
+		"replaces deployment when component type changes from component to job": {
+			existingDeployments: []appsv1.Deployment{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "comp1",
+					Namespace: "any-app-test",
+					UID:       existingUID,
+					Labels: map[string]string{
+						kube.RadixComponentLabel:     "comp1",
+						kube.RadixComponentTypeLabel: string(v1.RadixComponentTypeComponent),
+					},
+				},
+			}},
+			mutateRD: func(rd *v1.RadixDeployment) {
+				rd.Spec.Components = nil
+				rd.Spec.Jobs = []v1.RadixDeployJobComponent{{Name: "comp1", Image: "any-image:latest"}}
+			},
+			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
+				require.Contains(t, deployments, "comp1")
+				assert.NotEqual(t, existingUID, deployments["comp1"].UID, "old component deployment should have been deleted before creating job deployment")
+				assert.Equal(t, string(v1.RadixComponentTypeJob), deployments["comp1"].Labels[kube.RadixComponentTypeLabel])
+			},
+		},
+		"preserves legacy deployment missing component-type label when still a component": {
+			existingDeployments: []appsv1.Deployment{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "comp1",
+					Namespace: "any-app-test",
+					UID:       existingUID,
+					Labels: map[string]string{
+						kube.RadixComponentLabel: "comp1",
+					},
+				},
+			}},
+			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
+				require.Contains(t, deployments, "comp1")
+				assert.Equal(t, existingUID, deployments["comp1"].UID, "legacy component deployment should be updated in place")
+				assert.Equal(t, string(v1.RadixComponentTypeComponent), deployments["comp1"].Labels[kube.RadixComponentTypeLabel])
+			},
+		},
+		"replaces legacy deployment missing component-type label when changed to job": {
+			existingDeployments: []appsv1.Deployment{{
+				ObjectMeta: metav1.ObjectMeta{
+					Name:      "comp1",
+					Namespace: "any-app-test",
+					UID:       existingUID,
+					Labels: map[string]string{
+						kube.RadixComponentLabel: "comp1",
+					},
+				},
+			}},
+			mutateRD: func(rd *v1.RadixDeployment) {
+				rd.Spec.Components = nil
+				rd.Spec.Jobs = []v1.RadixDeployJobComponent{{Name: "comp1", Image: "any-image:latest"}}
+			},
+			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
+				require.Contains(t, deployments, "comp1")
+				assert.NotEqual(t, existingUID, deployments["comp1"].UID, "legacy component deployment should have been deleted when changed to job")
+				assert.Equal(t, string(v1.RadixComponentTypeJob), deployments["comp1"].Labels[kube.RadixComponentTypeLabel])
+			},
+		},
+	}
+
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+			if sc.mutateRD != nil {
+				sc.mutateRD(rd)
+			}
+
+			require.NoError(t, env.dynamicClient.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: rd.Namespace}}))
+			for i := range sc.existingDeployments {
+				require.NoError(t, env.dynamicClient.Create(t.Context(), sc.existingDeployments[i].DeepCopy()))
+			}
+
+			env.sync(t, rr, rd)
+
+			sc.assertResult(t, env.listDeployments(t, rd.Namespace))
 		})
 	}
 }

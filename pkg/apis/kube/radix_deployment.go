@@ -2,13 +2,10 @@ package kube
 
 import (
 	"context"
-	"fmt"
 
-	"github.com/equinor/radix-common/utils/slice"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 // GetRadixDeployment Gets deployment using lister if present
@@ -29,26 +26,6 @@ func (kubeutil *Kube) GetRadixDeployment(ctx context.Context, namespace, name st
 	}
 
 	return deployment, nil
-}
-
-// ListRadixDeployments Gets deployments using lister if present
-func (kubeutil *Kube) ListRadixDeployments(ctx context.Context, namespace string) ([]*v1.RadixDeployment, error) {
-
-	if kubeutil.RdLister != nil {
-		rds, err := kubeutil.RdLister.RadixDeployments(namespace).List(labels.NewSelector())
-		if err != nil {
-			return nil, fmt.Errorf("failed to get all RadixDeployments: %w", err)
-		}
-		return rds, nil
-	}
-
-	rds, err := kubeutil.radixclient.RadixV1().RadixDeployments(namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
-		return nil, fmt.Errorf("failed to get all RadixDeployments: %w", err)
-	}
-
-	return slice.PointersOf(rds.Items), nil
-
 }
 
 // GetActiveDeployment Get active RadixDeployment for the namespace

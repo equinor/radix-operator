@@ -404,10 +404,6 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 					assert.Equal(t, expectedStrategy, deployment.Spec.Strategy)
 
 					expectedAffinity := &corev1.Affinity{
-						NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-							{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-							{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-						}}}}},
 						PodAntiAffinity: &corev1.PodAntiAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{Weight: 1, PodAffinityTerm: corev1.PodAffinityTerm{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
 							{Key: kube.RadixAppLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{appName}},
 							{Key: kube.RadixComponentLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{deployment.Name}},
@@ -493,66 +489,6 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 	}
 }
 
-func TestObjectSynced_Components_AffinityAccordingToSpec(t *testing.T) {
-	var (
-		appName             = "anyapp"
-		environment         = "anyenv"
-		comp1, comp2, comp3 = "comp1", "comp2", "comp3"
-	)
-	dynamicClient := test.CreateClient()
-
-	rrBuilder := utils.ARadixRegistration()
-	raBuilder := utils.ARadixApplication().WithRadixRegistration(rrBuilder)
-	rdBuilder := utils.ARadixDeployment().
-		WithRadixApplication(raBuilder).
-		WithAppName(appName).
-		WithEnvironment(environment).
-		WithJobComponents().
-		WithComponents(
-			utils.NewDeployComponentBuilder().
-				WithName(comp1).
-				WithRuntime(nil),
-			utils.NewDeployComponentBuilder().
-				WithName(comp2).
-				WithRuntime(&radixv1.Runtime{Architecture: ""}),
-			utils.NewDeployComponentBuilder().
-				WithName(comp3).
-				WithRuntime(&radixv1.Runtime{Architecture: "customarch"}))
-
-	_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
-	require.NoError(t, err)
-
-	deployments, err := listDeployments(t, dynamicClient, utils.GetEnvironmentNamespace(appName, environment))
-	require.NoError(t, err)
-
-	// Check affinity for comp1
-	deployment := getDeploymentByName(comp1, deployments.Items)
-	require.NotNil(t, deployment)
-	expectedAffinity := &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-	}}}}}
-	assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity.NodeAffinity)
-
-	// Check affinity for comp2
-	deployment = getDeploymentByName(comp2, deployments.Items)
-	require.NotNil(t, deployment)
-	expectedAffinity = &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-	}}}}}
-	assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity.NodeAffinity)
-
-	// Check affinity for comp3
-	deployment = getDeploymentByName(comp3, deployments.Items)
-	require.NotNil(t, deployment)
-	expectedAffinity = &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{"customarch"}},
-	}}}}}
-	assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity.NodeAffinity)
-}
-
 func getServicesForRadixComponents(services *[]corev1.Service) []corev1.Service {
 	var result []corev1.Service
 	for _, svc := range *services {
@@ -634,45 +570,6 @@ func Test_ReconcileStatus(t *testing.T) {
 	assert.False(t, rd.Status.Reconciled.IsZero())
 }
 
-func TestObjectSynced_ReadOnlyFileSystem(t *testing.T) {
-	type scenarioSpec struct {
-		readOnlyFileSystem         *bool
-		expectedReadOnlyFileSystem *bool
-	}
-
-	tests := map[string]scenarioSpec{
-		"notSet": {readOnlyFileSystem: nil, expectedReadOnlyFileSystem: nil},
-		"false":  {readOnlyFileSystem: new(false), expectedReadOnlyFileSystem: new(false)},
-		"true":   {readOnlyFileSystem: new(true), expectedReadOnlyFileSystem: new(true)},
-	}
-
-	for name, tc := range tests {
-		t.Run(name, func(t *testing.T) {
-			dynamicClient := test.CreateClient()
-			appName := "any-app"
-			envName := "any-env"
-			componentName := "readOnlyFileSystem-app"
-			envNamespace := utils.GetEnvironmentNamespace(appName, envName)
-			_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
-				WithAppName(appName).
-				WithEnvironment(envName).
-				WithComponents(
-					utils.NewDeployComponentBuilder().
-						WithName(componentName).
-						WithReadOnlyFileSystem(tc.readOnlyFileSystem)))
-
-			assert.NoError(t, err)
-			deployments, _ := listDeployments(t, dynamicClient, envNamespace, client.MatchingLabels(radixlabels.ForComponentName(componentName)))
-
-			assert.NotEmpty(t, deployments.Items)
-
-			for _, deployment := range deployments.Items {
-				assert.Equal(t, tc.expectedReadOnlyFileSystem, deployment.Spec.Template.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem)
-			}
-		})
-	}
-}
-
 func TestObjectSynced_RunAsUser(t *testing.T) {
 	type scenarioSpec struct {
 		runAsUser         *int64
@@ -727,7 +624,6 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
 		deployments, _ := listDeployments(t, dynamicClient, utils.GetEnvironmentNamespace("any-other-app", "test"))
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 	})
 
@@ -757,7 +653,6 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 
 		deployments, _ := listDeployments(t, dynamicClient, envNs)
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 		assert.Equal(t, "true", expectedDeployments[0].Spec.Template.Labels["azure.workload.identity/use"])
 
@@ -782,7 +677,6 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 
 		deployments, _ = listDeployments(t, dynamicClient, envNs)
 		expectedDeployments = getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 		assert.Equal(t, "true", expectedDeployments[0].Spec.Template.Labels["azure.workload.identity/use"])
 
@@ -799,7 +693,6 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 
 		deployments, _ = listDeployments(t, dynamicClient, envNs)
 		expectedDeployments = getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 		_, hasLabel := expectedDeployments[0].Spec.Template.Labels["azure.workload.identity/use"]
 		assert.False(t, hasLabel)
@@ -921,7 +814,6 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
 		allDeployments, _ := listDeployments(t, dynamicClient, envNs)
 		expectedDeployments := getDeploymentsForRadixComponents(allDeployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 
 		// Change app to be a job
@@ -959,7 +851,6 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		allDeployments, _ = listDeployments(t, dynamicClient, envNs)
 		expectedDeployments = getDeploymentsForRadixComponents(allDeployments.Items)
 		assert.Equal(t, 1, len(expectedDeployments))
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 	})
 }

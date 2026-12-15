@@ -8,7 +8,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/securitycontext"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixannotations "github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
@@ -51,24 +50,20 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 		if err != nil {
 			return err
 		}
-		resources, err := utils.GetResourceRequirements(deploy.cfg, deployComponent)
-		if err != nil {
-			return err
-		}
 
-		options := []securitycontext.ContainerOption{
-			securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault),
-			securitycontext.WithReadOnlyRootFileSystem(deployComponent.GetReadOnlyFileSystem()),
-		}
-
+		containerSecurityCtx := &corev1.SecurityContext{}
 		if runAsUser := deployComponent.GetRunAsUser(); runAsUser != nil {
-			options = append(options, securitycontext.WithContainerRunAsUser(*runAsUser))
+			containerSecurityCtx.RunAsUser = runAsUser
 		}
-		containerSecurityCtx := securitycontext.Container(options...)
 
 		environmentVariables, err := GetEnvironmentVariablesForRadixOperator(ctx, deploy.dynamicClient, deploy.cfg, appName, deploy.radixDeployment, deployComponent)
 		if err != nil {
 			return err
+		}
+
+		resources, err := deployComponent.GetResources().ToCoreV1()
+		if err != nil {
+			return fmt.Errorf("failed to get core resource requirements for job component %s: %w", deployComponent.GetName(), err)
 		}
 
 		podTemplate, err := kubemerge.MergePodTemplate(runtimeTemplate, corev1.PodTemplateSpec{
@@ -79,23 +74,21 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 					{
 						Name:            deployComponent.GetName(),
 						Image:           deployComponent.GetImage(),
-						ImagePullPolicy: corev1.PullAlways,
-						Env:             environmentVariables,
+						Command:         deployComponent.GetCommand(),
+						Args:            deployComponent.GetArgs(),
 						Ports:           getContainerPorts(deployComponent),
+						Env:             environmentVariables,
 						VolumeMounts:    volumeMounts,
 						SecurityContext: containerSecurityCtx,
 						Resources:       resources,
-						Command:         deployComponent.GetCommand(),
-						Args:            deployComponent.GetArgs(),
 					},
 				},
-				ImagePullSecrets:             deploy.getDeploymentPodImagePullSecrets(),
-				Affinity:                     utils.GetAffinityForDeployComponent(ctx, deployComponent, appName, deployComponent.GetName()),
-				Tolerations:                  utils.GetDeploymentPodSpecTolerations(deployComponent),
-				ServiceAccountName:           GetComponentServiceAccountName(deployComponent),
-				AutomountServiceAccountToken: new(false),
-				SecurityContext:              securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault)),
-				Volumes:                      volumes,
+				ImagePullSecrets: deploy.getDeploymentPodImagePullSecrets(),
+				Affinity: &corev1.Affinity{
+					PodAntiAffinity: getComponentPodAntiAffinity(appName, deployComponent.GetName()),
+				},
+				ServiceAccountName: GetComponentServiceAccountName(deployComponent),
+				Volumes:            volumes,
 			},
 		})
 		if err != nil {
@@ -334,4 +327,31 @@ func getContainerPorts(deployComponent v1.RadixCommonDeployComponent) []corev1.C
 		ports = append(ports, containerPort)
 	}
 	return ports
+}
+
+func getComponentPodAntiAffinity(appName string, componentName string) *corev1.PodAntiAffinity {
+	return &corev1.PodAntiAffinity{
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{
+			{
+				Weight: 1,
+				PodAffinityTerm: corev1.PodAffinityTerm{
+					LabelSelector: &metav1.LabelSelector{
+						MatchExpressions: []metav1.LabelSelectorRequirement{
+							{
+								Key:      kube.RadixAppLabel,
+								Operator: metav1.LabelSelectorOpIn,
+								Values:   []string{appName},
+							},
+							{
+								Key:      kube.RadixComponentLabel,
+								Operator: metav1.LabelSelectorOpIn,
+								Values:   []string{componentName},
+							},
+						},
+					},
+					TopologyKey: corev1.LabelHostname,
+				},
+			},
+		},
+	}
 }
