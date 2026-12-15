@@ -634,6 +634,11 @@ func TestCreateEnvironment_ExistingEnvironment(t *testing.T) {
 				operatorutils.NewEnvironmentBuilder().WithAppName(tc.existingAppName).WithEnvironmentName(tc.existingEnvName).BuildRE(), metav1.CreateOptions{})
 			require.NoError(t, err)
 			require.Equal(t, operatorutils.GetEnvironmentNamespace(anyAppName, anyEnvironment), existing.Name)
+			// The RadixEnvironment admission webhook runs before the AlreadyExists check and rejects a create for a name
+			// reserved by another application, so an existing environment must be detected without calling Create
+			radixClient.(*radixfake.Clientset).PrependReactor("create", "radixenvironments", func(testing2.Action) (bool, runtime.Object, error) {
+				return true, nil, kubeerrors.NewForbidden(v1.Resource("radixenvironments"), existing.Name, fmt.Errorf("admission webhook denied the request"))
+			})
 
 			response := <-environmentControllerTestUtils.ExecuteRequest("POST", fmt.Sprintf("/api/v1/applications/%s/environments/%s", anyAppName, anyEnvironment))
 			assert.Equal(t, tc.expectedCode, response.Code, response.Body.String())
@@ -644,6 +649,26 @@ func TestCreateEnvironment_ExistingEnvironment(t *testing.T) {
 			assert.Equal(t, tc.existingEnvName, actual.Spec.EnvName, "existing RadixEnvironment must not be modified")
 		})
 	}
+}
+
+func TestCreateEnvironment_ConcurrentCreation(t *testing.T) {
+	commonTestUtils, environmentControllerTestUtils, _, kubeClient, radixClient, _, _, _, _ := setupTest(t, nil)
+	allowEnvironmentAdministration(t, kubeClient)
+	_, err := commonTestUtils.ApplyApplication(operatorutils.ARadixApplication().WithAppName(anyAppName))
+	require.NoError(t, err)
+	reName := operatorutils.GetEnvironmentNamespace(anyAppName, anyEnvironment)
+	// Simulate another request creating the same RadixEnvironment between the lookup and the create
+	radixClient.(*radixfake.Clientset).PrependReactor("create", "radixenvironments", func(testing2.Action) (bool, runtime.Object, error) {
+		re := operatorutils.NewEnvironmentBuilder().WithAppName(anyAppName).WithEnvironmentName(anyEnvironment).BuildRE()
+		require.NoError(t, radixClient.(*radixfake.Clientset).Tracker().Add(re))
+		return true, nil, kubeerrors.NewAlreadyExists(v1.Resource("radixenvironments"), reName)
+	})
+
+	response := <-environmentControllerTestUtils.ExecuteRequest("POST", fmt.Sprintf("/api/v1/applications/%s/environments/%s", anyAppName, anyEnvironment))
+
+	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	_, err = radixClient.RadixV1().RadixEnvironments().Get(context.Background(), reName, metav1.GetOptions{})
+	assert.NoError(t, err)
 }
 
 func TestCreateEnvironment_ValidatesEnvironmentName(t *testing.T) {
@@ -706,10 +731,13 @@ func TestCreateEnvironment_Authorization(t *testing.T) {
 				response := <-controllerTestUtils.ExecuteRequest("POST", fmt.Sprintf("/api/v1/applications/%s/environments/%s", anyAppName, anyEnvironment))
 				assert.Equal(t, tc.expectedCode, response.Code, response.Body.String())
 				assert.Len(t, userClient.Actions(), 1, "authorization must be checked exactly once using the caller's client")
-				if tc.status.Allowed {
-					assert.Equal(t, 1, createCount)
-				} else {
+				switch {
+				case !tc.status.Allowed:
 					assert.Zero(t, createCount, "denied requests must not attempt a privileged create")
+				case exists:
+					assert.Zero(t, createCount, "existing environments must be returned without a create")
+				default:
+					assert.Equal(t, 1, createCount)
 				}
 				envName := operatorutils.GetEnvironmentNamespace(anyAppName, anyEnvironment)
 				_, err := radixClient.RadixV1().RadixEnvironments().Get(context.Background(), envName, metav1.GetOptions{})

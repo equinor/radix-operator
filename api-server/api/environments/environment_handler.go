@@ -228,7 +228,18 @@ func (eh EnvironmentHandler) CreateEnvironment(ctx context.Context, appName, env
 		return nil, http.ForbiddenError("you must be administrator to create an environment")
 	}
 
-	// idempotent creation of RadixEnvironment
+	// Idempotent creation: an existing RadixEnvironment is returned without calling Create, because admission validation
+	// runs before the AlreadyExists check and may reject a create of an environment that this application already owns.
+	// The RadixEnvironment name <app>-<env> is not unique per application (e.g. app "a" env "b-c" and app "a-b" env "c"),
+	// so an existing object must be verified to belong to this application.
+	existing, err := eh.getOwnedRadixEnvironment(ctx, appName, envName)
+	if err != nil {
+		return nil, err
+	}
+	if existing != nil {
+		return existing, nil
+	}
+
 	re, err := eh.accounts.ServiceAccount.RadixClient.RadixV1().RadixEnvironments().Create(ctx, k8sObjectUtils.
 		NewEnvironmentBuilder().
 		WithAppLabel().
@@ -244,16 +255,30 @@ func (eh EnvironmentHandler) CreateEnvironment(ctx context.Context, appName, env
 		return nil, err
 	}
 
-	// The RadixEnvironment name <app>-<env> is not unique per application (e.g. app "a" env "b-c" and app "a-b" env "c"),
-	// so an existing object must be verified to belong to this application before treating the create as idempotent
+	// Created concurrently since the lookup above
+	existing, err = eh.getOwnedRadixEnvironment(ctx, appName, envName)
+	if err != nil {
+		return nil, err
+	}
+	if existing == nil {
+		return nil, environmentModels.NonExistingEnvironment(nil, appName, envName)
+	}
+	return existing, nil
+}
+
+// getOwnedRadixEnvironment returns the RadixEnvironment for appName/envName if it exists, or nil if it does not.
+// It returns an error if the RadixEnvironment exists but belongs to another application.
+func (eh EnvironmentHandler) getOwnedRadixEnvironment(ctx context.Context, appName, envName string) (*radixv1.RadixEnvironment, error) {
 	existing, err := kubequery.GetRadixEnvironment(ctx, eh.accounts.ServiceAccount.RadixClient, appName, envName)
 	if err != nil {
+		if errors.IsNotFound(err) {
+			return nil, nil
+		}
 		return nil, err
 	}
 	if existing.Spec.AppName != appName || existing.Spec.EnvName != envName {
 		return nil, environmentModels.EnvironmentNameNotAvailable(appName, envName)
 	}
-
 	return existing, nil
 }
 
