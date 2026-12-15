@@ -59,6 +59,9 @@ func (validator *Validator) Validate(ctx context.Context, re *radixv1.RadixEnvir
 
 func (validator *Validator) ValidateUpdate(_ context.Context, oldRE, newRE *radixv1.RadixEnvironment) (admission.Warnings, error) {
 	var errs []error
+	if oldRE.Labels[kube.RadixAppLabel] != newRE.Labels[kube.RadixAppLabel] && newRE.Labels[kube.RadixAppLabel] != newRE.Spec.AppName {
+		errs = append(errs, ErrAppLabelMismatch)
+	}
 	if oldRE.Spec.AppName != newRE.Spec.AppName {
 		errs = append(errs, ErrAppNameImmutable)
 	}
