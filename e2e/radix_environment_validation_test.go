@@ -11,6 +11,8 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -215,16 +217,26 @@ func TestRadixEnvironmentImmutableFields(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			current := &v1.RadixEnvironment{}
-			require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(re), current))
-			tc.update(current)
-
-			err := c.Update(t.Context(), current, client.DryRunAll)
+			// The operator updates the status of the new RadixEnvironment, so the resourceVersion can advance
+			// between read and update. Retry on conflict so the assertion exercises validation, not a stale read.
+			var validationErr error
+			require.NoError(t, retry.RetryOnConflict(retry.DefaultRetry, func() error {
+				current := &v1.RadixEnvironment{}
+				if err := testManager.GetAPIReader().Get(t.Context(), client.ObjectKeyFromObject(re), current); err != nil {
+					return err
+				}
+				tc.update(current)
+				validationErr = c.Update(t.Context(), current, client.DryRunAll)
+				if apierrors.IsConflict(validationErr) {
+					return validationErr
+				}
+				return nil
+			}))
 
 			if tc.shouldError {
-				assert.ErrorContains(t, err, "immutable")
+				assert.ErrorContains(t, validationErr, "immutable")
 			} else {
-				assert.NoError(t, err)
+				assert.NoError(t, validationErr)
 			}
 		})
 	}
