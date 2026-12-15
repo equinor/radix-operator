@@ -66,7 +66,7 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 		}
 		containerSecurityCtx := securitycontext.Container(options...)
 
-		environmentVariables, err := GetEnvironmentVariablesForRadixOperator(ctx, deploy.kubeutil, deploy.cfg, appName, deploy.radixDeployment, deployComponent)
+		environmentVariables, err := GetEnvironmentVariablesForRadixOperator(ctx, deploy.dynamicClient, deploy.cfg, appName, deploy.radixDeployment, deployComponent)
 		if err != nil {
 			return err
 		}

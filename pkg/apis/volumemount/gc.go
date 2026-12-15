@@ -14,14 +14,14 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // GarbageCollectVolumesNoLongerInSpec deletes the Radix owned PVCs and PVs of the application in the namespace of the RadixDeployment
 // that belong to components or jobs that are not in the RadixDeployment. PVCs used by workloads that can still create Pods
 // (see volumeCollector.getClaimNamesUsedByWorkloads) and their PVs are kept. Once a Pod uses the PVC,
 // kubernetes.io/pvc-protection and kubernetes.io/pv-protection keep the PVC and PV until the Pod is gone.
-func GarbageCollectVolumesNoLongerInSpec(ctx context.Context, kubeClient kubernetes.Interface, appName string, rd *radixv1.RadixDeployment) error {
+func GarbageCollectVolumesNoLongerInSpec(ctx context.Context, dynamicClient client.Client, appName string, rd *radixv1.RadixDeployment) error {
 	componentNames := make(map[string]struct{})
 	for _, component := range rd.Spec.Components {
 		componentNames[component.GetName()] = struct{}{}
@@ -35,28 +35,28 @@ func GarbageCollectVolumesNoLongerInSpec(ctx context.Context, kubeClient kuberne
 	}
 
 	namespace := rd.GetNamespace()
-	pvcs, err := listRadixPvcs(ctx, kubeClient, appName, namespace, nil)
+	pvcs, err := listRadixPvcs(ctx, dynamicClient, appName, namespace, nil)
 	if err != nil {
 		return err
 	}
-	pvs, err := listRadixPvs(ctx, kubeClient, appName, namespace, nil)
+	pvs, err := listRadixPvs(ctx, dynamicClient, appName, namespace, nil)
 	if err != nil {
 		return err
 	}
 	pvcs = slices.DeleteFunc(pvcs, func(pvc corev1.PersistentVolumeClaim) bool { return isInSpec(pvc.GetLabels()) })
 	pvs = slices.DeleteFunc(pvs, func(pv corev1.PersistentVolume) bool { return isInSpec(pv.GetLabels()) })
-	return newVolumeCollector(kubeClient, namespace).delete(ctx, pvcs, pvs)
+	return newVolumeCollector(dynamicClient, namespace).delete(ctx, pvcs, pvs)
 }
 
 // volumeCollector deletes Radix owned PVCs and PVs of a namespace, except those that must be kept
 type volumeCollector struct {
-	kubeClient kubernetes.Interface
-	namespace  string
+	dynamicClient client.Client
+	namespace     string
 }
 
 // newVolumeCollector returns a volumeCollector for the namespace
-func newVolumeCollector(kubeClient kubernetes.Interface, namespace string) *volumeCollector {
-	return &volumeCollector{kubeClient: kubeClient, namespace: namespace}
+func newVolumeCollector(dynamicClient client.Client, namespace string) *volumeCollector {
+	return &volumeCollector{dynamicClient: dynamicClient, namespace: namespace}
 }
 
 // deleteUnused deletes the PVCs and PVs that are not used by any volume mount. usedPvcs has the used PVC by volume mount name.
@@ -108,7 +108,7 @@ func (c *volumeCollector) delete(ctx context.Context, pvcs []corev1.PersistentVo
 			continue
 		}
 		logger.Info().Msgf("Delete PersistentVolumeClaim %s in namespace %s", pvc.GetName(), pvc.GetNamespace())
-		if err := c.kubeClient.CoreV1().PersistentVolumeClaims(pvc.GetNamespace()).Delete(ctx, pvc.GetName(), deleteOptionsWithUIDPrecondition(&pvc)); ignoreNotFoundOrConflict(err) != nil {
+		if err := c.dynamicClient.Delete(ctx, &pvc, deleteOptionsWithUIDPrecondition(&pvc)...); ignoreNotFoundOrConflict(err) != nil {
 			errs = append(errs, fmt.Errorf("failed to delete PersistentVolumeClaim %s: %w", pvc.GetName(), err))
 		}
 	}
@@ -121,7 +121,7 @@ func (c *volumeCollector) delete(ctx context.Context, pvcs []corev1.PersistentVo
 			continue
 		}
 		logger.Info().Msgf("Delete PersistentVolume %s (phase %s)", pv.GetName(), pv.Status.Phase)
-		if err := c.kubeClient.CoreV1().PersistentVolumes().Delete(ctx, pv.GetName(), deleteOptionsWithUIDPrecondition(&pv)); ignoreNotFoundOrConflict(err) != nil {
+		if err := c.dynamicClient.Delete(ctx, &pv, deleteOptionsWithUIDPrecondition(&pv)...); ignoreNotFoundOrConflict(err) != nil {
 			errs = append(errs, fmt.Errorf("failed to delete PersistentVolume %s: %w", pv.GetName(), err))
 		}
 	}
@@ -142,8 +142,8 @@ func (c *volumeCollector) getClaimNamesUsedByWorkloads(ctx context.Context) (map
 		}
 	}
 
-	jobs, err := c.kubeClient.BatchV1().Jobs(c.namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
+	jobs := &batchv1.JobList{}
+	if err := c.dynamicClient.List(ctx, jobs, client.InNamespace(c.namespace)); err != nil {
 		return nil, fmt.Errorf("failed to list Jobs: %w", err)
 	}
 	for _, job := range jobs.Items {
@@ -152,8 +152,8 @@ func (c *volumeCollector) getClaimNamesUsedByWorkloads(ctx context.Context) (map
 		}
 	}
 
-	replicaSets, err := c.kubeClient.AppsV1().ReplicaSets(c.namespace).List(ctx, metav1.ListOptions{})
-	if err != nil {
+	replicaSets := &appsv1.ReplicaSetList{}
+	if err := c.dynamicClient.List(ctx, replicaSets, client.InNamespace(c.namespace)); err != nil {
 		return nil, fmt.Errorf("failed to list ReplicaSets: %w", err)
 	}
 	for _, replicaSet := range replicaSets.Items {
@@ -190,11 +190,11 @@ func isJobFinished(job *batchv1.Job) bool {
 }
 
 // deleteOptionsWithUIDPrecondition makes a delete fail with a Conflict error, if the object was replaced by another object with the same name
-func deleteOptionsWithUIDPrecondition(obj metav1.Object) metav1.DeleteOptions {
+func deleteOptionsWithUIDPrecondition(obj metav1.Object) []client.DeleteOption {
 	if uid := obj.GetUID(); len(uid) > 0 {
-		return metav1.DeleteOptions{Preconditions: &metav1.Preconditions{UID: &uid}}
+		return []client.DeleteOption{client.Preconditions(metav1.Preconditions{UID: &uid})}
 	}
-	return metav1.DeleteOptions{}
+	return nil
 }
 
 func ignoreNotFoundOrConflict(err error) error {

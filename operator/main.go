@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	certclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	"github.com/equinor/radix-operator/operator/alert"
 	"github.com/equinor/radix-operator/operator/application"
 	"github.com/equinor/radix-operator/operator/batch"
@@ -69,7 +68,6 @@ type App struct {
 	dynamicCache         cache.Cache
 	dynamicClient        client.Client
 	secretProviderClient secretProviderClient.Interface
-	certClient           certclient.Interface
 	kubeUtil             *kube.Kube
 	kedaClient           kedav2.Interface
 }
@@ -126,7 +124,7 @@ func initializeApp(ctx context.Context, cfg config.Config) (*App, error) {
 	rateLimitConfig := utils.WithKubernetesClientRateLimiter(flowcontrol.NewTokenBucketRateLimiter(app.cfg.Operator.KubeClientRateLimitQPS, app.cfg.Operator.KubeClientRateLimitBurst))
 	warningHandler := utils.WithKubernetesWarningHandler(utils.ZerologWarningHandlerAdapter(log.Warn))
 	app.dynamicCache, app.dynamicClient = initializeClient(ctx, rateLimitConfig, warningHandler)
-	app.client, app.radixClient, app.kedaClient, app.secretProviderClient, app.certClient, _ = utils.GetKubernetesClient(rateLimitConfig, warningHandler)
+	app.client, app.radixClient, app.kedaClient, app.secretProviderClient, _, _ = utils.GetKubernetesClient(rateLimitConfig, warningHandler)
 	app.eventRecorder, err = event.NewRecorder("Radix controller", app.client.CoreV1().Events(""))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create event recorder: %w", err)
@@ -324,12 +322,7 @@ func (a *App) createDNSAliasesController(ctx context.Context) *common.Controller
 
 func (a *App) createDeploymentController(ctx context.Context) *common.Controller {
 	handler := deployment.NewHandler(
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil,
-		a.kubeUtil.RadixClient(),
-		a.kedaClient,
 		a.dynamicClient,
-		a.certClient,
 		a.eventRecorder,
 		a.cfg,
 	)
@@ -368,9 +361,7 @@ func (a *App) createAlertController(ctx context.Context) *common.Controller {
 
 func (a *App) createBatchController(ctx context.Context) *common.Controller {
 	handler := batch.NewHandler(
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil,
-		a.kubeUtil.RadixClient(),
+		a.dynamicClient,
 		a.eventRecorder,
 		a.cfg,
 	)

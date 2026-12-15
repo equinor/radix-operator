@@ -333,3 +333,25 @@ func ForBlobCSIAzurePersistentVolumeClaim(appName, componentName string, radixVo
 		kube.RadixVolumeMountNameLabel: radixVolumeMount.Name,
 	}
 }
+
+// ForEnvVarsConfigMap returns labels identifying an environment variables ConfigMap
+func ForEnvVarsConfigMap() kubelabels.Set {
+	return kubelabels.Set{
+		kube.RadixConfigMapTypeLabel: string(kube.EnvVarsConfigMap),
+	}
+}
+
+// ForEnvVarsMetadataConfigMap returns labels identifying an environment variables metadata ConfigMap
+func ForEnvVarsMetadataConfigMap() kubelabels.Set {
+	return kubelabels.Set{
+		kube.RadixConfigMapTypeLabel: string(kube.EnvVarsMetadataConfigMap),
+	}
+}
+
+// ForBlobFuse2VolumeMountSecret returns labels matching BlobFuse2 volume mount credentials secrets for a component
+func ForBlobFuse2VolumeMountSecret(componentName string) kubelabels.Set {
+	return kubelabels.Set{
+		kube.RadixComponentLabel: componentName,
+		kube.RadixMountTypeLabel: string(radixv1.MountTypeBlobFuse2Fuse2CsiAzure),
+	}
+}

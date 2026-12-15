@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -16,12 +17,15 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/equality"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // GetEnvironmentVariablesForRadixOperator Provides RADIX_* environment variables for Radix operator.
 // It requires service account having access to config map in default namespace.
-func GetEnvironmentVariablesForRadixOperator(ctx context.Context, kubeutil *kube.Kube, cfg config.Config, appName string, radixDeployment *v1.RadixDeployment, deployComponent v1.RadixCommonDeployComponent) ([]corev1.EnvVar, error) {
-	envVarsConfigMap, _, err := kubeutil.GetOrCreateEnvVarsConfigMapAndMetadataMap(ctx, radixDeployment.GetNamespace(), appName, deployComponent.GetName())
+func GetEnvironmentVariablesForRadixOperator(ctx context.Context, dynamicClient client.Client, cfg config.Config, appName string, radixDeployment *v1.RadixDeployment, deployComponent v1.RadixCommonDeployComponent) ([]corev1.EnvVar, error) {
+	envVarsConfigMap, _, err := getOrCreateEnvVarsConfigMapAndMetadataMap(ctx, dynamicClient, radixDeployment.GetNamespace(), appName, deployComponent.GetName())
 	if err != nil {
 		return nil, err
 	}
@@ -157,8 +161,52 @@ func getPortNumbersAndNamesString(ports []v1.ComponentPort) (string, string) {
 	return portNumbers.String(), portNames.String()
 }
 
+func getOrCreateEnvVarsConfigMapAndMetadataMap(ctx context.Context, dynamicClient client.Client, namespace, appName, componentName string) (*corev1.ConfigMap, *corev1.ConfigMap, error) {
+	envVarConfigMap, err := getOrCreateEnvVarsConfigMap(ctx, dynamicClient, namespace, appName, kube.BuildRadixConfigEnvVarsConfigMap(appName, componentName))
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create config-map for environment variables metadata: %w", err)
+	}
+	if envVarConfigMap.Data == nil {
+		envVarConfigMap.Data = make(map[string]string)
+	}
+	envVarMetadataConfigMap, err := getOrCreateEnvVarsConfigMap(ctx, dynamicClient, namespace, appName, kube.BuildRadixConfigEnvVarsMetadataConfigMap(appName, componentName))
+	if err != nil {
+		return nil, nil, fmt.Errorf("failed to create config-map for environment variables metadata: %w", err)
+	}
+	if envVarMetadataConfigMap.Data == nil {
+		envVarMetadataConfigMap.Data = make(map[string]string)
+	}
+	return envVarConfigMap, envVarMetadataConfigMap, nil
+}
+
+func getOrCreateEnvVarsConfigMap(ctx context.Context, dynamicClient client.Client, namespace, appName string, defaultConfigMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
+	cm := &corev1.ConfigMap{}
+	err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: defaultConfigMap.Name}, cm)
+	if err != nil && !k8serrors.IsNotFound(err) {
+		return nil, err
+	}
+	if err == nil {
+		if appNameLabel, ok := cm.Labels[kube.RadixAppLabel]; ok && !strings.EqualFold(appNameLabel, appName) {
+			desired := cm.DeepCopy()
+			desired.Labels[kube.RadixAppLabel] = appName
+			if err := dynamicClient.Update(ctx, desired); err != nil {
+				return nil, err
+			}
+			return desired, nil
+		}
+		return cm, nil
+	}
+
+	defaultConfigMap.Namespace = namespace
+	if err := dynamicClient.Create(ctx, defaultConfigMap); err != nil {
+		return nil, err
+	}
+	log.Ctx(ctx).Info().Msgf("Created config map %s/%s", defaultConfigMap.Namespace, defaultConfigMap.Name)
+	return defaultConfigMap, nil
+}
+
 func (deploy *Deployment) createOrUpdateEnvironmentVariableConfigMaps(ctx context.Context, deployComponent v1.RadixCommonDeployComponent) error {
-	currentEnvVarsConfigMap, envVarsMetadataConfigMap, err := deploy.kubeutil.GetOrCreateEnvVarsConfigMapAndMetadataMap(ctx, deploy.radixDeployment.GetNamespace(), deploy.radixDeployment.Spec.AppName, deployComponent.GetName()) //nolint:staticcheck
+	currentEnvVarsConfigMap, envVarsMetadataConfigMap, err := getOrCreateEnvVarsConfigMapAndMetadataMap(ctx, deploy.dynamicClient, deploy.radixDeployment.GetNamespace(), deploy.radixDeployment.Spec.AppName, deployComponent.GetName()) //nolint:staticcheck
 	if err != nil {
 		return err
 	}
@@ -170,11 +218,22 @@ func (deploy *Deployment) createOrUpdateEnvironmentVariableConfigMaps(ctx contex
 
 	buildEnvVarsFromRadixConfig(ctx, deployComponent.GetEnvironmentVariables(), desiredEnvVarsConfigMap, envVarsMetadataMap)
 
-	err = deploy.kubeutil.ApplyConfigMap(ctx, deploy.radixDeployment.Namespace, currentEnvVarsConfigMap, desiredEnvVarsConfigMap)
-	if err != nil {
+	if !equality.Semantic.DeepEqual(currentEnvVarsConfigMap, desiredEnvVarsConfigMap) {
+		if err := deploy.dynamicClient.Update(ctx, desiredEnvVarsConfigMap); err != nil {
+			return err
+		}
+	}
+
+	desiredMetadataConfigMap := envVarsMetadataConfigMap.DeepCopy()
+	if err := kube.SetEnvVarsMetadataMapToConfigMap(desiredMetadataConfigMap, envVarsMetadataMap); err != nil {
 		return err
 	}
-	return deploy.kubeutil.ApplyEnvVarsMetadataConfigMap(ctx, deploy.radixDeployment.Namespace, envVarsMetadataConfigMap, envVarsMetadataMap)
+	if !equality.Semantic.DeepEqual(envVarsMetadataConfigMap, desiredMetadataConfigMap) {
+		if err := deploy.dynamicClient.Update(ctx, desiredMetadataConfigMap); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func buildEnvVarsFromRadixConfig(ctx context.Context, radixConfigEnvVars v1.EnvVarsMap, envVarConfigMap *corev1.ConfigMap, envVarMetadataMap map[string]kube.EnvVarMetadata) {

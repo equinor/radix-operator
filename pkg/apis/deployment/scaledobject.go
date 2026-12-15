@@ -14,8 +14,9 @@ import (
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 func (deploy *Deployment) createOrUpdateScaledObject(ctx context.Context, deployComponent radixv1.RadixCommonDeployComponent) error {
@@ -39,21 +40,66 @@ func (deploy *Deployment) createOrUpdateScaledObject(ctx context.Context, deploy
 	}
 
 	auths := deploy.getTriggerAuths(componentName, horizontalScaling)
-	for _, auth := range auths {
-		if err := deploy.kubeutil.ApplyTriggerAuthentication(ctx, namespace, auth); err != nil {
+	for _, desiredAuth := range auths {
+		auth := &kedav1.TriggerAuthentication{
+			Name:      desiredAuth.Name,
+			Namespace: namespace,
+		}
+		op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, auth, func() error {
+			auth.Labels = desiredAuth.Labels
+			auth.Spec = desiredAuth.Spec
+			auth.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+			return controllerutil.SetControllerReference(deploy.radixDeployment, auth, deploy.dynamicClient.Scheme())
+		})
+		if err != nil {
 			return err
+		}
+		if op != controllerutil.OperationResultNone {
+			log.Ctx(ctx).Info().Str("namespace", auth.Namespace).Str("triggerauthentication", auth.Name).Str("op", string(op)).Msg("reconcile TriggerAuthentication")
 		}
 	}
 
-	scaler := deploy.getScalerConfig(componentName, horizontalScaling)
-	return deploy.kubeutil.ApplyScaledObject(ctx, namespace, scaler)
+	scaler := &kedav1.ScaledObject{
+		Name:      componentName,
+		Namespace: namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, scaler, func() error {
+		scaler.Labels = map[string]string{
+			kube.RadixAppLabel:       deploy.radixDeployment.Spec.AppName, //nolint:staticcheck
+			kube.RadixComponentLabel: componentName,
+		}
+		scaler.Spec = kedav1.ScaledObjectSpec{
+			MinReplicaCount: horizontalScaling.MinReplicas,
+			MaxReplicaCount: new(horizontalScaling.MaxReplicas),
+			PollingInterval: horizontalScaling.PollingInterval,
+			CooldownPeriod:  horizontalScaling.CooldownPeriod,
+			Advanced:        &kedav1.AdvancedConfig{RestoreToOriginalReplicaCount: false},
+			ScaleTargetRef: &kedav1.ScaleTarget{
+				Kind:       "Deployment",
+				Name:       componentName,
+				APIVersion: appsv1.SchemeGroupVersion.Identifier(),
+			},
+			Triggers: getScalingTriggers(componentName, horizontalScaling),
+		}
+		scaler.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(deploy.radixDeployment, scaler, deploy.dynamicClient.Scheme())
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", scaler.Namespace).Str("scaledobject", scaler.Name).Str("op", string(op)).Msg("reconcile ScaledObject")
+	}
+	return nil
 }
 
 func (deploy *Deployment) garbageCollectDeprecatedHPAs(ctx context.Context) error {
 	namespace := deploy.radixDeployment.GetNamespace()
-	hpas, err := deploy.kubeclient.AutoscalingV2().HorizontalPodAutoscalers(namespace).List(ctx, metav1.ListOptions{LabelSelector: labels.ForApplicationName(deploy.registration.Name).String()})
-
-	if err != nil {
+	hpas := &autoscalingv2.HorizontalPodAutoscalerList{}
+	if err := deploy.dynamicClient.List(ctx, hpas,
+		client.InNamespace(namespace),
+		client.MatchingLabels(labels.ForApplicationName(deploy.registration.Name)),
+	); err != nil {
 		return err
 	}
 
@@ -66,7 +112,7 @@ func (deploy *Deployment) garbageCollectDeprecatedHPAs(ctx context.Context) erro
 			continue
 		}
 
-		if err = deploy.kubeclient.AutoscalingV2().HorizontalPodAutoscalers(namespace).Delete(ctx, hpa.Name, metav1.DeleteOptions{}); err != nil && errors.IsNotFound(err) {
+		if err := deploy.dynamicClient.Delete(ctx, &hpa); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -76,20 +122,19 @@ func (deploy *Deployment) garbageCollectDeprecatedHPAs(ctx context.Context) erro
 
 func (deploy *Deployment) garbageCollectScalersNoLongerInSpec(ctx context.Context) error {
 	namespace := deploy.radixDeployment.GetNamespace()
-	scalers, err := deploy.kubeutil.ListScaledObject(ctx, namespace)
-
-	if err != nil {
+	scalers := &kedav1.ScaledObjectList{}
+	if err := deploy.dynamicClient.List(ctx, scalers, client.InNamespace(namespace)); err != nil {
 		return err
 	}
 
-	for _, scaler := range scalers {
-		componentName, ok := RadixComponentNameFromComponentLabel(scaler)
+	for _, scaler := range scalers.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&scaler)
 		if !ok {
 			continue
 		}
 
 		if !componentName.ExistInDeploymentSpecComponentList(deploy.radixDeployment) {
-			if err = deploy.kubeutil.DeleteScaledObject(ctx, scaler); err != nil {
+			if err := deploy.dynamicClient.Delete(ctx, &scaler); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -104,13 +149,16 @@ func (deploy *Deployment) garbageCollectTriggerAuthsNoLongerInSpec(ctx context.C
 	for _, component := range deploy.radixDeployment.Spec.Components {
 		horizontalScaling := component.HorizontalScaling.NormalizeConfig()
 		targetAuths := deploy.getTriggerAuths(component.Name, horizontalScaling)
-		currentAuths, err := deploy.kubeutil.ListTriggerAuthenticationsWithSelector(ctx, namespace, labels.ForComponentName(component.Name).String())
-		if err != nil {
+		currentAuths := &kedav1.TriggerAuthenticationList{}
+		if err := deploy.dynamicClient.List(ctx, currentAuths,
+			client.InNamespace(namespace),
+			client.MatchingLabels(labels.ForComponentName(component.Name)),
+		); err != nil {
 			return err
 		}
 
-		for _, currentAuth := range currentAuths {
-			_, ok := RadixComponentNameFromComponentLabel(currentAuth)
+		for _, currentAuth := range currentAuths.Items {
+			_, ok := RadixComponentNameFromComponentLabel(&currentAuth)
 			if !ok {
 				continue
 			}
@@ -120,7 +168,7 @@ func (deploy *Deployment) garbageCollectTriggerAuthsNoLongerInSpec(ctx context.C
 			})
 
 			if !found {
-				if err = deploy.kubeutil.DeleteTriggerAuthentication(ctx, currentAuth); err != nil {
+				if err := deploy.dynamicClient.Delete(ctx, &currentAuth); client.IgnoreNotFound(err) != nil {
 					return err
 				}
 			}
@@ -128,39 +176,6 @@ func (deploy *Deployment) garbageCollectTriggerAuthsNoLongerInSpec(ctx context.C
 	}
 
 	return nil
-}
-
-func (deploy *Deployment) getScalerConfig(componentName string, config *radixv1.RadixHorizontalScaling) *kedav1.ScaledObject {
-	appName := deploy.radixDeployment.Spec.AppName //nolint:staticcheck
-	ownerReference := []metav1.OwnerReference{
-		getOwnerReferenceOfDeployment(deploy.radixDeployment),
-	}
-
-	triggers := getScalingTriggers(componentName, config)
-
-	scaler := &kedav1.ScaledObject{
-		Name: componentName,
-		Labels: map[string]string{
-			kube.RadixAppLabel:       appName,
-			kube.RadixComponentLabel: componentName,
-		},
-		OwnerReferences: ownerReference,
-		Spec: kedav1.ScaledObjectSpec{
-			MinReplicaCount: config.MinReplicas,
-			MaxReplicaCount: new(config.MaxReplicas),
-			PollingInterval: config.PollingInterval,
-			CooldownPeriod:  config.CooldownPeriod,
-			Advanced:        &kedav1.AdvancedConfig{RestoreToOriginalReplicaCount: false},
-			ScaleTargetRef: &kedav1.ScaleTarget{
-				Kind:       "Deployment",
-				Name:       componentName,
-				APIVersion: appsv1.SchemeGroupVersion.Identifier(),
-			},
-			Triggers: triggers,
-		},
-	}
-
-	return scaler
 }
 
 func getScalingTriggers(componentName string, config *radixv1.RadixHorizontalScaling) []kedav1.ScaleTriggers {
@@ -377,13 +392,18 @@ func (deploy *Deployment) getTriggerAuthentication(componentName, triggerName st
 func (deploy *Deployment) deleteScaledObjectIfExists(ctx context.Context, componentName string) error {
 	namespace := deploy.radixDeployment.GetNamespace()
 
-	scalers, err := deploy.kubeutil.ListScaledObjectWithSelector(ctx, namespace, labels.ForComponentName(componentName).String())
-	if err != nil {
+	scalers := &kedav1.ScaledObjectList{}
+	if err := deploy.dynamicClient.List(ctx, scalers,
+		client.InNamespace(namespace),
+		client.MatchingLabels(labels.ForComponentName(componentName)),
+	); err != nil {
 		return fmt.Errorf("failed to list ScaledObject: %w", err)
 	}
 
-	if err = deploy.kubeutil.DeleteScaledObject(ctx, scalers...); err != nil && errors.IsNotFound(err) {
-		return fmt.Errorf("failed to delete existing ScaledObject: %w", err)
+	for _, scaler := range scalers.Items {
+		if err := deploy.dynamicClient.Delete(ctx, &scaler); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("failed to delete existing ScaledObject: %w", err)
+		}
 	}
 	return nil
 }
@@ -391,13 +411,18 @@ func (deploy *Deployment) deleteScaledObjectIfExists(ctx context.Context, compon
 func (deploy *Deployment) deleteTargetAuthenticationIfExists(ctx context.Context, componentName string) error {
 	namespace := deploy.radixDeployment.GetNamespace()
 
-	auths, err := deploy.kubeutil.ListTriggerAuthenticationsWithSelector(ctx, namespace, labels.ForComponentName(componentName).String())
-	if err != nil {
+	auths := &kedav1.TriggerAuthenticationList{}
+	if err := deploy.dynamicClient.List(ctx, auths,
+		client.InNamespace(namespace),
+		client.MatchingLabels(labels.ForComponentName(componentName)),
+	); err != nil {
 		return fmt.Errorf("failed to list TargetAuthentication: %w", err)
 	}
 
-	if err = deploy.kubeutil.DeleteTriggerAuthentication(ctx, auths...); err != nil && errors.IsNotFound(err) {
-		return fmt.Errorf("failed to delete existing TargetAuthentication: %w", err)
+	for _, auth := range auths.Items {
+		if err := deploy.dynamicClient.Delete(ctx, &auth); client.IgnoreNotFound(err) != nil {
+			return fmt.Errorf("failed to delete existing TargetAuthentication: %w", err)
+		}
 	}
 
 	return nil

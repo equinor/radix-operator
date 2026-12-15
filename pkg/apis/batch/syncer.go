@@ -6,17 +6,16 @@ import (
 
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
-	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/clock"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/equinor/radix-operator/pkg/apis/volumemount"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	"github.com/rs/zerolog/log"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/client-go/kubernetes"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -37,12 +36,10 @@ func WithClock(clock clock.Clock) SyncerOption {
 	}
 }
 
-// NewSyncer Constructor os RadixBatches Syncer
-func NewSyncer(kubeclient kubernetes.Interface, kubeUtil *kube.Kube, radixClient radixclient.Interface, registration *radixv1.RadixRegistration, radixBatch *radixv1.RadixBatch, config config.Config, options ...SyncerOption) Syncer {
+// NewSyncer Constructor of RadixBatches Syncer
+func NewSyncer(dynamicClient client.Client, registration *radixv1.RadixRegistration, radixBatch *radixv1.RadixBatch, config config.Config, options ...SyncerOption) Syncer {
 	syncer := &syncer{
-		kubeClient:    kubeclient,
-		kubeUtil:      kubeUtil,
-		radixClient:   radixClient,
+		dynamicClient: dynamicClient,
 		radixBatch:    radixBatch,
 		registration:  registration,
 		cfg:           config,
@@ -58,9 +55,7 @@ func NewSyncer(kubeclient kubernetes.Interface, kubeUtil *kube.Kube, radixClient
 }
 
 type syncer struct {
-	kubeClient    kubernetes.Interface
-	kubeUtil      *kube.Kube
-	radixClient   radixclient.Interface
+	dynamicClient client.Client
 	radixBatch    *radixv1.RadixBatch
 	registration  *radixv1.RadixRegistration
 	cfg           config.Config
@@ -86,14 +81,16 @@ func (s *syncer) reconcile(ctx context.Context) error {
 		return err
 	}
 
-	namespace := s.radixBatch.GetNamespace()
-	existingJobs, err := s.kubeUtil.ListJobsWithSelector(ctx, namespace, s.batchIdentifierLabel().String())
+	existingJobs, err := s.listBatchJobs(ctx)
 	if err != nil {
 		return err
 	}
 
-	existingServices, err := s.kubeUtil.ListServicesWithSelector(ctx, namespace, s.batchIdentifierLabel().String())
-	if err != nil {
+	existingServices := &corev1.ServiceList{}
+	if err := s.dynamicClient.List(ctx, existingServices,
+		client.InNamespace(s.radixBatch.GetNamespace()),
+		client.MatchingLabels(s.batchIdentifierLabel()),
+	); err != nil {
 		return err
 	}
 
@@ -105,12 +102,12 @@ func (s *syncer) reconcile(ctx context.Context) error {
 	volumesEnsured := false
 
 	for i, batchJob := range s.radixBatch.Spec.Jobs {
-		if err := s.reconcileService(ctx, &batchJob, rd, jobComponent, existingServices); err != nil {
+		if err := s.reconcileService(ctx, &batchJob, rd, jobComponent, existingServices.Items); err != nil {
 			return fmt.Errorf("batchjob %s: failed to reconcile service: %w", batchJob.Name, err)
 		}
 
 		if !volumesEnsured && s.kubeJobMustBeCreated(&batchJob, existingJobs) {
-			if volumes, volumeMounts, err = volumemount.EnsureComponentVolumes(ctx, s.kubeUtil, s.registration.Name, rd, jobComponent); err != nil {
+			if volumes, volumeMounts, err = volumemount.EnsureComponentVolumes(ctx, s.dynamicClient, s.registration.Name, rd, jobComponent); err != nil {
 				return fmt.Errorf("batchjob %s: failed to ensure volumes: %w", batchJob.Name, err)
 			}
 			volumesEnsured = true
@@ -128,6 +125,21 @@ func (s *syncer) reconcile(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+func (s *syncer) listBatchJobs(ctx context.Context) ([]*batchv1.Job, error) {
+	jobList := &batchv1.JobList{}
+	if err := s.dynamicClient.List(ctx, jobList,
+		client.InNamespace(s.radixBatch.GetNamespace()),
+		client.MatchingLabels(s.batchIdentifierLabel()),
+	); err != nil {
+		return nil, err
+	}
+	jobs := make([]*batchv1.Job, len(jobList.Items))
+	for i := range jobList.Items {
+		jobs[i] = &jobList.Items[i]
+	}
+	return jobs, nil
 }
 
 func (s *syncer) getRadixDeploymentAndJobComponent(ctx context.Context) (*radixv1.RadixDeployment, *radixv1.RadixDeployJobComponent, error) {
@@ -148,7 +160,15 @@ func (s *syncer) getRadixDeploymentAndJobComponent(ctx context.Context) (*radixv
 }
 
 func (s *syncer) getRadixDeployment(ctx context.Context) (*radixv1.RadixDeployment, error) {
-	return s.kubeUtil.GetRadixDeployment(ctx, s.radixBatch.GetNamespace(), s.radixBatch.Spec.RadixDeploymentJobRef.Name)
+	rd := &radixv1.RadixDeployment{}
+	err := s.dynamicClient.Get(ctx, client.ObjectKey{
+		Namespace: s.radixBatch.GetNamespace(),
+		Name:      s.radixBatch.Spec.RadixDeploymentJobRef.Name,
+	}, rd)
+	if err != nil {
+		return nil, err
+	}
+	return rd, nil
 }
 
 func (s *syncer) batchIdentifierLabel() labels.Set {

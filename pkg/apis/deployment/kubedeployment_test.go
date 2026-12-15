@@ -4,54 +4,26 @@ import (
 	"testing"
 	"time"
 
-	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
-	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/test"
-	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
-	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
 )
 
 type kubeDeploymentTestEnv struct {
-	kubeClient    *kubefake.Clientset
-	radixClient   *radixfake.Clientset
-	kedaClient    *kedafake.Clientset
 	dynamicClient client.Client
-	certClient    *certfake.Clientset
-	kubeUtil      *kube.Kube
 	seq           int
 }
 
 func newKubeDeploymentTestEnv(t *testing.T) *kubeDeploymentTestEnv {
 	t.Helper()
-	kubeClient := kubefake.NewSimpleClientset()
-	radixClient := radixfake.NewSimpleClientset() //nolint:staticcheck
-	kedaClient := kedafake.NewSimpleClientset()
-	secretProviderClient := secretproviderfake.NewSimpleClientset()
-	dynamicClient := test.CreateClient()
-	certClient := certfake.NewSimpleClientset()
-	kubeUtil, err := kube.New(kubeClient, radixClient, kedaClient, secretProviderClient)
-	require.NoError(t, err)
-
-	tu := test.NewTestUtils(kubeClient, radixClient, kedaClient, secretProviderClient)
-	require.NoError(t, tu.CreateClusterPrerequisites())
-
 	return &kubeDeploymentTestEnv{
-		kubeClient:    kubeClient,
-		radixClient:   radixClient,
-		kedaClient:    kedaClient,
-		dynamicClient: dynamicClient,
-		certClient:    certClient,
-		kubeUtil:      kubeUtil,
+		dynamicClient: test.CreateClient(),
 	}
 }
 
@@ -59,20 +31,17 @@ func (e *kubeDeploymentTestEnv) sync(t *testing.T, rr *v1.RadixRegistration, rd 
 	t.Helper()
 	ctx := t.Context()
 
-	if _, err := e.kubeClient.CoreV1().Namespaces().Get(ctx, rd.Namespace, metav1.GetOptions{}); k8serrors.IsNotFound(err) {
-		_, err = e.kubeClient.CoreV1().Namespaces().Create(ctx, &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: rd.Namespace}}, metav1.CreateOptions{})
-		require.NoError(t, err)
-	} else {
-		require.NoError(t, err)
-	}
+	ns := &corev1.Namespace{Name: rd.Namespace}
+	require.NoError(t, client.IgnoreAlreadyExists(e.dynamicClient.Create(ctx, ns)))
 
-	if _, err := e.radixClient.RadixV1().RadixRegistrations().Get(ctx, rr.Name, metav1.GetOptions{}); k8serrors.IsNotFound(err) {
-		_, err = e.radixClient.RadixV1().RadixRegistrations().Create(ctx, rr.DeepCopy(), metav1.CreateOptions{})
-		require.NoError(t, err)
+	existingRR := &v1.RadixRegistration{}
+	if err := e.dynamicClient.Get(ctx, client.ObjectKeyFromObject(rr), existingRR); k8serrors.IsNotFound(err) {
+		require.NoError(t, e.dynamicClient.Create(ctx, rr.DeepCopy()))
 	} else {
 		require.NoError(t, err)
-		_, err = e.radixClient.RadixV1().RadixRegistrations().Update(ctx, rr.DeepCopy(), metav1.UpdateOptions{})
-		require.NoError(t, err)
+		updated := rr.DeepCopy()
+		updated.ResourceVersion = existingRR.ResourceVersion
+		require.NoError(t, e.dynamicClient.Update(ctx, updated))
 	}
 
 	e.seq++
@@ -80,16 +49,16 @@ func (e *kubeDeploymentTestEnv) sync(t *testing.T, rr *v1.RadixRegistration, rd 
 	if rdCopy.CreationTimestamp.IsZero() {
 		rdCopy.CreationTimestamp = metav1.NewTime(time.Now().UTC().Add(time.Duration(e.seq) * time.Second))
 	}
-	if _, err := e.radixClient.RadixV1().RadixDeployments(rdCopy.Namespace).Get(ctx, rdCopy.Name, metav1.GetOptions{}); k8serrors.IsNotFound(err) {
-		_, err = e.radixClient.RadixV1().RadixDeployments(rdCopy.Namespace).Create(ctx, rdCopy, metav1.CreateOptions{})
-		require.NoError(t, err)
+	existingRD := &v1.RadixDeployment{}
+	if err := e.dynamicClient.Get(ctx, client.ObjectKeyFromObject(rdCopy), existingRD); k8serrors.IsNotFound(err) {
+		require.NoError(t, e.dynamicClient.Create(ctx, rdCopy))
 	} else {
 		require.NoError(t, err)
-		_, err = e.radixClient.RadixV1().RadixDeployments(rdCopy.Namespace).Update(ctx, rdCopy, metav1.UpdateOptions{})
-		require.NoError(t, err)
+		rdCopy.ResourceVersion = existingRD.ResourceVersion
+		require.NoError(t, e.dynamicClient.Update(ctx, rdCopy))
 	}
 
-	syncer := NewDeploymentSyncer(e.kubeClient, e.kubeUtil, e.radixClient, e.dynamicClient, e.certClient, rr.DeepCopy(), rdCopy, nil, testConfig)
+	syncer := NewDeploymentSyncer(e.dynamicClient, rr.DeepCopy(), rdCopy, nil, testConfig)
 	require.NoError(t, syncer.OnSync(ctx))
 }
 

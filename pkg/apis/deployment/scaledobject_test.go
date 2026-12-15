@@ -7,17 +7,18 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	"k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func TestScaler_DefaultConfigurationDoesNotHaveMemoryScaling(t *testing.T) {
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := deployment.SetupTest(t)
+	dynamicClient := test.CreateClient()
 	rrBuilder := utils.ARadixRegistration().WithName("someapp")
 	raBuilder := utils.ARadixApplication().
 		WithRadixRegistration(rrBuilder)
@@ -49,12 +50,13 @@ func TestScaler_DefaultConfigurationDoesNotHaveMemoryScaling(t *testing.T) {
 				WithRadixApplication(raBuilder).
 				WithComponents(utils.NewDeployComponentBuilder().WithName("comp1").WithHorizontalScaling(scalerBUilder.Build()))
 
-			rd, err := deployment.ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+			rd, err := deployment.ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 			assert.NoError(t, err)
-			_, err = kubeclient.AutoscalingV2().HorizontalPodAutoscalers(rd.GetNamespace()).Get(context.Background(), rd.Spec.Components[0].GetName(), metav1.GetOptions{})
+			err = dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: rd.GetNamespace(), Name: rd.Spec.Components[0].GetName()}, &autoscalingv2.HorizontalPodAutoscaler{})
 			assert.True(t, errors.IsNotFound(err))
 
-			scaler, err := kedaClient.KedaV1alpha1().ScaledObjects(rd.GetNamespace()).Get(context.Background(), rd.Spec.Components[0].GetName(), metav1.GetOptions{})
+			scaler := &v1alpha1.ScaledObject{}
+			err = dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: rd.GetNamespace(), Name: rd.Spec.Components[0].GetName()}, scaler)
 			require.NoError(t, err)
 
 			var actualCpuTarget, actualMemoryTarget *int
@@ -87,7 +89,7 @@ func TestScaler_DefaultConfigurationDoesNotHaveMemoryScaling(t *testing.T) {
 }
 
 func TestHorizontalAutoscalingConfig(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := deployment.SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyAppName := "anyappname"
 	anyEnvironmentName := "test"
@@ -96,7 +98,7 @@ func TestHorizontalAutoscalingConfig(t *testing.T) {
 	componentThreeName := "componentThreeName"
 
 	// Test
-	_, err := deployment.ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := deployment.ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithComponents(
@@ -122,8 +124,10 @@ func TestHorizontalAutoscalingConfig(t *testing.T) {
 	require.NoError(t, err)
 
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
-	scalers, _ := kedaClient.KedaV1alpha1().ScaledObjects(envNamespace).List(context.Background(), metav1.ListOptions{})
-	authTriggers, _ := kedaClient.KedaV1alpha1().TriggerAuthentications(envNamespace).List(context.Background(), metav1.ListOptions{})
+	scalers := &v1alpha1.ScaledObjectList{}
+	require.NoError(t, dynamicClient.List(context.Background(), scalers, client.InNamespace(envNamespace)))
+	authTriggers := &v1alpha1.TriggerAuthenticationList{}
+	require.NoError(t, dynamicClient.List(context.Background(), authTriggers, client.InNamespace(envNamespace)))
 	require.Equal(t, 2, len(scalers.Items), "Number of horizontal pod autoscalers wasn't as expected")
 	assert.False(t, scaledObjectByNameExists(componentOneName, scalers), "componentOneName horizontal pod autoscaler should not exist")
 	assert.True(t, scaledObjectByNameExists(componentTwoName, scalers), "componentTwoName horizontal pod autoscaler should exist")
@@ -132,7 +136,7 @@ func TestHorizontalAutoscalingConfig(t *testing.T) {
 	require.Len(t, authTriggers.Items, 1, "componentThree requires AuthTrigger for Azure Service Bus")
 
 	// Test - remove HPA from component three
-	_, err = deployment.ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = deployment.ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithComponents(
@@ -156,8 +160,10 @@ func TestHorizontalAutoscalingConfig(t *testing.T) {
 				WithReplicas(new(1))))
 	require.NoError(t, err)
 
-	scalers, _ = kedaClient.KedaV1alpha1().ScaledObjects(envNamespace).List(context.Background(), metav1.ListOptions{})
-	authTriggers, _ = kedaClient.KedaV1alpha1().TriggerAuthentications(envNamespace).List(context.Background(), metav1.ListOptions{})
+	scalers = &v1alpha1.ScaledObjectList{}
+	require.NoError(t, dynamicClient.List(context.Background(), scalers, client.InNamespace(envNamespace)))
+	authTriggers = &v1alpha1.TriggerAuthenticationList{}
+	require.NoError(t, dynamicClient.List(context.Background(), authTriggers, client.InNamespace(envNamespace)))
 	require.Equal(t, 1, len(scalers.Items), "Number of horizontal pod autoscalers wasn't as expected")
 	assert.False(t, scaledObjectByNameExists(componentOneName, scalers), "componentOneName horizontal pod autoscaler should not exist")
 	assert.True(t, scaledObjectByNameExists(componentTwoName, scalers), "componentTwoName horizontal pod autoscaler should exist")
@@ -168,7 +174,7 @@ func TestHorizontalAutoscalingConfig(t *testing.T) {
 }
 
 func TestScalerTriggers(t *testing.T) {
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := deployment.SetupTest(t)
+	dynamicClient := test.CreateClient()
 	componentName := "a-component-name"
 	rrBuilder := utils.ARadixRegistration().WithName("someapp")
 	raBuilder := utils.ARadixApplication().
@@ -425,10 +431,11 @@ func TestScalerTriggers(t *testing.T) {
 							WithCooldownPeriod(5).Build(),
 					))
 
-			rd, err := deployment.ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+			rd, err := deployment.ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 			assert.NoError(t, err)
 
-			scaler, err := kedaClient.KedaV1alpha1().ScaledObjects(rd.GetNamespace()).Get(context.Background(), rd.Spec.Components[0].GetName(), metav1.GetOptions{})
+			scaler := &v1alpha1.ScaledObject{}
+			err = dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: rd.GetNamespace(), Name: rd.Spec.Components[0].GetName()}, scaler)
 			require.NoError(t, err)
 			require.Len(t, scaler.Spec.Triggers, 1, "Expected exactly one trigger in ScaledObject")
 			trigger := scaler.Spec.Triggers[0]
@@ -438,7 +445,8 @@ func TestScalerTriggers(t *testing.T) {
 			if testcase.expecedAuth == nil {
 				assert.Nil(t, testcase.expecedAuth, "Expected authentication spec should be nil for this test case")
 			} else {
-				actualAuth, err := kedaClient.KedaV1alpha1().TriggerAuthentications(rd.GetNamespace()).Get(context.Background(), testcase.expected.AuthenticationRef.Name, metav1.GetOptions{})
+				actualAuth := &v1alpha1.TriggerAuthentication{}
+				err := dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: rd.GetNamespace(), Name: testcase.expected.AuthenticationRef.Name}, actualAuth)
 				require.NoError(t, err)
 
 				assert.Equal(t, *testcase.expecedAuth, actualAuth.Spec, "Trigger authentication spec does not match expected")
@@ -449,7 +457,7 @@ func TestScalerTriggers(t *testing.T) {
 }
 
 func TestScaledObjectSpec(t *testing.T) {
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := deployment.SetupTest(t)
+	dynamicClient := test.CreateClient()
 	componentName := "a-component-name"
 	rrBuilder := utils.ARadixRegistration().WithName("someapp")
 	raBuilder := utils.ARadixApplication().
@@ -468,10 +476,11 @@ func TestScaledObjectSpec(t *testing.T) {
 					WithCooldownPeriod(5).Build(),
 			))
 
-	rd, err := deployment.ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	rd, err := deployment.ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
-	scaler, err := kedaClient.KedaV1alpha1().ScaledObjects(rd.GetNamespace()).Get(context.Background(), rd.Spec.Components[0].GetName(), metav1.GetOptions{})
+	scaler := &v1alpha1.ScaledObject{}
+	err = dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: rd.GetNamespace(), Name: rd.Spec.Components[0].GetName()}, scaler)
 	require.NoError(t, err)
 
 	assert.Equal(t, int32(2), *scaler.Spec.MinReplicaCount)

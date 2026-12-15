@@ -22,7 +22,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
-	appsv1 "k8s.io/api/apps/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	kubefake "k8s.io/client-go/kubernetes/fake"
@@ -219,7 +218,14 @@ func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.In
 		return err
 	}
 
-	deploymentSyncer := deployment.NewDeploymentSyncer(kubeClient, commonTestUtils.GetKubeUtil(), radixClient, dynamicClient, certClient, radixRegistration, rd, nil, config.Config{
+	ctx := context.Background()
+	if err := controllertest.SyncRadixDeploymentToDynamic(ctx, dynamicClient, radixClient, rd.Namespace); err != nil {
+		return err
+	}
+	if err := dynamicClient.Get(ctx, dynamicclient.ObjectKeyFromObject(rd), rd); err != nil {
+		return err
+	}
+	deploymentSyncer := deployment.NewDeploymentSyncer(dynamicClient, radixRegistration, rd, nil, config.Config{
 		Common: config.CommonConfig{
 			ClusterName: clusterName,
 			DNSZone:     "dev.radix.equinor.com",
@@ -231,20 +237,9 @@ func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.In
 		},
 	})
 
-	if err := deploymentSyncer.OnSync(context.Background()); err != nil {
+	if err := deploymentSyncer.OnSync(ctx); err != nil {
 		return err
 	}
 
-	// DeploymentSyncer writes component Deployments to dynamicClient, while envVarsHandler reads via kubeClient.
-	deploys := &appsv1.DeploymentList{}
-	if err := dynamicClient.List(context.Background(), deploys, dynamicclient.InNamespace(rd.Namespace)); err != nil {
-		return err
-	}
-	for i := range deploys.Items {
-		depl := deploys.Items[i].DeepCopy()
-		if _, err := kubeClient.AppsV1().Deployments(rd.Namespace).Create(context.Background(), depl, metav1.CreateOptions{}); err != nil {
-			return err
-		}
-	}
-	return nil
+	return controllertest.MirrorDynamicToStaticClients(ctx, rd.Namespace, dynamicClient, kubeClient, radixClient, nil, nil, nil)
 }

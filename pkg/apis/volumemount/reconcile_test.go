@@ -13,7 +13,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	testutils "github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/google/uuid"
 	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
@@ -24,10 +23,9 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
-	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -48,7 +46,7 @@ func TestReconcileComponentVolumesTestSuite(t *testing.T) {
 
 func (s *reconcileComponentVolumesTestSuite) SetupTest() {
 	s.setupTest()
-	testutils.CreateEnvNamespace(s.kubeClient, ensureTestAppName, ensureTestEnvName)
+	s.createEnvNamespace(ensureTestAppName, ensureTestEnvName)
 }
 
 func (s *reconcileComponentVolumesTestSuite) SetupSubTest() {
@@ -113,18 +111,16 @@ func (s *testSuite) createLegacyPair(rd *radixv1.RadixDeployment, component radi
 	pvc.Spec.VolumeName = pvName
 	pvc.Status.Phase = corev1.ClaimBound
 
-	pv, err = s.kubeClient.CoreV1().PersistentVolumes().Create(context.Background(), pv, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	pvc, err = s.kubeClient.CoreV1().PersistentVolumeClaims(rd.Namespace).Create(context.Background(), pvc, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), pv))
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), pvc))
 	return pv, pvc
 }
 
 func (s *testSuite) listPvAndPvcNames() ([]string, []string) {
-	pvList, err := s.kubeClient.CoreV1().PersistentVolumes().List(context.Background(), metav1.ListOptions{})
-	s.Require().NoError(err)
-	pvcList, err := s.kubeClient.CoreV1().PersistentVolumeClaims("").List(context.Background(), metav1.ListOptions{})
-	s.Require().NoError(err)
+	pvList := &corev1.PersistentVolumeList{}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), pvList))
+	pvcList := &corev1.PersistentVolumeClaimList{}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), pvcList))
 	var pvNames, pvcNames []string
 	for _, pv := range pvList.Items {
 		pvNames = append(pvNames, pv.Name)
@@ -138,12 +134,12 @@ func (s *testSuite) listPvAndPvcNames() ([]string, []string) {
 }
 
 func (s *testSuite) pvcExists(name string) bool {
-	_, err := s.kubeClient.CoreV1().PersistentVolumeClaims(ensureTestNamespace).Get(context.Background(), name, metav1.GetOptions{})
+	_, err := s.getPVC(ensureTestNamespace, name)
 	return err == nil
 }
 
 func (s *testSuite) pvExists(name string) bool {
-	_, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), name, metav1.GetOptions{})
+	_, err := s.getPV(name)
 	return err == nil
 }
 
@@ -177,7 +173,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_LegacyPairIsReusedAndNothingIs
 			_, legacyPvc := s.createLegacyPair(rd, component, vm, "abcde", time.Now())
 			pvsBefore, pvcsBefore := s.listPvAndPvcNames()
 
-			volumes, volumeMounts, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+			volumes, volumeMounts, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 			s.Require().NoError(err)
 
 			volumeName, err := getVolumeMountVolumeName(&vm, component.GetName())
@@ -201,7 +197,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_OldestMatchingClaimIsSelected(
 	_, _ = s.createLegacyPair(rd, component, vm, "bbbbb", now.Add(-1*time.Hour))
 	_, oldestPvc := s.createLegacyPair(rd, component, vm, "aaaab", now.Add(-2*time.Hour))
 
-	volumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
 	s.Equal(oldestPvc.Name, claimNameOf(volumes, volumeName))
 }
@@ -236,10 +232,9 @@ func (s *reconcileComponentVolumesTestSuite) Test_OldestMatchingClaimIsSelectedW
 					PersistentVolumeClaim: &corev1.PersistentVolumeClaimVolumeSource{ClaimName: newerPvc.Name},
 				}}}}},
 			}
-			_, err = s.kubeClient.AppsV1().Deployments(rd.Namespace).Create(context.Background(), deployment, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			s.Require().NoError(s.dynamicClient.Create(context.Background(), deployment))
 
-			volumes, _, err := ReconcileComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, target)
+			volumes, _, err := ReconcileComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, target)
 			s.Require().NoError(err)
 			s.Equal(oldestPvc.Name, claimNameOf(volumes, volumeName), "the claim used by the Deployment must not be preferred")
 			s.True(s.pvcExists(oldestPvc.Name))
@@ -281,14 +276,14 @@ func (s *reconcileComponentVolumesTestSuite) Test_ChangedSpecCreatesNewPair() {
 			changedVolumeName, err := getVolumeMountVolumeName(&changedVm, changedComponent.GetName())
 			s.Require().NoError(err)
 
-			volumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, changedRd, changedComponent)
+			volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, changedRd, changedComponent)
 			s.Require().NoError(err)
 
 			claimName := claimNameOf(volumes, changedVolumeName)
 			s.NotEqual(legacyPvc.Name, claimName)
-			pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(ensureTestNamespace).Get(context.Background(), claimName, metav1.GetOptions{})
+			pvc, err := s.getPVC(ensureTestNamespace, claimName)
 			s.Require().NoError(err)
-			pv, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), pvc.Spec.VolumeName, metav1.GetOptions{})
+			pv, err := s.getPV(pvc.Spec.VolumeName)
 			s.Require().NoError(err)
 			desired, err := buildDesiredVolumeResources(ensureTestAppName, changedRd, changedComponent, changedVm)
 			s.Require().NoError(err)
@@ -296,7 +291,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_ChangedSpecCreatesNewPair() {
 			s.True(s.pvcExists(legacyPvc.Name), "EnsureComponentVolumes must not delete the current PVC")
 			s.True(s.pvExists(legacyPv.Name), "EnsureComponentVolumes must not delete the current PV")
 
-			volumes, _, err = ReconcileComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, changedRd, changedComponent)
+			volumes, _, err = ReconcileComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, changedRd, changedComponent)
 			s.Require().NoError(err)
 			s.Equal(claimName, claimNameOf(volumes, changedVolumeName), "the new pair must be reused")
 			s.False(s.pvcExists(legacyPvc.Name), "ReconcileComponentVolumes must delete the PVC that does not match")
@@ -321,7 +316,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_SettingThatDoesNotChangeSpecRe
 	volumeName, err := getVolumeMountVolumeName(&changedVm, changedComponent.GetName())
 	s.Require().NoError(err)
 
-	volumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, changedRd, changedComponent)
+	volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, changedRd, changedComponent)
 	s.Require().NoError(err)
 	s.Equal(legacyPvc.Name, claimNameOf(volumes, volumeName))
 }
@@ -330,11 +325,11 @@ func (s *reconcileComponentVolumesTestSuite) Test_RepeatedCallsCreateExactlyOneP
 	vm := blobFuse2VolumeMount("vol", "container")
 	rd, component := newEnsureTestRd(vm)
 
-	volumes1, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes1, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
-	volumes2, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes2, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
-	volumes3, _, err := ReconcileComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes3, _, err := ReconcileComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
 	s.Equal(volumes1, volumes2)
 	s.Equal(volumes1, volumes3)
@@ -350,10 +345,9 @@ func (s *reconcileComponentVolumesTestSuite) Test_PairWithStaleClaimRefIsReplace
 	// The PV is still Bound to a deleted PVC with the same name, so the recreated PVC never binds to it
 	stalePv, stalePvc := s.createLegacyPair(rd, component, vm, "abcde", time.Now())
 	stalePv.Spec.ClaimRef.UID = "deleted-pvc-uid"
-	_, err := s.kubeClient.CoreV1().PersistentVolumes().Update(context.Background(), stalePv, metav1.UpdateOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(s.dynamicClient.Update(context.Background(), stalePv))
 
-	volumes, _, err := ReconcileComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes, _, err := ReconcileComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
 
 	volumeName, err := getVolumeMountVolumeName(&vm, component.GetName())
@@ -370,9 +364,9 @@ func (s *reconcileComponentVolumesTestSuite) Test_ClaimRefWithPvcUIDIsNotUpdated
 	rd, component := newEnsureTestRd(vm)
 	legacyPv, _ := s.createLegacyPair(rd, component, vm, "abcde", time.Now())
 
-	_, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	_, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
-	pv, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), legacyPv.Name, metav1.GetOptions{})
+	pv, err := s.getPV(legacyPv.Name)
 	s.Require().NoError(err)
 	s.Equal(legacyPv.Spec.ClaimRef.UID, pv.Spec.ClaimRef.UID)
 	s.Equal(legacyPv.ResourceVersion, pv.ResourceVersion, "PV must not be updated")
@@ -382,11 +376,11 @@ func (s *reconcileComponentVolumesTestSuite) Test_PvcBeingDeletedIsNotReused() {
 	vm := blobFuse2VolumeMount("vol", "container")
 	rd, component := newEnsureTestRd(vm)
 	_, legacyPvc := s.createLegacyPair(rd, component, vm, "abcde", time.Now())
-	legacyPvc.DeletionTimestamp = &metav1.Time{Time: time.Now()}
-	_, err := s.kubeClient.CoreV1().PersistentVolumeClaims(ensureTestNamespace).Update(context.Background(), legacyPvc, metav1.UpdateOptions{})
-	s.Require().NoError(err)
+	legacyPvc.Finalizers = []string{"kubernetes.io/pvc-protection"}
+	s.Require().NoError(s.dynamicClient.Update(context.Background(), legacyPvc))
+	s.Require().NoError(s.dynamicClient.Delete(context.Background(), legacyPvc))
 
-	volumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
 	volumeName, err := getVolumeMountVolumeName(&vm, component.GetName())
 	s.Require().NoError(err)
@@ -403,7 +397,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_VolumesAndMountsAreConsistentA
 	}
 	rd, component := newEnsureTestRd(vms...)
 
-	volumes, volumeMounts, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes, volumeMounts, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
 	s.Require().Len(volumes, 3)
 	s.Require().Len(volumeMounts, 3)
@@ -437,7 +431,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_PairsAreNotSharedBetweenCompon
 
 			otherRd, otherComponent := newEnsureTestRd(test.vm)
 			otherComponent.Name = test.componentName
-			volumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, otherRd, otherComponent)
+			volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, otherRd, otherComponent)
 			s.Require().NoError(err)
 			volumeName, err := getVolumeMountVolumeName(&test.vm, otherComponent.GetName())
 			s.Require().NoError(err)
@@ -465,10 +459,9 @@ func (s *reconcileComponentVolumesTestSuite) Test_ReconcileKeepsSelectedPairAndD
 	releasedPv.ObjectMeta = metav1.ObjectMeta{Name: "pv-released", Labels: keptPv.Labels}
 	releasedPv.Spec.ClaimRef.Name = "deleted-pvc"
 	releasedPv.Status.Phase = corev1.VolumeReleased
-	_, err := s.kubeClient.CoreV1().PersistentVolumes().Create(context.Background(), releasedPv, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), releasedPv))
 
-	volumes, _, err := ReconcileComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	volumes, _, err := ReconcileComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, component)
 	s.Require().NoError(err)
 
 	volumeName, err := getVolumeMountVolumeName(&vm, component.GetName())
@@ -490,11 +483,16 @@ func (s *reconcileComponentVolumesTestSuite) Test_ReconcileDeletesNothingWhenEns
 	rd, component := newEnsureTestRd(oldSpecVm)
 	oldSpecPv, oldSpecPvc := s.createLegacyPair(rd, component, oldSpecVm, "abcde", time.Now())
 	component.VolumeMounts = []radixv1.RadixVolumeMount{blobFuse2VolumeMount("vol", "newcontainer")}
-	s.kubeClient.(*fake.Clientset).PrependReactor("create", "persistentvolumeclaims", func(k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("any create error")
+	failingClient := interceptor.NewClient(s.dynamicClient.(client.WithWatch), interceptor.Funcs{
+		Create: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.CreateOption) error {
+			if _, ok := obj.(*corev1.PersistentVolumeClaim); ok {
+				return errors.New("any create error")
+			}
+			return c.Create(ctx, obj, opts...)
+		},
 	})
 
-	_, _, err := ReconcileComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, component)
+	_, _, err := ReconcileComponentVolumes(context.Background(), failingClient, ensureTestAppName, rd, component)
 	s.Require().Error(err)
 	s.True(s.pvcExists(oldSpecPvc.Name))
 	s.True(s.pvExists(oldSpecPv.Name))
@@ -511,8 +509,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_GarbageCollectVolumesNoLongerI
 	removedReleasedPv := removedPv.DeepCopy()
 	removedReleasedPv.ObjectMeta = metav1.ObjectMeta{Name: "pv-removed-released", Labels: removedPv.Labels}
 	removedReleasedPv.Status.Phase = corev1.VolumeReleased
-	_, err := s.kubeClient.CoreV1().PersistentVolumes().Create(context.Background(), removedReleasedPv, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), removedReleasedPv))
 
 	untouchedPvcs := []*corev1.PersistentVolumeClaim{
 		{Name: "no-labels", Namespace: ensureTestNamespace},
@@ -521,8 +518,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_GarbageCollectVolumesNoLongerI
 		{Name: "other-namespace", Namespace: "other-ns", Labels: map[string]string{kube.RadixAppLabel: ensureTestAppName, kube.RadixComponentLabel: "removedcomp", kube.RadixVolumeMountNameLabel: "vol"}},
 	}
 	for _, pvc := range untouchedPvcs {
-		_, err := s.kubeClient.CoreV1().PersistentVolumeClaims(pvc.Namespace).Create(context.Background(), pvc, metav1.CreateOptions{})
-		s.Require().NoError(err)
+		s.Require().NoError(s.dynamicClient.Create(context.Background(), pvc))
 	}
 	untouchedPvs := []*corev1.PersistentVolume{
 		{Name: "pv-no-labels"},
@@ -530,11 +526,10 @@ func (s *reconcileComponentVolumesTestSuite) Test_GarbageCollectVolumesNoLongerI
 		{Name: "pv-other-app", Labels: map[string]string{kube.RadixAppLabel: "otherapp", kube.RadixNamespace: ensureTestNamespace, kube.RadixComponentLabel: "removedcomp", kube.RadixVolumeMountNameLabel: "vol"}},
 	}
 	for _, pv := range untouchedPvs {
-		_, err := s.kubeClient.CoreV1().PersistentVolumes().Create(context.Background(), pv, metav1.CreateOptions{})
-		s.Require().NoError(err)
+		s.Require().NoError(s.dynamicClient.Create(context.Background(), pv))
 	}
 
-	s.Require().NoError(GarbageCollectVolumesNoLongerInSpec(context.Background(), s.kubeClient, ensureTestAppName, rd))
+	s.Require().NoError(GarbageCollectVolumesNoLongerInSpec(context.Background(), s.dynamicClient, ensureTestAppName, rd))
 
 	s.True(s.pvcExists(componentPvc.Name))
 	s.True(s.pvExists(componentPv.Name))
@@ -544,7 +539,7 @@ func (s *reconcileComponentVolumesTestSuite) Test_GarbageCollectVolumesNoLongerI
 	s.False(s.pvExists(removedPv.Name))
 	s.False(s.pvExists(removedReleasedPv.Name))
 	for _, pvc := range untouchedPvcs {
-		_, err := s.kubeClient.CoreV1().PersistentVolumeClaims(pvc.Namespace).Get(context.Background(), pvc.Name, metav1.GetOptions{})
+		_, err := s.getPVC(pvc.Namespace, pvc.Name)
 		s.NoError(err, "PVC %s/%s must not be deleted", pvc.Namespace, pvc.Name)
 	}
 	for _, pv := range untouchedPvs {
@@ -566,16 +561,14 @@ func (s *reconcileComponentVolumesTestSuite) Test_PairUsedByWorkloadIsKept() {
 			Spec:   batchv1.JobSpec{Template: podSpecWithClaim(claimName)},
 			Status: batchv1.JobStatus{Conditions: conditions},
 		}
-		_, err := s.kubeClient.BatchV1().Jobs(namespace).Create(context.Background(), job, metav1.CreateOptions{})
-		return err
+		return s.dynamicClient.Create(context.Background(), job)
 	}
 	createReplicaSet := func(namespace, claimName string, replicas *int32) error {
 		replicaSet := &appsv1.ReplicaSet{
 			Name: "anycomp-12345", Namespace: namespace,
 			Spec: appsv1.ReplicaSetSpec{Replicas: replicas, Template: podSpecWithClaim(claimName)},
 		}
-		_, err := s.kubeClient.AppsV1().ReplicaSets(namespace).Create(context.Background(), replicaSet, metav1.CreateOptions{})
-		return err
+		return s.dynamicClient.Create(context.Background(), replicaSet)
 	}
 	workloads := map[string]struct {
 		create     func(namespace, claimName string) error
@@ -594,12 +587,12 @@ func (s *reconcileComponentVolumesTestSuite) Test_PairUsedByWorkloadIsKept() {
 	}
 	collectors := map[string]func(rd *radixv1.RadixDeployment) error{
 		"ReconcileComponentVolumes with changed job spec": func(rd *radixv1.RadixDeployment) error {
-			_, _, err := ReconcileComponentVolumes(context.Background(), s.kubeUtil, ensureTestAppName, rd, &rd.Spec.Jobs[0])
+			_, _, err := ReconcileComponentVolumes(context.Background(), s.dynamicClient, ensureTestAppName, rd, &rd.Spec.Jobs[0])
 			return err
 		},
 		"GarbageCollectVolumesNoLongerInSpec with removed job": func(rd *radixv1.RadixDeployment) error {
 			rd.Spec.Jobs = nil
-			return GarbageCollectVolumesNoLongerInSpec(context.Background(), s.kubeClient, ensureTestAppName, rd)
+			return GarbageCollectVolumesNoLongerInSpec(context.Background(), s.dynamicClient, ensureTestAppName, rd)
 		},
 	}
 	for collectorName, collect := range collectors {

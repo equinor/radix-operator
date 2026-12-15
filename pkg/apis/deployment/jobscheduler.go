@@ -13,8 +13,10 @@ import (
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
@@ -118,32 +120,25 @@ func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Conte
 }
 
 func (deploy *Deployment) garbageCollectScheduledJobsNoLongerInSpec(ctx context.Context) error {
-	jobs, err := deploy.kubeutil.ListJobs(ctx, deploy.radixDeployment.GetNamespace())
-	if err != nil {
+	jobs := &batchv1.JobList{}
+	if err := deploy.dynamicClient.List(ctx, jobs, client.InNamespace(deploy.radixDeployment.GetNamespace())); err != nil {
 		return err
 	}
 
-	for _, job := range jobs {
-		componentName, ok := RadixComponentNameFromComponentLabel(job)
+	for _, job := range jobs.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&job)
 		if !ok {
 			continue
 		}
 
-		jobType, ok := NewRadixJobTypeFromObjectLabels(job)
+		jobType, ok := NewRadixJobTypeFromObjectLabels(&job)
 		if !ok {
 			continue
 		}
 
-		// Delete job if it originates from job-scheduler and is no longed defined in RD jobs section
+		// Delete job if it originates from job-scheduler and is no longer defined in RD jobs section
 		if jobType.IsJobScheduler() && !componentName.ExistInDeploymentSpecJobList(deploy.radixDeployment) {
-			propagationPolicy := metav1.DeletePropagationBackground
-			err = deploy.kubeclient.BatchV1().Jobs(deploy.radixDeployment.GetNamespace()).Delete(
-				ctx,
-				job.Name,
-				metav1.DeleteOptions{
-					PropagationPolicy: &propagationPolicy,
-				})
-			if err != nil {
+			if err := deploy.dynamicClient.Delete(ctx, &job, client.PropagationPolicy(metav1.DeletePropagationBackground)); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -153,31 +148,36 @@ func (deploy *Deployment) garbageCollectScheduledJobsNoLongerInSpec(ctx context.
 }
 
 func (deploy *Deployment) createOrUpdateServiceForJobScheduler(ctx context.Context, job *v1.RadixDeployJobComponent) error {
-
 	if job.SchedulerPort == nil || *job.SchedulerPort == 0 {
 		return nil
 	}
 
-	service := &corev1.Service{
-		Name: job.GetName(),
-		Labels: map[string]string{
+	svc := &corev1.Service{
+		Name:      job.GetName(),
+		Namespace: deploy.radixDeployment.Namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, svc, func() error {
+		svc.Labels = map[string]string{
 			kube.RadixAppLabel:       deploy.registration.GetName(),
 			kube.RadixComponentLabel: job.GetName(),
-		},
-		OwnerReferences: []metav1.OwnerReference{
-			getOwnerReferenceOfDeployment(deploy.radixDeployment),
-		},
-		Spec: corev1.ServiceSpec{
-			Type: corev1.ServiceTypeClusterIP,
-			Selector: map[string]string{
-				kube.RadixComponentLabel:         job.GetName(),
-				kube.RadixPodIsJobSchedulerLabel: "true",
-			},
-			Ports: utils.GetServicePorts([]v1.ComponentPort{{
-				Name: defaults.RadixJobSchedulerPortName,
-				Port: *job.SchedulerPort,
-			}}),
-		},
+		}
+		svc.Spec.Type = corev1.ServiceTypeClusterIP
+		svc.Spec.Selector = map[string]string{
+			kube.RadixComponentLabel:         job.GetName(),
+			kube.RadixPodIsJobSchedulerLabel: "true",
+		}
+		svc.Spec.Ports = utils.GetServicePorts([]v1.ComponentPort{{
+			Name: defaults.RadixJobSchedulerPortName,
+			Port: *job.SchedulerPort,
+		}})
+		svc.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(deploy.radixDeployment, svc, deploy.dynamicClient.Scheme())
+	})
+	if err != nil {
+		return err
 	}
-	return deploy.kubeutil.ApplyService(ctx, deploy.radixDeployment.Namespace, service)
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", svc.Namespace).Str("service", svc.Name).Str("op", string(op)).Msg("reconcile job scheduler Service")
+	}
+	return nil
 }

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -123,8 +124,8 @@ func Test_CreateOrUpdateCsiAzureKeyVaultResources(t *testing.T) {
 					WithSecretRefs(v1.RadixSecretRefs{AzureKeyVaults: scenario.azureKeyVaults}))
 				return builders
 			})
-			tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, certClient, rdBuilder)
+			dynamicClient := test.CreateClient()
+			_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 			require.NoError(t, err)
 			deployment, err := getDeployment(t, dynamicClient, utils.GetEnvironmentNamespace(appName, environment), scenario.componentName)
 			require.NoError(t, err)
@@ -165,8 +166,8 @@ func Test_CreateOrUpdateCsiAzureKeyVaultResources(t *testing.T) {
 				return builders
 			})
 
-			tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixClient, kedaClient, dynamicClient, certClient, rdBuilder)
+			dynamicClient := test.CreateClient()
+			_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 			require.NoError(t, err)
 			deployment, err := getDeployment(t, dynamicClient, utils.GetEnvironmentNamespace(appName, environment), scenario.componentName)
 			require.NoError(t, err)

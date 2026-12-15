@@ -12,7 +12,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -59,23 +59,18 @@ func volumesTestBatch(rdName string) *radixv1.RadixBatch {
 func (s *syncerTestSuite) createVolumesTestResources(batch *radixv1.RadixBatch, rds ...*radixv1.RadixDeployment) *radixv1.RadixBatch {
 	s.createNamespace(volumesTestNamespace, volumesTestAppName)
 	for _, rd := range rds {
-		_, err := s.radixClient.RadixV1().RadixDeployments(volumesTestNamespace).Create(context.Background(), rd, metav1.CreateOptions{})
-		s.Require().NoError(err)
+		s.createRD(volumesTestNamespace, rd)
 	}
 	payloadSecret := &corev1.Secret{
 		Name: "payload-secret", Namespace: volumesTestNamespace, Labels: radixlabels.Merge(radixlabels.ForComponentName(volumesTestJobComponent), radixlabels.ForJobScheduleJobType(), radixlabels.ForBatchName(volumesTestBatchName)),
 		Data: map[string][]byte{"payload-key": []byte("any")},
 	}
-	_, err := s.kubeClient.CoreV1().Secrets(volumesTestNamespace).Create(context.Background(), payloadSecret, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	batch, err = s.radixClient.RadixV1().RadixBatches(volumesTestNamespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	return batch
+	s.createSecret(volumesTestNamespace, payloadSecret)
+	return s.createBatch(volumesTestNamespace, batch)
 }
 
 func (s *syncerTestSuite) getSingleKubeJob() batchv1.Job {
-	jobs, err := s.kubeClient.BatchV1().Jobs(volumesTestNamespace).List(context.Background(), metav1.ListOptions{})
-	s.Require().NoError(err)
+	jobs := s.listJobs(volumesTestNamespace)
 	s.Require().Len(jobs.Items, 1)
 	return jobs.Items[0]
 }
@@ -113,11 +108,11 @@ func (s *syncerTestSuite) Test_Volumes_EnsuredBeforeJobIsCreated() {
 	s.Len(job.Spec.Template.Spec.Volumes, 3, "blob, emptyDir and payload volumes")
 	claimName := blobClaimName(job)
 	s.Require().NotEmpty(claimName)
-	pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(volumesTestNamespace).Get(context.Background(), claimName, metav1.GetOptions{})
-	s.Require().NoError(err, "the claim used by the job must exist")
+	pvc := &corev1.PersistentVolumeClaim{}
+	s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: volumesTestNamespace, Name: claimName}, pvc), "the claim used by the job must exist")
 	s.Equal(volumesTestJobComponent, pvc.Labels[kube.RadixComponentLabel])
-	pv, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), pvc.Spec.VolumeName, metav1.GetOptions{})
-	s.Require().NoError(err)
+	pv := &corev1.PersistentVolume{}
+	s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Name: pvc.Spec.VolumeName}, pv))
 	s.Equal(claimName, pv.Spec.ClaimRef.Name)
 	s.Equal("container1", pv.Spec.CSI.VolumeAttributes["containerName"])
 }
@@ -132,10 +127,10 @@ func (s *syncerTestSuite) Test_Volumes_BatchForOlderRdGetsStorageOfThatRd() {
 	s.Require().NoError(sut.OnSync(context.Background()))
 
 	job := s.getSingleKubeJob()
-	pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(volumesTestNamespace).Get(context.Background(), blobClaimName(job), metav1.GetOptions{})
-	s.Require().NoError(err)
-	pv, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), pvc.Spec.VolumeName, metav1.GetOptions{})
-	s.Require().NoError(err)
+	pvc := &corev1.PersistentVolumeClaim{}
+	s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: volumesTestNamespace, Name: blobClaimName(job)}, pvc))
+	pv := &corev1.PersistentVolume{}
+	s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Name: pvc.Spec.VolumeName}, pv))
 	s.Equal("oldcontainer", pv.Spec.CSI.VolumeAttributes["containerName"])
 }
 
@@ -146,17 +141,16 @@ func (s *syncerTestSuite) Test_Volumes_NotEnsuredWhenNoJobIsCreated() {
 	existingJob := &batchv1.Job{
 		Name: getKubeJobName(volumesTestBatchName, volumesTestBatchJobName), Namespace: volumesTestNamespace,
 		Labels: radixlabels.Merge(radixlabels.ForBatchName(volumesTestBatchName), radixlabels.ForBatchJobName(volumesTestBatchJobName))}
-	_, err := s.kubeClient.BatchV1().Jobs(volumesTestNamespace).Create(context.Background(), existingJob, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	s.createJob(volumesTestNamespace, existingJob)
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
 
-	pvcs, err := s.kubeClient.CoreV1().PersistentVolumeClaims(volumesTestNamespace).List(context.Background(), metav1.ListOptions{})
-	s.Require().NoError(err)
+	pvcs := &corev1.PersistentVolumeClaimList{}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), pvcs, client.InNamespace(volumesTestNamespace)))
 	s.Empty(pvcs.Items)
-	pvs, err := s.kubeClient.CoreV1().PersistentVolumes().List(context.Background(), metav1.ListOptions{})
-	s.Require().NoError(err)
+	pvs := &corev1.PersistentVolumeList{}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), pvs))
 	s.Empty(pvs.Items)
 }
 
@@ -175,7 +169,7 @@ func (s *syncerTestSuite) Test_Volumes_EnsuredOnRestart() {
 
 	job := s.getSingleKubeJob()
 	s.assertVolumesAndMountsAreConsistent(job)
-	_, err := s.kubeClient.CoreV1().PersistentVolumeClaims(volumesTestNamespace).Get(context.Background(), blobClaimName(job), metav1.GetOptions{})
+	err := s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: volumesTestNamespace, Name: blobClaimName(job)}, &corev1.PersistentVolumeClaim{})
 	s.NoError(err)
 }
 
@@ -183,12 +177,11 @@ func (s *syncerTestSuite) createOrphanPvc(name string) {
 	pvc := &corev1.PersistentVolumeClaim{
 		Name: name, Namespace: volumesTestNamespace,
 		Labels: map[string]string{kube.RadixAppLabel: volumesTestAppName, kube.RadixComponentLabel: volumesTestJobComponent, kube.RadixVolumeMountNameLabel: "removed"}}
-	_, err := s.kubeClient.CoreV1().PersistentVolumeClaims(volumesTestNamespace).Create(context.Background(), pvc, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), pvc))
 }
 
 func (s *syncerTestSuite) pvcExists(name string) bool {
-	_, err := s.kubeClient.CoreV1().PersistentVolumeClaims(volumesTestNamespace).Get(context.Background(), name, metav1.GetOptions{})
+	err := s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: volumesTestNamespace, Name: name}, &corev1.PersistentVolumeClaim{})
 	return err == nil
 }
 
@@ -197,10 +190,10 @@ func (s *syncerTestSuite) Test_Volumes_NeverDeleted() {
 	activeRd := volumesTestRd("active-rd", "newcontainer")
 	activeRd.Status.Condition = radixv1.DeploymentActive
 	batch := s.createVolumesTestResources(volumesTestBatch(olderRd.Name), olderRd, activeRd)
-	_, _, err := volumemount.EnsureComponentVolumes(context.Background(), s.kubeUtil, volumesTestAppName, activeRd, &activeRd.Spec.Jobs[0])
+	_, _, err := volumemount.EnsureComponentVolumes(context.Background(), s.dynamicClient, volumesTestAppName, activeRd, &activeRd.Spec.Jobs[0])
 	s.Require().NoError(err)
-	activePvcs, err := s.kubeClient.CoreV1().PersistentVolumeClaims(volumesTestNamespace).List(context.Background(), metav1.ListOptions{})
-	s.Require().NoError(err)
+	activePvcs := &corev1.PersistentVolumeClaimList{}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), activePvcs, client.InNamespace(volumesTestNamespace)))
 	s.Require().Len(activePvcs.Items, 1)
 	activeClaimName := activePvcs.Items[0].Name
 	s.createOrphanPvc("pvc-orphan")
@@ -210,14 +203,11 @@ func (s *syncerTestSuite) Test_Volumes_NeverDeleted() {
 	s.NotEqual(activeClaimName, batchClaimName, "the batch must get the storage of the RadixDeployment it references")
 
 	// Stopping the job deletes the Kubernetes Job, and completes the batch
-	batch, err = s.radixClient.RadixV1().RadixBatches(volumesTestNamespace).Get(context.Background(), batch.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	batch = s.getBatch(volumesTestNamespace, batch.Name)
 	batch.Spec.Jobs[0].Stop = new(true)
-	batch, err = s.radixClient.RadixV1().RadixBatches(volumesTestNamespace).Update(context.Background(), batch, metav1.UpdateOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(s.dynamicClient.Update(context.Background(), batch))
 	s.Require().NoError(s.createSyncer(batch, config.Config{}).OnSync(context.Background()))
-	batch, err = s.radixClient.RadixV1().RadixBatches(volumesTestNamespace).Get(context.Background(), batch.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	batch = s.getBatch(volumesTestNamespace, batch.Name)
 	s.Require().Equal(radixv1.BatchConditionTypeCompleted, batch.Status.Condition.Type)
 
 	for _, name := range []string{activeClaimName, batchClaimName, "pvc-orphan"} {

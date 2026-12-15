@@ -17,9 +17,7 @@ import (
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/cache"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -32,11 +30,10 @@ const (
 )
 
 // NewOAuthRedisResourceManager creates a new RedisResourceManager
-func NewOAuthRedisResourceManager(rd *v1.RadixDeployment, rr *v1.RadixRegistration, kubeutil *kube.Kube, dynamicClient client.Client, cfg config.Config) AuxiliaryResourceManager {
+func NewOAuthRedisResourceManager(rd *v1.RadixDeployment, rr *v1.RadixRegistration, dynamicClient client.Client, cfg config.Config) AuxiliaryResourceManager {
 	return &oauthRedisResourceManager{
 		rd:            rd,
 		rr:            rr,
-		kubeutil:      kubeutil,
 		dynamicClient: dynamicClient,
 		logger:        log.Logger.With().Str("resource_kind", v1.KindRadixDeployment).Str("resource_name", cache.MetaObjectToName(&rd.ObjectMeta).String()).Str("aux", "oauth-redis").Logger(),
 		cfg:           cfg,
@@ -46,7 +43,6 @@ func NewOAuthRedisResourceManager(rd *v1.RadixDeployment, rr *v1.RadixRegistrati
 type oauthRedisResourceManager struct {
 	rd            *v1.RadixDeployment
 	rr            *v1.RadixRegistration
-	kubeutil      *kube.Kube
 	dynamicClient client.Client
 	logger        zerolog.Logger
 	cfg           config.Config
@@ -104,14 +100,14 @@ func (o *oauthRedisResourceManager) garbageCollectDeployment(ctx context.Context
 }
 
 func (o *oauthRedisResourceManager) garbageCollectServices(ctx context.Context) error {
-	services, err := o.kubeutil.ListServices(ctx, o.rd.Namespace)
-	if err != nil {
+	services := &corev1.ServiceList{}
+	if err := o.dynamicClient.List(ctx, services, client.InNamespace(o.rd.Namespace)); err != nil {
 		return err
 	}
 
-	for _, service := range services {
-		if o.isEligibleForGarbageCollection(service) {
-			if err := o.kubeutil.KubeClient().CoreV1().Services(service.Namespace).Delete(ctx, service.Name, metav1.DeleteOptions{}); err != nil && !kubeerrors.IsNotFound(err) {
+	for _, service := range services.Items {
+		if o.isEligibleForGarbageCollection(&service) {
+			if err := o.dynamicClient.Delete(ctx, &service); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -171,14 +167,16 @@ func (o *oauthRedisResourceManager) deleteDeployment(ctx context.Context, compon
 }
 
 func (o *oauthRedisResourceManager) deleteServices(ctx context.Context, component v1.RadixCommonDeployComponent) error {
-	selector := labels.SelectorFromValidatedSet(radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component)).String() //nolint:staticcheck
-	services, err := o.kubeutil.ListServicesWithSelector(ctx, o.rd.Namespace, selector)
-	if err != nil {
+	services := &corev1.ServiceList{}
+	if err := o.dynamicClient.List(ctx, services,
+		client.InNamespace(o.rd.Namespace),
+		client.MatchingLabels(radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component)), //nolint:staticcheck
+	); err != nil {
 		return err
 	}
 
-	for _, service := range services {
-		if err := o.kubeutil.KubeClient().CoreV1().Services(service.Namespace).Delete(ctx, service.Name, metav1.DeleteOptions{}); err != nil {
+	for _, service := range services.Items {
+		if err := o.dynamicClient.Delete(ctx, &service); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -186,29 +184,31 @@ func (o *oauthRedisResourceManager) deleteServices(ctx context.Context, componen
 }
 
 func (o *oauthRedisResourceManager) createOrUpdateService(ctx context.Context, component v1.RadixCommonDeployComponent) error {
-	service := o.buildServiceSpec(component)
-	return o.kubeutil.ApplyService(ctx, o.rd.Namespace, service)
-}
-
-func (o *oauthRedisResourceManager) buildServiceSpec(component v1.RadixCommonDeployComponent) *corev1.Service {
-	serviceName := utils.GetAuxOAuthRedisServiceName(component.GetName())
-	service := &corev1.Service{
-		Name:            serviceName,
-		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(o.rd)},
-		Spec: corev1.ServiceSpec{
-			Type:     corev1.ServiceTypeClusterIP,
-			Selector: radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-			Ports: []corev1.ServicePort{
-				{
-					Port:       v1.OAuthRedisPortNumber,
-					TargetPort: intstr.FromInt32(v1.OAuthRedisPortNumber),
-					Protocol:   corev1.ProtocolTCP,
-				},
-			},
-		},
+	svc := &corev1.Service{
+		Name:      utils.GetAuxOAuthRedisServiceName(component.GetName()),
+		Namespace: o.rd.Namespace,
 	}
-	oauthutil.MergeAuxOAuthRedisComponentResourceLabels(service, o.rd.Spec.AppName, component) //nolint:staticcheck
-	return service
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, svc, func() error {
+		oauthutil.MergeAuxOAuthRedisComponentResourceLabels(svc, o.rd.Spec.AppName, component) //nolint:staticcheck
+		svc.Spec.Type = corev1.ServiceTypeClusterIP
+		svc.Spec.Selector = radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component) //nolint:staticcheck
+		svc.Spec.Ports = []corev1.ServicePort{
+			{
+				Port:       v1.OAuthRedisPortNumber,
+				TargetPort: intstr.FromInt32(v1.OAuthRedisPortNumber),
+				Protocol:   corev1.ProtocolTCP,
+			},
+		}
+		svc.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(o.rd, svc, o.dynamicClient.Scheme())
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", svc.Namespace).Str("service", svc.Name).Str("op", string(op)).Msg("reconcile oauth2 session store Service")
+	}
+	return nil
 }
 
 func (o *oauthRedisResourceManager) createOrUpdateDeployment(ctx context.Context, component v1.RadixCommonDeployComponent) error {

@@ -4,101 +4,61 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixannotations "github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubelabels "k8s.io/apimachinery/pkg/labels"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
-func (deploy *Deployment) createOrUpdateServiceAccount(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
+func (deploy *Deployment) createOrUpdateServiceAccountForJobScheduler(ctx context.Context, job *radixv1.RadixDeployJobComponent) error {
+	if !componentRequiresServiceAccount(job) {
+		return nil
+	}
+
+	sa := &corev1.ServiceAccount{
+		Name:      utils.GetComponentServiceAccountName(job.GetName()),
+		Namespace: deploy.radixDeployment.Namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, sa, func() error {
+		sa.Labels = getComponentServiceAccountLabels(job.GetName())
+		sa.Annotations = radixannotations.AzureWorkloadIdentityAnnotation(job.GetIdentity().GetAzure().GetClientId())
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create service account: %w", err)
+	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", sa.Namespace).Str("serviceaccount", sa.Name).Str("op", string(op)).Msg("reconcile ServiceAccount")
+	}
+	return nil
+}
+
+func createOrUpdateServiceAccountForComponent(ctx context.Context, component *radixv1.RadixDeployComponent, deploy *Deployment) error {
 	if !componentRequiresServiceAccount(component) {
 		return nil
 	}
 
-	sa := buildServiceAccountForComponent(deploy.radixDeployment.Namespace, component)
-
-	if err := verifyServiceAccountForComponentCanBeApplied(ctx, deploy.kubeutil, sa, component); err != nil {
-		return err
+	sa := &corev1.ServiceAccount{
+		Name:      utils.GetComponentServiceAccountName(component.GetName()),
+		Namespace: deploy.radixDeployment.Namespace,
 	}
-
-	_, err := deploy.kubeutil.ApplyServiceAccount(ctx, sa)
-	return err
-}
-
-func createOrUpdateOAuthProxyServiceAccount(ctx context.Context, kubeUtil *kube.Kube, radixDeployment *radixv1.RadixDeployment, component radixv1.RadixCommonDeployComponent) error {
-	if !component.GetAuthentication().GetOAuth2().GetUseAzureIdentity() {
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, sa, func() error {
+		sa.Labels = getComponentServiceAccountLabels(component.GetName())
+		sa.Annotations = radixannotations.AzureWorkloadIdentityAnnotation(component.GetIdentity().GetAzure().GetClientId())
 		return nil
-	}
-
-	sa := buildServiceAccountForOAuthProxyComponent(radixDeployment.Namespace, component)
-
-	if err := verifyServiceAccountForOAuthProxyComponentCanBeApplied(ctx, kubeUtil, sa, component); err != nil {
-		return err
-	}
-
-	_, err := kubeUtil.ApplyServiceAccount(ctx, sa)
-	return err
-}
-
-func verifyServiceAccountForComponentCanBeApplied(ctx context.Context, kubeUtil *kube.Kube, sa *corev1.ServiceAccount, component radixv1.RadixCommonDeployComponent) error {
-	existingSa, err := kubeUtil.GetServiceAccount(ctx, sa.GetNamespace(), sa.GetName())
+	})
 	if err != nil {
-		// If service account does not already exist we return nil to indicate that it can be applied
-		if errors.IsNotFound(err) {
-			return nil
-		}
-		return err
+		return fmt.Errorf("failed to create service account: %w", err)
 	}
-
-	if !isServiceAccountForComponent(existingSa, component.GetName()) {
-		return fmt.Errorf("existing service account does not belong to component %s", component.GetName())
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", sa.Namespace).Str("serviceaccount", sa.Name).Str("op", string(op)).Msg("reconcile ServiceAccount")
 	}
-
 	return nil
-}
-
-func verifyServiceAccountForOAuthProxyComponentCanBeApplied(ctx context.Context, kubeUtil *kube.Kube, sa *corev1.ServiceAccount, component radixv1.RadixCommonDeployComponent) error {
-	existingSa, err := kubeUtil.GetServiceAccount(ctx, sa.GetNamespace(), sa.GetName())
-	if err != nil {
-		// If service account does not already exist we return nil to indicate that it can be applied
-		if errors.IsNotFound(err) {
-			return nil
-		}
-		return err
-	}
-
-	if !isServiceAccountForOAuthProxyComponent(existingSa, component) {
-		return fmt.Errorf("existing service account does not belong to aux OAuth proxy of the component %s", component.GetName())
-	}
-
-	return nil
-}
-
-func buildServiceAccountForComponent(namespace string, component radixv1.RadixCommonDeployComponent) *corev1.ServiceAccount {
-	labels := getComponentServiceAccountLabels(component.GetName())
-	name := utils.GetComponentServiceAccountName(component.GetName())
-	return buildServiceAccount(namespace, name, labels, component.GetIdentity().GetAzure().GetClientId())
-}
-
-func buildServiceAccountForOAuthProxyComponent(namespace string, component radixv1.RadixCommonDeployComponent) *corev1.ServiceAccount {
-	labels := radixlabels.ForOAuthProxyComponentServiceAccount(component)
-	oauth2 := component.GetAuthentication().GetOAuth2()
-	return buildServiceAccount(namespace, oauth2.GetServiceAccountName(component.GetName()), labels, oauth2.GetClientID())
-}
-
-func buildServiceAccount(namespace, name string, labels kubelabels.Set, identityClientId string) *corev1.ServiceAccount {
-	return &corev1.ServiceAccount{
-		Name:        name,
-		Namespace:   namespace,
-		Labels:      labels,
-		Annotations: getComponentServiceAccountAnnotations(identityClientId),
-	}
 }
 
 func (deploy *Deployment) garbageCollectServiceAccountNoLongerInSpecForComponent(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
@@ -106,13 +66,16 @@ func (deploy *Deployment) garbageCollectServiceAccountNoLongerInSpecForComponent
 		return nil
 	}
 
-	serviceAccountList, err := deploy.kubeutil.ListServiceAccountsWithSelector(ctx, deploy.radixDeployment.Namespace, getComponentServiceAccountLabels(component.GetName()).AsSelector().String())
-	if err != nil {
+	serviceAccountList := &corev1.ServiceAccountList{}
+	if err := deploy.dynamicClient.List(ctx, serviceAccountList,
+		client.InNamespace(deploy.radixDeployment.Namespace),
+		client.MatchingLabels(getComponentServiceAccountLabels(component.GetName())),
+	); err != nil {
 		return err
 	}
 
-	for _, sa := range serviceAccountList {
-		if err := deploy.kubeutil.DeleteServiceAccount(ctx, sa.Namespace, sa.Name); err != nil {
+	for _, sa := range serviceAccountList.Items {
+		if err := deploy.dynamicClient.Delete(ctx, &sa); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -120,23 +83,25 @@ func (deploy *Deployment) garbageCollectServiceAccountNoLongerInSpecForComponent
 	return nil
 }
 
-func garbageCollectServiceAccountNoLongerInSpecForOAuthProxyComponent(ctx context.Context, kubeUtil *kube.Kube, radixDeployment *radixv1.RadixDeployment, component radixv1.RadixCommonDeployComponent) error {
+func garbageCollectServiceAccountNoLongerInSpecForOAuthProxyComponent(ctx context.Context, dynamicClient client.Client, radixDeployment *radixv1.RadixDeployment, component radixv1.RadixCommonDeployComponent) error {
 	if component.GetAuthentication().GetOAuth2().GetUseAzureIdentity() {
 		return nil
 	}
 
-	return deleteOAuthProxyServiceAccounts(ctx, kubeUtil, radixDeployment.Namespace, component)
+	return deleteOAuthProxyServiceAccounts(ctx, dynamicClient, radixDeployment.Namespace, component)
 }
 
-func deleteOAuthProxyServiceAccounts(ctx context.Context, kubeUtil *kube.Kube, namespace string, component radixv1.RadixCommonDeployComponent) error {
-	selector := radixlabels.ForOAuthProxyComponentServiceAccount(component).AsSelector().String()
-	serviceAccountList, err := kubeUtil.ListServiceAccountsWithSelector(ctx, namespace, selector)
-	if err != nil {
+func deleteOAuthProxyServiceAccounts(ctx context.Context, dynamicClient client.Client, namespace string, component radixv1.RadixCommonDeployComponent) error {
+	serviceAccountList := &corev1.ServiceAccountList{}
+	if err := dynamicClient.List(ctx, serviceAccountList,
+		client.InNamespace(namespace),
+		client.MatchingLabels(radixlabels.ForOAuthProxyComponentServiceAccount(component)),
+	); err != nil {
 		return err
 	}
 
-	for _, sa := range serviceAccountList {
-		if err := kubeUtil.DeleteServiceAccount(ctx, namespace, sa.Name); err != nil {
+	for _, sa := range serviceAccountList.Items {
+		if err := dynamicClient.Delete(ctx, &sa); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 		log.Ctx(ctx).Info().Msgf("Deleted serviceAccount: %s in namespace %s", sa.Name, namespace)
@@ -146,24 +111,24 @@ func deleteOAuthProxyServiceAccounts(ctx context.Context, kubeUtil *kube.Kube, n
 }
 
 func (deploy *Deployment) garbageCollectServiceAccountNoLongerInSpec(ctx context.Context) error {
-	serviceAccounts, err := deploy.kubeutil.ListServiceAccounts(ctx, deploy.radixDeployment.GetNamespace())
-	if err != nil {
+	serviceAccounts := &corev1.ServiceAccountList{}
+	if err := deploy.dynamicClient.List(ctx, serviceAccounts, client.InNamespace(deploy.radixDeployment.GetNamespace())); err != nil {
 		return err
 	}
 
-	for _, serviceAccount := range serviceAccounts {
-		componentName, ok := RadixComponentNameFromComponentLabel(serviceAccount)
+	for _, serviceAccount := range serviceAccounts.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&serviceAccount)
 		if !ok {
 			continue
 		}
 
 		if !componentName.ExistInDeploymentSpec(deploy.radixDeployment) {
 			// Skip garbage collect if service account is not labelled as a component/job service account
-			if !isServiceAccountForComponent(serviceAccount, string(componentName)) {
+			if !isServiceAccountForComponent(&serviceAccount, string(componentName)) {
 				continue
 			}
 
-			if err := deploy.kubeclient.CoreV1().ServiceAccounts(deploy.radixDeployment.GetNamespace()).Delete(ctx, serviceAccount.GetName(), metav1.DeleteOptions{}); err != nil {
+			if err := deploy.dynamicClient.Delete(ctx, &serviceAccount); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -194,14 +159,6 @@ func getComponentServiceAccountLabels(componentName string) kubelabels.Set {
 	)
 }
 
-func getComponentServiceAccountAnnotations(identityClientId string) map[string]string {
-	return radixannotations.ForServiceAccountWithRadixIdentityClientId(identityClientId)
-}
-
 func isServiceAccountForComponent(sa *corev1.ServiceAccount, componentName string) bool {
 	return getComponentServiceAccountLabels(componentName).AsSelector().Matches(kubelabels.Set(sa.Labels))
-}
-
-func isServiceAccountForOAuthProxyComponent(sa *corev1.ServiceAccount, component radixv1.RadixCommonDeployComponent) bool {
-	return radixlabels.ForOAuthProxyComponentServiceAccount(component).AsSelector().Matches(kubelabels.Set(sa.Labels))
 }

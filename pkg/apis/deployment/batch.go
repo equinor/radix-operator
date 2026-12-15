@@ -1,22 +1,26 @@
 package deployment
 
-import "context"
+import (
+	"context"
+
+	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+)
 
 func (deploy *Deployment) garbageCollectRadixBatchesNoLongerInSpec(ctx context.Context) error {
-	batches, err := deploy.kubeutil.ListRadixBatches(ctx, deploy.radixDeployment.GetNamespace())
-	if err != nil {
+	batches := &v1.RadixBatchList{}
+	if err := deploy.dynamicClient.List(ctx, batches, client.InNamespace(deploy.radixDeployment.GetNamespace())); err != nil {
 		return err
 	}
 
-	for _, batch := range batches {
-		componentName, ok := RadixComponentNameFromComponentLabel(batch)
+	for _, batch := range batches.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&batch)
 		if !ok {
 			continue
 		}
 
 		if !componentName.ExistInDeploymentSpecJobList(deploy.radixDeployment) {
-			err = deploy.kubeutil.DeleteRadixBatch(ctx, batch.GetNamespace(), batch.GetName())
-			if err != nil {
+			if err := deploy.dynamicClient.Delete(ctx, &batch); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}

@@ -230,3 +230,16 @@ func TestGetRadixBatchDescendantsSelector(t *testing.T) {
 		})
 	}
 }
+
+func Test_ForEnvVarsConfigMap(t *testing.T) {
+	assert.Equal(t, kubelabels.Set{kube.RadixConfigMapTypeLabel: string(kube.EnvVarsConfigMap)}, ForEnvVarsConfigMap())
+	assert.Equal(t, kubelabels.Set{kube.RadixConfigMapTypeLabel: string(kube.EnvVarsMetadataConfigMap)}, ForEnvVarsMetadataConfigMap())
+}
+
+func Test_ForBlobFuse2VolumeMountSecret(t *testing.T) {
+	expected := kubelabels.Set{
+		kube.RadixComponentLabel: "any-comp",
+		kube.RadixMountTypeLabel: string(radixv1.MountTypeBlobFuse2Fuse2CsiAzure),
+	}
+	assert.Equal(t, expected, ForBlobFuse2VolumeMountSecret("any-comp"))
+}

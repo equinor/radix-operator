@@ -9,7 +9,6 @@ import (
 	"testing"
 	"time"
 
-	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
@@ -21,8 +20,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/clock"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
-	fakeradix "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
-	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	"github.com/stretchr/testify/suite"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -30,22 +27,14 @@ import (
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 type syncerTestSuite struct {
 	suite.Suite
-	kubeClient    *fake.Clientset
-	radixClient   *fakeradix.Clientset
-	kubeUtil      *kube.Kube
 	dynamicClient client.Client
-	certClient    *certfake.Clientset
-	kedaClient    *kedafake.Clientset
 }
 
 func TestSyncerTestSuite(t *testing.T) {
@@ -53,46 +42,136 @@ func TestSyncerTestSuite(t *testing.T) {
 }
 
 func (s *syncerTestSuite) createSyncer(forJob *radixv1.RadixBatch, cfg config.Config, options ...SyncerOption) Syncer {
-	defaultRR := utils.ARadixRegistration().BuildRR()
+	return s.createSyncerWithClient(s.dynamicClient, forJob, cfg, options...)
+}
+
+func (s *syncerTestSuite) createSyncerWithClient(c client.Client, forJob *radixv1.RadixBatch, cfg config.Config, options ...SyncerOption) Syncer {
+	defaultRR := test.Load[*radixv1.RadixRegistration]("testdata/rr.yaml")
 	// A RadixBatch always lives in an environment namespace of the application
 	s.createNamespace(forJob.GetNamespace(), defaultRR.GetName())
 
-	return NewSyncer(s.kubeClient, s.kubeUtil, s.radixClient, defaultRR, forJob, cfg, options...)
+	return NewSyncer(c, defaultRR, forJob, cfg, options...)
 }
 
 // createNamespace creates the namespace with the radix-app label, unless it exists
 func (s *syncerTestSuite) createNamespace(namespace, appName string) {
 	ns := &corev1.Namespace{Name: namespace, Labels: map[string]string{kube.RadixAppLabel: appName}}
-	if _, err := s.kubeClient.CoreV1().Namespaces().Create(context.Background(), ns, metav1.CreateOptions{}); !k8serrors.IsAlreadyExists(err) {
+	if err := s.dynamicClient.Create(context.Background(), ns); !k8serrors.IsAlreadyExists(err) {
 		s.Require().NoError(err)
 	}
 }
 
-func (s *syncerTestSuite) applyRadixDeploymentEnvVarsConfigMaps(kubeUtil *kube.Kube, rd *radixv1.RadixDeployment) map[string]*corev1.ConfigMap {
+func (s *syncerTestSuite) createBatch(namespace string, rb *radixv1.RadixBatch) *radixv1.RadixBatch {
+	obj := rb.DeepCopy()
+	if obj.Namespace == "" {
+		obj.Namespace = namespace
+	}
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), obj))
+	return obj
+}
+
+func (s *syncerTestSuite) getBatch(namespace, name string) *radixv1.RadixBatch {
+	obj := &radixv1.RadixBatch{}
+	s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: namespace, Name: name}, obj))
+	return obj
+}
+
+func (s *syncerTestSuite) createRD(namespace string, rd *radixv1.RadixDeployment) *radixv1.RadixDeployment {
+	obj := rd.DeepCopy()
+	if obj.Namespace == "" {
+		obj.Namespace = namespace
+	}
+	obj.ResourceVersion = ""
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), obj))
+	return obj
+}
+
+func (s *syncerTestSuite) createJob(namespace string, job *batchv1.Job) *batchv1.Job {
+	obj := job.DeepCopy()
+	if obj.Namespace == "" {
+		obj.Namespace = namespace
+	}
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), obj))
+	return obj
+}
+
+func (s *syncerTestSuite) listJobs(namespace string) *batchv1.JobList {
+	list := &batchv1.JobList{}
+	var opts []client.ListOption
+	if namespace != "" {
+		opts = append(opts, client.InNamespace(namespace))
+	}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), list, opts...))
+	return list
+}
+
+func (s *syncerTestSuite) listServices(namespace string) *corev1.ServiceList {
+	list := &corev1.ServiceList{}
+	var opts []client.ListOption
+	if namespace != "" {
+		opts = append(opts, client.InNamespace(namespace))
+	}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), list, opts...))
+	return list
+}
+
+func (s *syncerTestSuite) createPod(namespace string, pod *corev1.Pod) *corev1.Pod {
+	obj := pod.DeepCopy()
+	if obj.Namespace == "" {
+		obj.Namespace = namespace
+	}
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), obj))
+	return obj
+}
+
+func (s *syncerTestSuite) createSecret(namespace string, secret *corev1.Secret) *corev1.Secret {
+	obj := secret.DeepCopy()
+	if obj.Namespace == "" {
+		obj.Namespace = namespace
+	}
+	s.Require().NoError(s.dynamicClient.Create(context.Background(), obj))
+	return obj
+}
+
+func (s *syncerTestSuite) applyRadixDeploymentEnvVarsConfigMaps(rd *radixv1.RadixDeployment) map[string]*corev1.ConfigMap {
 	envVarConfigMapsMap := map[string]*corev1.ConfigMap{}
 	for _, deployComponent := range rd.Spec.Components {
-		envVarConfigMapsMap[deployComponent.GetName()] = s.ensurePopulatedEnvVarsConfigMaps(kubeUtil, rd, &deployComponent)
+		envVarConfigMapsMap[deployComponent.GetName()] = s.ensurePopulatedEnvVarsConfigMaps(rd, &deployComponent)
 	}
-	for _, deployJoyComponent := range rd.Spec.Jobs {
-		envVarConfigMapsMap[deployJoyComponent.GetName()] = s.ensurePopulatedEnvVarsConfigMaps(kubeUtil, rd, &deployJoyComponent)
+	for _, deployJobComponent := range rd.Spec.Jobs {
+		envVarConfigMapsMap[deployJobComponent.GetName()] = s.ensurePopulatedEnvVarsConfigMaps(rd, &deployJobComponent)
 	}
 	return envVarConfigMapsMap
 }
 
-func (s *syncerTestSuite) ensurePopulatedEnvVarsConfigMaps(kubeUtil *kube.Kube, rd *radixv1.RadixDeployment, deployComponent radixv1.RadixCommonDeployComponent) *corev1.ConfigMap {
-	initialEnvVarsConfigMap, _, _ := kubeUtil.GetOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), rd.GetNamespace(),
-		rd.Spec.AppName, deployComponent.GetName()) //nolint:staticcheck
-	desiredConfigMap := initialEnvVarsConfigMap.DeepCopy()
+func (s *syncerTestSuite) ensurePopulatedEnvVarsConfigMaps(rd *radixv1.RadixDeployment, deployComponent radixv1.RadixCommonDeployComponent) *corev1.ConfigMap {
+	cm := kube.BuildRadixConfigEnvVarsConfigMap(rd.Spec.AppName, deployComponent.GetName())
+	cm.Namespace = rd.GetNamespace()
+	cm.Data = map[string]string{}
 	for envVarName, envVarValue := range deployComponent.GetEnvironmentVariables() {
 		if strings.HasPrefix(envVarName, "RADIX_") {
 			continue
 		}
-		desiredConfigMap.Data[envVarName] = envVarValue
+		cm.Data[envVarName] = envVarValue
 	}
-	err := kubeUtil.ApplyConfigMap(context.Background(), rd.GetNamespace(), initialEnvVarsConfigMap, desiredConfigMap)
-	s.Require().NoError(err)
+	if err := s.dynamicClient.Create(context.Background(), cm); k8serrors.IsAlreadyExists(err) {
+		existing := &corev1.ConfigMap{}
+		s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKeyFromObject(cm), existing))
+		existing.Data = cm.Data
+		existing.Labels = cm.Labels
+		s.Require().NoError(s.dynamicClient.Update(context.Background(), existing))
+		cm = existing
+	} else {
+		s.Require().NoError(err)
+	}
 
-	return desiredConfigMap
+	metaCM := kube.BuildRadixConfigEnvVarsMetadataConfigMap(rd.Spec.AppName, deployComponent.GetName())
+	metaCM.Namespace = rd.GetNamespace()
+	if err := s.dynamicClient.Create(context.Background(), metaCM); !k8serrors.IsAlreadyExists(err) {
+		s.Require().NoError(err)
+	}
+
+	return cm
 }
 
 func (s *syncerTestSuite) SetupTest() {
@@ -104,26 +183,19 @@ func (s *syncerTestSuite) SetupSubTest() {
 }
 
 func (s *syncerTestSuite) setupTest() {
-	s.kubeClient = fake.NewSimpleClientset()
-	s.radixClient = fakeradix.NewSimpleClientset() // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-	s.kedaClient = kedafake.NewSimpleClientset()
 	s.dynamicClient = test.CreateClient()
-	s.certClient = certfake.NewSimpleClientset()
-	s.kubeUtil, _ = kube.New(s.kubeClient, s.radixClient, s.kedaClient, secretproviderfake.NewSimpleClientset())
 }
 
 func (s *syncerTestSuite) Test_ReconcileStatus() {
-	rd := &radixv1.RadixDeployment{
+	rd := s.createRD("any-ns", &radixv1.RadixDeployment{
 		Name: "any-rd", Namespace: "any-ns",
 		Spec: radixv1.RadixDeploymentSpec{
 			Jobs: []radixv1.RadixDeployJobComponent{
 				{Name: "job"},
 			},
 		},
-	}
-	rd, err := s.radixClient.RadixV1().RadixDeployments(rd.Namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	rb := &radixv1.RadixBatch{
+	})
+	rb := s.createBatch(rd.Namespace, &radixv1.RadixBatch{
 		Name: "any-name", Namespace: rd.Namespace, Generation: 42,
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -133,17 +205,13 @@ func (s *syncerTestSuite) Test_ReconcileStatus() {
 				Job: "job",
 			},
 		},
-	}
-	rb, err = s.radixClient.RadixV1().RadixBatches(rb.Namespace).Create(context.Background(), rb, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	// First sync sets status
 	expectedGen := rb.Generation
 	sut := s.createSyncer(rb, config.Config{})
-	err = sut.OnSync(context.Background())
-	s.Require().NoError(err)
-	rb, err = s.radixClient.RadixV1().RadixBatches(rb.Namespace).Get(context.Background(), rb.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(sut.OnSync(context.Background()))
+	rb = s.getBatch(rb.Namespace, rb.Name)
 	s.Equal(radixv1.RadixBatchReconcileSucceeded, rb.Status.ReconcileStatus)
 	s.Empty(rb.Status.Message)
 	s.Equal(expectedGen, rb.Status.ObservedGeneration)
@@ -152,11 +220,10 @@ func (s *syncerTestSuite) Test_ReconcileStatus() {
 	// Second sync with updated generation
 	rb.Generation++
 	expectedGen = rb.Generation
+	s.Require().NoError(s.dynamicClient.Update(context.Background(), rb))
 	sut = s.createSyncer(rb, config.Config{})
-	err = sut.OnSync(context.Background())
-	s.Require().NoError(err)
-	rb, err = s.radixClient.RadixV1().RadixBatches(rb.Namespace).Get(context.Background(), rb.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(sut.OnSync(context.Background()))
+	rb = s.getBatch(rb.Namespace, rb.Name)
 	s.Equal(radixv1.RadixBatchReconcileSucceeded, rb.Status.ReconcileStatus)
 	s.Empty(rb.Status.Message)
 	s.Equal(expectedGen, rb.Status.ObservedGeneration)
@@ -164,16 +231,21 @@ func (s *syncerTestSuite) Test_ReconcileStatus() {
 
 	// Sync with error
 	errorMsg := "any sync error"
-	s.radixClient.PrependReactor("get", "radixdeployments", func(action k8stesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, nil, errors.New(errorMsg)
+	failingClient := interceptor.NewClient(s.dynamicClient.(client.WithWatch), interceptor.Funcs{
+		Get: func(ctx context.Context, c client.WithWatch, key client.ObjectKey, obj client.Object, opts ...client.GetOption) error {
+			if _, ok := obj.(*radixv1.RadixDeployment); ok {
+				return errors.New(errorMsg)
+			}
+			return c.Get(ctx, key, obj, opts...)
+		},
 	})
 	rb.Generation++
 	expectedGen = rb.Generation
-	sut = s.createSyncer(rb, config.Config{})
-	err = sut.OnSync(context.Background())
+	s.Require().NoError(s.dynamicClient.Update(context.Background(), rb))
+	sut = s.createSyncerWithClient(failingClient, rb, config.Config{})
+	err := sut.OnSync(context.Background())
 	s.Require().ErrorContains(err, errorMsg)
-	rb, err = s.radixClient.RadixV1().RadixBatches(rb.Namespace).Get(context.Background(), rb.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	rb = s.getBatch(rb.Namespace, rb.Name)
 	s.Equal(radixv1.RadixBatchReconcileFailed, rb.Status.ReconcileStatus)
 	s.Contains(rb.Status.Message, errorMsg)
 	s.Equal(expectedGen, rb.Status.ObservedGeneration)
@@ -187,32 +259,26 @@ func (s *syncerTestSuite) Test_ShouldSkipReconcileResourcesWhenBatchConditionIsD
 		s.Run(string(conditionType), func() {
 			jobName, namespace := fmt.Sprintf("any-job-%d", i), "any-ns"
 			expectedStatus := radixv1.RadixBatchStatus{Condition: radixv1.RadixBatchCondition{Type: conditionType}}
-			batch := &radixv1.RadixBatch{
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name:   jobName,
 				Status: expectedStatus,
-			}
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 			sut := s.createSyncer(batch, config.Config{})
 			s.Require().NoError(sut.OnSync(context.Background()))
-			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), jobName, metav1.GetOptions{})
-			s.Require().NoError(err)
+			batch = s.getBatch(namespace, jobName)
 			s.Equal(expectedStatus, batch.Status)
-			jobs, err := s.kubeClient.BatchV1().Jobs(metav1.NamespaceAll).List(context.Background(), metav1.ListOptions{})
-			s.Require().NoError(err)
+			jobs := s.listJobs(metav1.NamespaceAll)
 			s.Len(jobs.Items, 0)
-			services, err := s.kubeClient.CoreV1().Services(metav1.NamespaceAll).List(context.Background(), metav1.ListOptions{})
-			s.Require().NoError(err)
+			services := s.listServices(metav1.NamespaceAll)
 			s.Len(services.Items, 0)
 		})
 	}
-
 }
 
 func (s *syncerTestSuite) Test_ServiceCreated() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
 	job1Name, job2Name := "job1", "job2"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -224,8 +290,8 @@ func (s *syncerTestSuite) Test_ServiceCreated() {
 				{Name: job2Name},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -236,15 +302,11 @@ func (s *syncerTestSuite) Test_ServiceCreated() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allServices, _ := s.kubeClient.CoreV1().Services(namespace).List(context.Background(), metav1.ListOptions{})
+	allServices := s.listServices(namespace)
 	s.Len(allServices.Items, 2)
 	for _, jobName := range []string{job1Name, job2Name} {
 		jobServices := slice.FindAll(allServices.Items, func(svc corev1.Service) bool { return svc.Name == getKubeServiceName(batchName, jobName) })
@@ -262,7 +324,7 @@ func (s *syncerTestSuite) Test_ServiceCreated() {
 func (s *syncerTestSuite) Test_ServiceNotCreatedWhenPortsIsEmpty() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
 	job1Name := "job1"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -273,8 +335,8 @@ func (s *syncerTestSuite) Test_ServiceNotCreatedWhenPortsIsEmpty() {
 				{Name: job1Name},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -284,21 +346,17 @@ func (s *syncerTestSuite) Test_ServiceNotCreatedWhenPortsIsEmpty() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allServices, _ := s.kubeClient.CoreV1().Services(namespace).List(context.Background(), metav1.ListOptions{})
+	allServices := s.listServices(namespace)
 	s.Len(allServices.Items, 0)
 }
 
 func (s *syncerTestSuite) Test_ServiceNotCreatedForJobWithPhaseDone() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -322,8 +380,8 @@ func (s *syncerTestSuite) Test_ServiceNotCreatedForJobWithPhaseDone() {
 				{Name: "job5", Phase: radixv1.BatchJobPhaseActive},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -334,15 +392,11 @@ func (s *syncerTestSuite) Test_ServiceNotCreatedForJobWithPhaseDone() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allServices, _ := s.kubeClient.CoreV1().Services(namespace).List(context.Background(), metav1.ListOptions{})
+	allServices := s.listServices(namespace)
 	s.ElementsMatch([]string{getKubeServiceName(batchName, "job4"), getKubeServiceName(batchName, "job5")}, slice.Map(allServices.Items, func(svc corev1.Service) string { return svc.GetName() }))
 }
 
@@ -376,11 +430,9 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 			},
 		},
 	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	rd, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	s.applyRadixDeploymentEnvVarsConfigMaps(s.kubeUtil, rd)
+	batch = s.createBatch(namespace, batch)
+	rd = s.createRD(namespace, rd)
+	s.applyRadixDeploymentEnvVarsConfigMaps(rd)
 
 	expectedPodSecurityContext := securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault))
 	expectedContainerSecurityContext := securitycontext.Container(securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault))
@@ -426,7 +478,7 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 	sut := s.createSyncer(batch, cfg)
 	s.Require().NoError(sut.OnSync(context.Background()))
 
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs := s.listJobs(namespace)
 	s.Len(allJobs.Items, 2)
 	for _, jobName := range []string{job1Name, job2Name} {
 		jobKubeJobs := slice.FindAll(allJobs.Items, func(job batchv1.Job) bool { return job.Name == getKubeJobName(batchName, jobName) })
@@ -473,8 +525,7 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 		s.ElementsMatch(expectedTolerations, kubejob.Spec.Template.Spec.Tolerations)
 		s.Len(kubejob.Spec.Template.Spec.Volumes, 0)
 		s.Len(kubejob.Spec.Template.Spec.Containers[0].VolumeMounts, 0)
-		services, err := s.kubeClient.CoreV1().Services(namespace).List(context.Background(), metav1.ListOptions{})
-		s.Require().NoError(err)
+		services := s.listServices(namespace)
 		s.Len(services.Items, 0)
 	}
 }
@@ -488,7 +539,7 @@ func (s *syncerTestSuite) Test_BatchJobVariableOverridesComponentEnvVar() {
 	//   may not be specified when `value` is not empty
 	appName, batchName, componentName, namespace, rdName, imageName := "any-app", "any-batch", "update-database", "any-ns", "any-rd", "any-image"
 	jobName := "job1"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -499,8 +550,8 @@ func (s *syncerTestSuite) Test_BatchJobVariableOverridesComponentEnvVar() {
 				{Name: jobName, Variables: radixv1.EnvVarsMap{"UPDATE_SCOPE": "computed"}},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	rd := s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -512,18 +563,14 @@ func (s *syncerTestSuite) Test_BatchJobVariableOverridesComponentEnvVar() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	rd, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	// Populate the env-vars ConfigMap so that UPDATE_SCOPE becomes a ConfigMapKeyRef env var
-	s.applyRadixDeploymentEnvVarsConfigMaps(s.kubeUtil, rd)
+	s.applyRadixDeploymentEnvVarsConfigMaps(rd)
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
 
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	kubejob := jobs.Items[0]
 
@@ -572,7 +619,7 @@ func (s *syncerTestSuite) Test_JobVariables() {
 
 	for name, tt := range tests {
 		s.Run(name, func() {
-			batch := &radixv1.RadixBatch{
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -583,8 +630,8 @@ func (s *syncerTestSuite) Test_JobVariables() {
 						{Name: jobName1, Variables: tt.jobVariables},
 					},
 				},
-			}
-			rd := &radixv1.RadixDeployment{
+			})
+			s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{
 					Jobs: []radixv1.RadixDeployJobComponent{
@@ -595,17 +642,12 @@ func (s *syncerTestSuite) Test_JobVariables() {
 						},
 					},
 				},
-			}
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			sut := s.createSyncer(batch, config.Config{})
 			s.Require().NoError(sut.OnSync(s.T().Context()))
 
-			jobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
-			s.Require().NoError(err)
+			jobs := s.listJobs(namespace)
 			s.Require().Len(jobs.Items, 1)
 
 			envVarMap := make(map[string]string)
@@ -637,12 +679,10 @@ func (s *syncerTestSuite) Test_BatchRetainsPodStatusesWhenRunningPodDeleted() {
 		Name: getKubeJobName(batch.Name, batchJob.Name), Labels: jobLabels,
 		Status: batchv1.JobStatus{Active: 1},
 	}}
-	pod := &corev1.Pod{
+	pod := s.createPod(batch.Namespace, &corev1.Pod{
 		Name: "any-pod", Labels: jobLabels,
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	_, err := s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	// Save the observed running pod status as a previous reconcile would.
 	status, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
@@ -653,7 +693,7 @@ func (s *syncerTestSuite) Test_BatchRetainsPodStatusesWhenRunningPodDeleted() {
 	s.Require().Equal(radixv1.PodRunning, expectedPodStatuses[0].Phase)
 
 	// Deleting the pod, without deleting the Job, should not erase the previously recorded pod status.
-	s.Require().NoError(s.kubeClient.CoreV1().Pods(batch.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
+	s.Require().NoError(s.dynamicClient.Delete(ctx, pod))
 	updatedStatus, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
 	s.Require().NoError(err)
 	s.Require().Len(updatedStatus.RadixBatchJobPodStatuses, 1,
@@ -694,8 +734,7 @@ func (s *syncerTestSuite) Test_RestartDoesNotCountPreviousExecutionPodSuccess() 
 		podForJob("old-success", oldJob, corev1.PodSucceeded),
 		podForJob("current-running", currentJob, corev1.PodRunning),
 	} {
-		_, err := s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-		s.Require().NoError(err)
+		s.createPod(batch.Namespace, pod)
 	}
 
 	// During background deletion, a pod from the previous execution can still match the batch-job labels.
@@ -706,7 +745,7 @@ func (s *syncerTestSuite) Test_RestartDoesNotCountPreviousExecutionPodSuccess() 
 	sut.radixBatch.Status.JobStatuses = []radixv1.RadixBatchJobStatus{status}
 
 	for _, podName := range []string{"old-success", "current-running"} {
-		s.Require().NoError(s.kubeClient.CoreV1().Pods(batch.Namespace).Delete(ctx, podName, metav1.DeleteOptions{}))
+		s.Require().NoError(s.dynamicClient.Delete(ctx, &corev1.Pod{Name: podName, Namespace: batch.Namespace}))
 	}
 	currentJob.Status = batchv1.JobStatus{
 		Succeeded: 1,
@@ -739,12 +778,10 @@ func (s *syncerTestSuite) Test_FailedBatchJobDoesNotReportDeletedPodAsRunning() 
 		Name: getKubeJobName(batch.Name, batchJob.Name), Labels: jobLabels,
 		Status: batchv1.JobStatus{Active: 1},
 	}}
-	pod := &corev1.Pod{
+	pod := s.createPod(batch.Namespace, &corev1.Pod{
 		Name: "any-pod", Labels: jobLabels,
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	_, err := s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	// Save the running pod status before its final state becomes unavailable.
 	status, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
@@ -754,7 +791,7 @@ func (s *syncerTestSuite) Test_FailedBatchJobDoesNotReportDeletedPodAsRunning() 
 	s.Require().Equal(radixv1.PodRunning, status.RadixBatchJobPodStatuses[0].Phase)
 
 	// Kubernetes reports Job failure after the pod has been deleted.
-	s.Require().NoError(s.kubeClient.CoreV1().Pods(batch.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
+	s.Require().NoError(s.dynamicClient.Delete(ctx, pod))
 	jobs[0].Status = batchv1.JobStatus{
 		Failed: 1,
 		Conditions: []batchv1.JobCondition{{
@@ -836,7 +873,7 @@ func (s *syncerTestSuite) Test_SucceededBatchJobMarksNewestMissingAttemptSucceed
 
 func (s *syncerTestSuite) Test_SyncStatusDoesNotSaveTerminalStatusWhenPodListFails() {
 	ctx := s.T().Context()
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch("any-ns", &radixv1.RadixBatch{
 		Name: "any-batch", Namespace: "any-ns",
 		Labels: map[string]string{kube.RadixAppLabel: "any-app", kube.RadixComponentLabel: "compute"},
 		Spec: radixv1.RadixBatchSpec{
@@ -847,29 +884,29 @@ func (s *syncerTestSuite) Test_SyncStatusDoesNotSaveTerminalStatusWhenPodListFai
 			Name: "job1", Phase: radixv1.BatchJobPhaseRunning,
 			RadixBatchJobPodStatuses: []radixv1.RadixBatchJobPodStatus{{Name: "deleted-pod", Phase: radixv1.PodRunning}},
 		}}},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(batch.Namespace).Create(ctx, batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	sut := s.createSyncer(batch, config.Config{}).(*syncer)
+	})
+	listError := true
+	interceptedClient := interceptor.NewClient(s.dynamicClient.(client.WithWatch), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if listError {
+				if _, ok := list.(*corev1.PodList); ok {
+					return errors.New("pod list unavailable")
+				}
+			}
+			return c.List(ctx, list, opts...)
+		},
+	})
+	sut := s.createSyncerWithClient(interceptedClient, batch, config.Config{}).(*syncer)
 	jobLabels := sut.batchJobIdentifierLabel("job1", "any-app")
-	_, err = s.kubeClient.BatchV1().Jobs(batch.Namespace).Create(ctx, &batchv1.Job{
+	s.createJob(batch.Namespace, &batchv1.Job{
 		Name: getKubeJobName(batch.Name, "job1"), Labels: jobLabels,
 		Status: batchv1.JobStatus{Conditions: []batchv1.JobCondition{{
 			Type: batchv1.JobComplete, Status: corev1.ConditionTrue,
 		}}},
-	}, metav1.CreateOptions{})
-	s.Require().NoError(err)
-
-	listError := true
-	s.kubeClient.PrependReactor("list", "pods", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		if listError {
-			return true, nil, errors.New("pod list unavailable")
-		}
-		return false, nil, nil
 	})
+
 	s.Require().ErrorContains(sut.syncStatus(ctx, nil), "pod list unavailable")
-	savedBatch, err := s.radixClient.RadixV1().RadixBatches(batch.Namespace).Get(ctx, batch.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	savedBatch := s.getBatch(batch.Namespace, batch.Name)
 	s.Require().Len(savedBatch.Status.JobStatuses, 1)
 	s.Equal(radixv1.BatchJobPhaseRunning, savedBatch.Status.JobStatuses[0].Phase)
 	s.Equal(radixv1.PodRunning, savedBatch.Status.JobStatuses[0].RadixBatchJobPodStatuses[0].Phase,
@@ -877,8 +914,7 @@ func (s *syncerTestSuite) Test_SyncStatusDoesNotSaveTerminalStatusWhenPodListFai
 
 	listError = false
 	s.Require().NoError(sut.syncStatus(ctx, nil))
-	savedBatch, err = s.radixClient.RadixV1().RadixBatches(batch.Namespace).Get(ctx, batch.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	savedBatch = s.getBatch(batch.Namespace, batch.Name)
 	s.Equal(radixv1.BatchJobPhaseSucceeded, savedBatch.Status.JobStatuses[0].Phase)
 	s.Equal(radixv1.PodFailed, savedBatch.Status.JobStatuses[0].RadixBatchJobPodStatuses[0].Phase)
 }
@@ -900,9 +936,7 @@ func (s *syncerTestSuite) Test_StoppedBatchJobMarksMissingActivePodsStopped() {
 			batchJob := &radixv1.RadixBatchJob{Name: "job1"}
 			jobLabels := sut.batchJobIdentifierLabel(batchJob.Name, "any-app")
 			jobs := []*batchv1.Job{{Name: "any-job", Labels: jobLabels, Status: batchv1.JobStatus{Active: 1}}}
-			pod := &corev1.Pod{Name: "any-pod", Labels: jobLabels, Status: corev1.PodStatus{Phase: podPhase}}
-			_, err := s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			pod := s.createPod(batch.Namespace, &corev1.Pod{Name: "any-pod", Labels: jobLabels, Status: corev1.PodStatus{Phase: podPhase}})
 			status, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
 			s.Require().NoError(err)
 			batch.Status.JobStatuses = []radixv1.RadixBatchJobStatus{status}
@@ -910,7 +944,7 @@ func (s *syncerTestSuite) Test_StoppedBatchJobMarksMissingActivePodsStopped() {
 			s.Require().Equal(radixv1.RadixBatchJobPodPhase(podPhase), status.RadixBatchJobPodStatuses[0].Phase)
 
 			// A stop must normalize retained active entries even after the pod has disappeared.
-			s.Require().NoError(s.kubeClient.CoreV1().Pods(batch.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
+			s.Require().NoError(s.dynamicClient.Delete(ctx, pod))
 			batchJob.Stop = new(true)
 			updatedStatus, err := sut.buildBatchJobStatus(ctx, batchJob, nil)
 			s.Require().NoError(err)
@@ -948,8 +982,7 @@ func (s *syncerTestSuite) Test_BatchRetainsDeletedRetryPodStatusWhenFailedAttemp
 		{Name: "failed-attempt", Labels: jobLabels, OwnerReferences: jobOwner, Status: corev1.PodStatus{Phase: corev1.PodFailed}},
 		{Name: "running-retry", Labels: jobLabels, OwnerReferences: jobOwner, Status: corev1.PodStatus{Phase: corev1.PodRunning}},
 	} {
-		_, err := s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-		s.Require().NoError(err)
+		s.createPod(batch.Namespace, pod)
 	}
 	status, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
 	s.Require().NoError(err)
@@ -957,7 +990,7 @@ func (s *syncerTestSuite) Test_BatchRetainsDeletedRetryPodStatusWhenFailedAttemp
 	s.Require().Len(status.RadixBatchJobPodStatuses, 2)
 
 	// The failed attempt remains listable, but must not cause the deleted retry's history to be discarded.
-	s.Require().NoError(s.kubeClient.CoreV1().Pods(batch.Namespace).Delete(ctx, "running-retry", metav1.DeleteOptions{}))
+	s.Require().NoError(s.dynamicClient.Delete(ctx, &corev1.Pod{Name: "running-retry", Namespace: batch.Namespace}))
 	updatedStatus, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
 	s.Require().NoError(err)
 	s.Equal(radixv1.BatchJobPhaseActive, updatedStatus.Phase)
@@ -986,21 +1019,19 @@ func (s *syncerTestSuite) Test_BatchRefreshesObservedRetryWithoutChangingHistory
 		},
 	}
 	expectedHistory := jobStatus.DeepCopy().RadixBatchJobPodStatuses
-	newRetry, err := s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, &corev1.Pod{
+	newRetry := s.createPod(batch.Namespace, &corev1.Pod{
 		Name: "new-retry", Labels: sut.batchJobIdentifierLabel(jobStatus.Name, "any-app"),
 		Status: corev1.PodStatus{Phase: corev1.PodPending, ContainerStatuses: []corev1.ContainerStatus{{
 			Name: "compute", State: corev1.ContainerState{Waiting: &corev1.ContainerStateWaiting{Reason: "ContainerCreating"}},
 		}}},
-	}, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	s.Require().NoError(sut.updateJobAndPodStatuses(ctx, jobStatus.Name, jobStatus, 0, nil))
 	s.Require().Len(jobStatus.RadixBatchJobPodStatuses, 3)
 	s.Require().Equal("ContainerCreating", jobStatus.RadixBatchJobPodStatuses[2].Reason)
 
 	// Refresh the observed retry, preserving history and clearing its obsolete waiting reason.
 	newRetry.Status = corev1.PodStatus{Phase: corev1.PodRunning}
-	_, err = s.kubeClient.CoreV1().Pods(batch.Namespace).UpdateStatus(ctx, newRetry, metav1.UpdateOptions{})
-	s.Require().NoError(err)
+	s.Require().NoError(s.dynamicClient.Status().Update(ctx, newRetry))
 	s.Require().NoError(sut.updateJobAndPodStatuses(ctx, jobStatus.Name, jobStatus, 0, nil))
 	s.Require().Len(jobStatus.RadixBatchJobPodStatuses, 3)
 	s.Equal(expectedHistory, jobStatus.RadixBatchJobPodStatuses[:2])
@@ -1014,7 +1045,7 @@ func (s *syncerTestSuite) Test_BatchRefreshesObservedRetryWithoutChangingHistory
 // saves must keep the new history.
 func (s *syncerTestSuite) Test_RecreatedJobRetainsPodHistoryAcrossStatusUpdates() {
 	ctx := s.T().Context()
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch("any-ns", &radixv1.RadixBatch{
 		Name: "any-batch", Namespace: "any-ns",
 		Labels: map[string]string{kube.RadixAppLabel: "any-app", kube.RadixComponentLabel: "compute"},
 		Spec: radixv1.RadixBatchSpec{
@@ -1025,20 +1056,15 @@ func (s *syncerTestSuite) Test_RecreatedJobRetainsPodHistoryAcrossStatusUpdates(
 			Name: "job1", Phase: radixv1.BatchJobPhaseActive,
 			RadixBatchJobPodStatuses: []radixv1.RadixBatchJobPodStatus{{Name: "previous-execution", Phase: radixv1.PodFailed}},
 		}}},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(batch.Namespace).Create(ctx, batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{}).(*syncer)
 	batchJob := batch.Spec.Jobs[0]
 	sut.restartedJobs[batchJob.Name] = batchJob
 	jobLabels := sut.batchJobIdentifierLabel(batchJob.Name, "any-app")
-	_, err = s.kubeClient.BatchV1().Jobs(batch.Namespace).Create(ctx, &batchv1.Job{
+	s.createJob(batch.Namespace, &batchv1.Job{
 		Name: "recreated-job", Labels: jobLabels, Status: batchv1.JobStatus{Active: 1},
-	}, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	pod := &corev1.Pod{Name: "new-pod", Labels: jobLabels, Status: corev1.PodStatus{Phase: corev1.PodRunning}}
-	_, err = s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
+	pod := s.createPod(batch.Namespace, &corev1.Pod{Name: "new-pod", Labels: jobLabels, Status: corev1.PodStatus{Phase: corev1.PodRunning}})
 
 	// An intermediate save must replace history from the previous execution.
 	s.Require().NoError(sut.syncStatus(ctx, nil))
@@ -1048,10 +1074,9 @@ func (s *syncerTestSuite) Test_RecreatedJobRetainsPodHistoryAcrossStatusUpdates(
 	s.Require().Equal(pod.Name, expectedPodStatuses[0].Name)
 
 	// A later save in the same reconcile must retain the new execution's missing pod.
-	s.Require().NoError(s.kubeClient.CoreV1().Pods(batch.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
+	s.Require().NoError(s.dynamicClient.Delete(ctx, pod))
 	s.Require().NoError(sut.syncStatus(ctx, nil))
-	updatedBatch, err := s.radixClient.RadixV1().RadixBatches(batch.Namespace).Get(ctx, batch.Name, metav1.GetOptions{})
-	s.Require().NoError(err)
+	updatedBatch := s.getBatch(batch.Namespace, batch.Name)
 	s.Require().Len(updatedBatch.Status.JobStatuses, 1)
 	s.Require().Len(updatedBatch.Status.JobStatuses[0].RadixBatchJobPodStatuses, 1,
 		"later status saves must not discard history recorded after Job recreation")
@@ -1063,12 +1088,14 @@ func (s *syncerTestSuite) Test_FailedStatusUpdateKeepsRestartMarker() {
 		Name: "any-batch", Namespace: "any-ns",
 		Spec: radixv1.RadixBatchSpec{Jobs: []radixv1.RadixBatchJob{{Name: "job1"}}},
 	}
-	sut := s.createSyncer(batch, config.Config{}).(*syncer)
+	failingClient := interceptor.NewClient(s.dynamicClient.(client.WithWatch), interceptor.Funcs{
+		SubResourceUpdate: func(ctx context.Context, c client.Client, subResourceName string, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+			return errors.New("status write failed")
+		},
+	})
+	sut := s.createSyncerWithClient(failingClient, batch, config.Config{}).(*syncer)
 	batchJob := batch.Spec.Jobs[0]
 	sut.restartedJobs[batchJob.Name] = batchJob
-	s.radixClient.PrependReactor("update", "radixbatches", func(action k8stesting.Action) (bool, runtime.Object, error) {
-		return true, nil, errors.New("status write failed")
-	})
 
 	s.Require().ErrorContains(sut.syncStatus(s.T().Context(), nil), "status write failed")
 	s.Equal(batchJob, sut.restartedJobs[batchJob.Name], "the reset must remain pending until status is saved")
@@ -1089,18 +1116,14 @@ func (s *syncerTestSuite) Test_BatchRecreatesDeletedKubernetesJob() {
 	jobLabels := sut.batchJobIdentifierLabel(batchJob.Name, "any-app")
 
 	// Emulate starting a Kubernetes job and pod as a result of the RadixBatchJob being created
-	jobs := []*batchv1.Job{{
+	jobs := []*batchv1.Job{s.createJob(batch.Namespace, &batchv1.Job{
 		Name: getKubeJobName(batch.Name, batchJob.Name), Labels: jobLabels,
 		Status: batchv1.JobStatus{Active: 1},
-	}}
-	_, err := s.kubeClient.BatchV1().Jobs(batch.Namespace).Create(ctx, jobs[0], metav1.CreateOptions{})
-	s.Require().NoError(err)
-	pod := &corev1.Pod{
+	})}
+	pod := s.createPod(batch.Namespace, &corev1.Pod{
 		Name: "any-pod", Labels: jobLabels,
 		Status: corev1.PodStatus{Phase: corev1.PodRunning},
-	}
-	_, err = s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	// Save the observed running pod status as a previous reconcile would.
 	status, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
@@ -1111,18 +1134,20 @@ func (s *syncerTestSuite) Test_BatchRecreatesDeletedKubernetesJob() {
 	s.Require().Equal(radixv1.PodRunning, expectedPodStatuses[0].Phase)
 
 	// Simulate cascading deletion explicitly: the fake client has no garbage collector.
-	s.Require().NoError(s.kubeClient.BatchV1().Jobs(batch.Namespace).Delete(ctx, jobs[0].Name, metav1.DeleteOptions{}))
-	s.Require().NoError(s.kubeClient.CoreV1().Pods(batch.Namespace).Delete(ctx, pod.Name, metav1.DeleteOptions{}))
+	s.Require().NoError(s.dynamicClient.Delete(ctx, jobs[0]))
+	s.Require().NoError(s.dynamicClient.Delete(ctx, pod))
 	rd := &radixv1.RadixDeployment{Name: "any-rd", Namespace: batch.Namespace, Spec: radixv1.RadixDeploymentSpec{AppName: "any-app"}}
 	component := &radixv1.RadixDeployJobComponent{Name: "compute", Image: "any-image"}
 	s.Require().NoError(sut.reconcileKubeJob(ctx, batchJob, rd, component, nil, nil, nil))
-	jobs[0], err = s.kubeClient.BatchV1().Jobs(batch.Namespace).Get(ctx, jobs[0].Name, metav1.GetOptions{})
-	s.Require().NoError(err, "the deleted Kubernetes Job must be recreated")
+	recreatedJob := &batchv1.Job{}
+	s.Require().NoError(s.dynamicClient.Get(ctx, client.ObjectKey{Namespace: batch.Namespace, Name: jobs[0].Name}, recreatedJob), "the deleted Kubernetes Job must be recreated")
+	jobs[0] = recreatedJob
 
 	// Simulate the Job controller creating a new pod and verify its name replaces the old one.
-	pod.Name, pod.Labels = "replacement-pod", jobs[0].Spec.Template.Labels
-	_, err = s.kubeClient.CoreV1().Pods(batch.Namespace).Create(ctx, pod, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	pod = s.createPod(batch.Namespace, &corev1.Pod{
+		Name: "replacement-pod", Labels: jobs[0].Spec.Template.Labels,
+		Status: corev1.PodStatus{Phase: corev1.PodRunning},
+	})
 	updatedStatus, err := sut.buildBatchJobStatus(ctx, batchJob, jobs)
 	s.Require().NoError(err)
 	s.Require().Len(updatedStatus.RadixBatchJobPodStatuses, 1)
@@ -1168,16 +1193,14 @@ func (s *syncerTestSuite) Test_BatchWithCustomImages() {
 			},
 		},
 	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	rd, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	s.applyRadixDeploymentEnvVarsConfigMaps(s.kubeUtil, rd)
+	batch = s.createBatch(namespace, batch)
+	rd = s.createRD(namespace, rd)
+	s.applyRadixDeploymentEnvVarsConfigMaps(rd)
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
 
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs := s.listJobs(namespace)
 	kubeJob1, ok := slice.FindFirst(allJobs.Items, func(job batchv1.Job) bool { return job.Name == getKubeJobName(batchName, job1Name) })
 	if s.True(ok, "Kube job1 should be created") {
 		s.Equal(imageName1, kubeJob1.Spec.Template.Spec.Containers[0].Image)
@@ -1191,7 +1214,7 @@ func (s *syncerTestSuite) Test_BatchWithCustomImages() {
 		s.Equal(imageName3, kubeJob3.Spec.Template.Spec.Containers[0].Image)
 	}
 
-	err = s.createPodForJob(kubeJob1, namespace, imageName1, imageId1)
+	err := s.createPodForJob(kubeJob1, namespace, imageName1, imageId1)
 	s.Require().NoError(err, "should be able to create pod for job1")
 	err = s.createPodForJob(kubeJob2, namespace, imageName2, imageId2)
 	s.Require().NoError(err, "should be able to create pod for job1")
@@ -1200,8 +1223,8 @@ func (s *syncerTestSuite) Test_BatchWithCustomImages() {
 
 	s.Require().NoError(sut.OnSync(context.Background()))
 
-	radixBatchList, err := s.radixClient.RadixV1().RadixBatches(namespace).List(context.Background(), metav1.ListOptions{})
-	s.Require().NoError(err, "should be able to list batches")
+	radixBatchList := &radixv1.RadixBatchList{}
+	s.Require().NoError(s.dynamicClient.List(context.Background(), radixBatchList, client.InNamespace(namespace)), "should be able to list batches")
 	s.Len(radixBatchList.Items, 1, "only one batch should be created")
 
 	radixBatchStatus := radixBatchList.Items[0].Status
@@ -1247,43 +1270,41 @@ func (s *syncerTestSuite) createPodForJob(kubeJob batchv1.Job, namespace string,
 			},
 		},
 	}
-	_, err := s.kubeClient.CoreV1().Pods(namespace).Create(context.Background(), pod, metav1.CreateOptions{})
-	return err
+	return s.dynamicClient.Create(context.Background(), pod)
 }
 
 func (s *syncerTestSuite) Test_JobImage() {
 	const batchName, componentName, namespace, rdName, jobName = "any-batch", "compute", "any-ns", "any-rd", "job1"
 
-	tests := []struct {
-		name              string
+	tests := map[string]struct {
 		jobComponentImage string
 		imageTagName      string
 		jobImage          string
 		want              string
 	}{
-		{name: "image without repo and tag, no imageTagName", jobComponentImage: "alpine", want: "alpine"},
-		{name: "image with repo, no tag, no imageTagName", jobComponentImage: "somerepo/alpine", want: "somerepo/alpine"},
-		{name: "image with repo, org, no tag, no imageTagName", jobComponentImage: "somerepo/org/alpine", want: "somerepo/org/alpine"},
-		{name: "image with repo and domain, org, no tag, no imageTagName", jobComponentImage: "somerepo.com/org/alpine", want: "somerepo.com/org/alpine"},
-		{name: "image without repo and tag with tag, no imageTagName", jobComponentImage: "alpine:abc", want: "alpine:abc"},
-		{name: "image with repo and tag, no imageTagName", jobComponentImage: "somerepo/alpine:abc", want: "somerepo/alpine:abc"},
-		{name: "image with repo, org and tag, no imageTagName", jobComponentImage: "somerepo/org/alpine:abc", want: "somerepo/org/alpine:abc"},
-		{name: "image with repo and domain, org and tag, no imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", want: "somerepo.com/org/alpine:abc"},
-		{name: "image without repo and tag, with imageTagName", jobComponentImage: "alpine", imageTagName: "dfe", want: "alpine:dfe"},
-		{name: "image with repo, no tag, with imageTagName", jobComponentImage: "somerepo/alpine", imageTagName: "dfe", want: "somerepo/alpine:dfe"},
-		{name: "image with repo, org, no tag, with imageTagName", jobComponentImage: "somerepo/org/alpine", imageTagName: "dfe", want: "somerepo/org/alpine:dfe"},
-		{name: "image with repo and domain, org, no tag, with imageTagName", jobComponentImage: "somerepo.com/org/alpine", imageTagName: "dfe", want: "somerepo.com/org/alpine:dfe"},
-		{name: "image without repo and tag with tag, with imageTagName", jobComponentImage: "alpine:abc", imageTagName: "dfe", want: "alpine:dfe"},
-		{name: "image with repo and tag, with imageTagName", jobComponentImage: "somerepo/alpine:abc", imageTagName: "dfe", want: "somerepo/alpine:dfe"},
-		{name: "image with repo, org and tag, with imageTagName", jobComponentImage: "somerepo/org/alpine:abc", imageTagName: "dfe", want: "somerepo/org/alpine:dfe"},
-		{name: "image with repo and domain, org and tag, with imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", imageTagName: "dfe", want: "somerepo.com/org/alpine:dfe"},
-		{name: "image with job image, no imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", jobImage: "otherrepo.com/org/alpine:abc", want: "otherrepo.com/org/alpine:abc"},
-		{name: "image with job image, with imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", jobImage: "otherrepo.com/org/alpine:abc", imageTagName: "dfe", want: "otherrepo.com/org/alpine:dfe"},
+		"image without repo and tag, no imageTagName":                {jobComponentImage: "alpine", want: "alpine"},
+		"image with repo, no tag, no imageTagName":                   {jobComponentImage: "somerepo/alpine", want: "somerepo/alpine"},
+		"image with repo, org, no tag, no imageTagName":              {jobComponentImage: "somerepo/org/alpine", want: "somerepo/org/alpine"},
+		"image with repo and domain, org, no tag, no imageTagName":   {jobComponentImage: "somerepo.com/org/alpine", want: "somerepo.com/org/alpine"},
+		"image without repo and tag with tag, no imageTagName":       {jobComponentImage: "alpine:abc", want: "alpine:abc"},
+		"image with repo and tag, no imageTagName":                   {jobComponentImage: "somerepo/alpine:abc", want: "somerepo/alpine:abc"},
+		"image with repo, org and tag, no imageTagName":              {jobComponentImage: "somerepo/org/alpine:abc", want: "somerepo/org/alpine:abc"},
+		"image with repo and domain, org and tag, no imageTagName":   {jobComponentImage: "somerepo.com/org/alpine:abc", want: "somerepo.com/org/alpine:abc"},
+		"image without repo and tag, with imageTagName":              {jobComponentImage: "alpine", imageTagName: "dfe", want: "alpine:dfe"},
+		"image with repo, no tag, with imageTagName":                 {jobComponentImage: "somerepo/alpine", imageTagName: "dfe", want: "somerepo/alpine:dfe"},
+		"image with repo, org, no tag, with imageTagName":            {jobComponentImage: "somerepo/org/alpine", imageTagName: "dfe", want: "somerepo/org/alpine:dfe"},
+		"image with repo and domain, org, no tag, with imageTagName": {jobComponentImage: "somerepo.com/org/alpine", imageTagName: "dfe", want: "somerepo.com/org/alpine:dfe"},
+		"image without repo and tag with tag, with imageTagName":     {jobComponentImage: "alpine:abc", imageTagName: "dfe", want: "alpine:dfe"},
+		"image with repo and tag, with imageTagName":                 {jobComponentImage: "somerepo/alpine:abc", imageTagName: "dfe", want: "somerepo/alpine:dfe"},
+		"image with repo, org and tag, with imageTagName":            {jobComponentImage: "somerepo/org/alpine:abc", imageTagName: "dfe", want: "somerepo/org/alpine:dfe"},
+		"image with repo and domain, org and tag, with imageTagName": {jobComponentImage: "somerepo.com/org/alpine:abc", imageTagName: "dfe", want: "somerepo.com/org/alpine:dfe"},
+		"image with job image, no imageTagName":                      {jobComponentImage: "somerepo.com/org/alpine:abc", jobImage: "otherrepo.com/org/alpine:abc", want: "otherrepo.com/org/alpine:abc"},
+		"image with job image, with imageTagName":                    {jobComponentImage: "somerepo.com/org/alpine:abc", jobImage: "otherrepo.com/org/alpine:abc", imageTagName: "dfe", want: "otherrepo.com/org/alpine:dfe"},
 	}
 
-	for _, tt := range tests {
-		s.Run(tt.name, func() {
-			batch := &radixv1.RadixBatch{
+	for name, tt := range tests {
+		s.Run(name, func() {
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1294,25 +1315,20 @@ func (s *syncerTestSuite) Test_JobImage() {
 						{Name: jobName, Image: tt.jobImage, ImageTagName: tt.imageTagName},
 					},
 				},
-			}
-			rd := &radixv1.RadixDeployment{
+			})
+			s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{
 					Jobs: []radixv1.RadixDeployJobComponent{
 						{Name: componentName, Image: tt.jobComponentImage},
 					},
 				},
-			}
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			sut := s.createSyncer(batch, config.Config{})
 			s.Require().NoError(sut.OnSync(s.T().Context()))
 
-			jobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
-			s.Require().NoError(err)
+			jobs := s.listJobs(namespace)
 			s.Require().Len(jobs.Items, 1)
 			s.Equal(tt.want, jobs.Items[0].Spec.Template.Spec.Containers[0].Image)
 		})
@@ -1420,7 +1436,7 @@ func (s *syncerTestSuite) Test_Batch_AffinityFromRuntime() {
 
 	for name, tt := range tests {
 		s.Run(name, func() {
-			batch := &radixv1.RadixBatch{
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1431,25 +1447,20 @@ func (s *syncerTestSuite) Test_Batch_AffinityFromRuntime() {
 						{Name: jobName, Runtime: tt.batchJobRuntime},
 					},
 				},
-			}
-			rd := &radixv1.RadixDeployment{
+			})
+			s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{
 					Jobs: []radixv1.RadixDeployJobComponent{
 						{Name: componentName, Image: imageName, Runtime: tt.rdRuntime},
 					},
 				},
-			}
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			sut := s.createSyncer(batch, cfg)
 			s.Require().NoError(sut.OnSync(s.T().Context()))
 
-			allJobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
-			s.Require().NoError(err)
+			allJobs := s.listJobs(namespace)
 			s.Require().Len(allJobs.Items, 1)
 			kubejob := allJobs.Items[0]
 			s.Equal(tt.expectedAffinity, kubejob.Spec.Template.Spec.Affinity)
@@ -1486,11 +1497,13 @@ func (s *syncerTestSuite) Test_Batch_ImagePullSecrets() {
 		},
 	}
 
-	for testName, test := range tests {
+	for testName, tc := range tests {
 		s.Run(testName, func() {
-			appName, envName, batchName, jobComponentName, rdName, jobName := "any-app", "any-env", "any-batch", "compute", "any-rd", "any-jobname"
-			namespace := utils.GetEnvironmentNamespace(appName, envName)
-			batch := &radixv1.RadixBatch{
+			rd := test.Load[*radixv1.RadixDeployment]("testdata/rd-imagepullsecrets.yaml")
+			rd.Spec.ImagePullSecrets = tc.rdImagePullSecrets
+			namespace := rd.Namespace
+			batchName, jobComponentName, rdName, jobName := "any-batch", "compute", rd.Name, "any-jobname"
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1501,35 +1514,23 @@ func (s *syncerTestSuite) Test_Batch_ImagePullSecrets() {
 						{Name: jobName},
 					},
 				},
-			}
+			})
+			s.createRD(namespace, rd)
 
-			rd := utils.NewDeploymentBuilder().
-				WithAppName(appName).
-				WithEnvironment(envName).
-				WithDeploymentName(rdName).
-				WithImagePullSecrets(test.rdImagePullSecrets).
-				WithJobComponents(
-					utils.NewDeployJobComponentBuilder().WithName(jobComponentName),
-				).BuildRD()
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
-
-			cfg := config.Config{Common: config.CommonConfig{ExternalRegistryAuthSecret: test.defaultRegistryAuthSecret}}
+			cfg := config.Config{Common: config.CommonConfig{ExternalRegistryAuthSecret: tc.defaultRegistryAuthSecret}}
 			sut := s.createSyncer(batch, cfg)
 			s.Require().NoError(sut.OnSync(context.Background()))
-			allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+			allJobs := s.listJobs(namespace)
 			s.Require().Len(allJobs.Items, 1)
 			kubejob := allJobs.Items[0]
-			s.ElementsMatch(test.expectedImagePullSecrets, kubejob.Spec.Template.Spec.ImagePullSecrets)
+			s.ElementsMatch(tc.expectedImagePullSecrets, kubejob.Spec.Template.Spec.ImagePullSecrets)
 		})
 	}
 }
 
 func (s *syncerTestSuite) Test_JobNotCreatedForJobWithPhaseDone() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1553,8 +1554,8 @@ func (s *syncerTestSuite) Test_JobNotCreatedForJobWithPhaseDone() {
 				{Name: "job5", Phase: radixv1.BatchJobPhaseActive},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -1564,22 +1565,18 @@ func (s *syncerTestSuite) Test_JobNotCreatedForJobWithPhaseDone() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs := s.listJobs(namespace)
 	s.ElementsMatch([]string{getKubeJobName(batchName, "job4"), getKubeJobName(batchName, "job5")}, slice.Map(allJobs.Items, func(job batchv1.Job) string { return job.GetName() }))
 }
 
 func (s *syncerTestSuite) Test_BatchJobTimeLimitSeconds() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
 	job1Name, job2Name := "job1", "job2"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1591,8 +1588,8 @@ func (s *syncerTestSuite) Test_BatchJobTimeLimitSeconds() {
 				{Name: job2Name, TimeLimitSeconds: new(int64(234))},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -1603,14 +1600,10 @@ func (s *syncerTestSuite) Test_BatchJobTimeLimitSeconds() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs := s.listJobs(namespace)
 	s.Require().Len(allJobs.Items, 2)
 	job1 := slice.FindAll(allJobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, job1Name) })[0]
 	s.Equal(new(int64(123)), job1.Spec.Template.Spec.ActiveDeadlineSeconds)
@@ -1621,7 +1614,7 @@ func (s *syncerTestSuite) Test_BatchJobTimeLimitSeconds() {
 func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithJobComponentDefault() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
 	job1Name, job2Name := "job1", "job2"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1633,8 +1626,8 @@ func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithJobComponentDefault() {
 				{Name: job2Name, BackoffLimit: new(int32(5))},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -1645,14 +1638,10 @@ func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithJobComponentDefault() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs := s.listJobs(namespace)
 	s.Require().Len(allJobs.Items, 2)
 	job1 := slice.FindAll(allJobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, job1Name) })[0]
 	s.Equal(new(int32(4)), job1.Spec.BackoffLimit)
@@ -1663,7 +1652,7 @@ func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithJobComponentDefault() {
 func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithoutJobComponentDefault() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
 	job1Name, job2Name := "job1", "job2"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1675,8 +1664,8 @@ func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithoutJobComponentDefault()
 				{Name: job2Name, BackoffLimit: new(int32(5))},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -1686,14 +1675,10 @@ func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithoutJobComponentDefault()
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs := s.listJobs(namespace)
 	s.Require().Len(allJobs.Items, 2)
 	job1 := slice.FindAll(allJobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, job1Name) })[0]
 	s.Equal(new(int32(0)), job1.Spec.BackoffLimit)
@@ -1704,7 +1689,7 @@ func (s *syncerTestSuite) Test_BatchJobBackoffLimit_WithoutJobComponentDefault()
 func (s *syncerTestSuite) Test_JobWithIdentity() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
 	jobName := "any-job"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1713,8 +1698,8 @@ func (s *syncerTestSuite) Test_JobWithIdentity() {
 			},
 			Jobs: []radixv1.RadixBatchJob{{Name: jobName}},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -1725,11 +1710,7 @@ func (s *syncerTestSuite) Test_JobWithIdentity() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{
 		Runtime: config.RuntimeConfig{
@@ -1743,7 +1724,7 @@ func (s *syncerTestSuite) Test_JobWithIdentity() {
 		},
 	})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	expectedPodLabels := map[string]string{kube.RadixAppLabel: appName, kube.RadixAppIDLabel: "00000000000000000000000001", kube.RadixComponentLabel: componentName, kube.RadixJobTypeLabel: kube.RadixJobTypeJobSchedule, kube.RadixBatchNameLabel: batchName, kube.RadixBatchJobNameLabel: jobName, "azure.workload.identity/use": "true"}
 	s.Equal(expectedPodLabels, jobs.Items[0].Spec.Template.Labels)
@@ -1754,7 +1735,14 @@ func (s *syncerTestSuite) Test_JobWithIdentity() {
 func (s *syncerTestSuite) Test_JobWithPayload() {
 	appName, batchName, componentName, namespace, rdName, payloadPath, secretName, secretKey := "any-app", "any-job", "compute", "any-ns", "any-rd", "/mnt/path", "any-payload-secret", "any-payload-key"
 	jobName := "any-job"
-	batch := &radixv1.RadixBatch{
+	s.createSecret(namespace, &corev1.Secret{
+		Name: secretName,
+		Labels: radixlabels.Merge(radixlabels.ForJobScheduleJobType(),
+			radixlabels.ForApplicationName(appName),
+			radixlabels.ForComponentName(componentName), radixlabels.ForBatchName(batchName)),
+		Data: map[string][]byte{secretKey: []byte("any-payload")},
+	})
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1771,8 +1759,8 @@ func (s *syncerTestSuite) Test_JobWithPayload() {
 				},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -1783,25 +1771,11 @@ func (s *syncerTestSuite) Test_JobWithPayload() {
 				},
 			},
 		},
-	}
-	secret := corev1.Secret{
-		Name: secretName,
-		Labels: radixlabels.Merge(radixlabels.ForJobScheduleJobType(),
-			radixlabels.ForApplicationName(appName),
-			radixlabels.ForComponentName(componentName), radixlabels.ForBatchName(batchName)),
-		Data: map[string][]byte{secretKey: []byte("any-payload")},
-	}
-
-	_, err := s.kubeClient.CoreV1().Secrets(namespace).Create(context.Background(), &secret, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	s.Equal(getKubeJobName(batchName, jobName), jobs.Items[0].Name)
 	s.Require().Len(jobs.Items[0].Spec.Template.Spec.Volumes, 1)
@@ -1829,7 +1803,7 @@ func (s *syncerTestSuite) Test_ReadOnlyFileSystem() {
 	}
 	for name, test := range tests {
 		s.Run(name, func() {
-			batch := &radixv1.RadixBatch{
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1840,9 +1814,9 @@ func (s *syncerTestSuite) Test_ReadOnlyFileSystem() {
 						{Name: "any"},
 					},
 				},
-			}
+			})
 
-			rd := &radixv1.RadixDeployment{
+			s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{
 					AppName: appName,
@@ -1853,15 +1827,11 @@ func (s *syncerTestSuite) Test_ReadOnlyFileSystem() {
 						},
 					},
 				},
-			}
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			sut := s.createSyncer(batch, config.Config{})
 			s.Require().NoError(sut.OnSync(context.Background()))
-			jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+			jobs := s.listJobs(namespace)
 			s.Require().Len(jobs.Items, 1)
 			job1 := jobs.Items[0]
 			s.Equal(test.expectedReadOnlyFileSystem, job1.Spec.Template.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem)
@@ -1884,7 +1854,7 @@ func (s *syncerTestSuite) Test_RunAsUser() {
 	}
 	for name, test := range tests {
 		s.Run(name, func() {
-			batch := &radixv1.RadixBatch{
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1895,9 +1865,9 @@ func (s *syncerTestSuite) Test_RunAsUser() {
 						{Name: "any"},
 					},
 				},
-			}
+			})
 
-			rd := &radixv1.RadixDeployment{
+			s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{
 					AppName: appName,
@@ -1908,15 +1878,11 @@ func (s *syncerTestSuite) Test_RunAsUser() {
 						},
 					},
 				},
-			}
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			sut := s.createSyncer(batch, config.Config{})
 			s.Require().NoError(sut.OnSync(context.Background()))
-			jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+			jobs := s.listJobs(namespace)
 			s.Require().Len(jobs.Items, 1)
 			job1 := jobs.Items[0]
 			s.Equal(test.expectedRunAsUser, job1.Spec.Template.Spec.Containers[0].SecurityContext.RunAsUser)
@@ -1927,7 +1893,7 @@ func (s *syncerTestSuite) Test_RunAsUser() {
 func (s *syncerTestSuite) Test_JobWithResources() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-job", "compute", "any-ns", "any-rd"
 	job1Name, job2Name := "job1", "job2"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -1942,8 +1908,8 @@ func (s *syncerTestSuite) Test_JobWithResources() {
 				}},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -1957,15 +1923,11 @@ func (s *syncerTestSuite) Test_JobWithResources() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 2)
 	job1 := slice.FindAll(jobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, job1Name) })[0]
 	s.Equal(int64(800), job1.Spec.Template.Spec.Containers[0].Resources.Limits.Cpu().MilliValue())
@@ -1982,7 +1944,7 @@ func (s *syncerTestSuite) Test_JobWithResources() {
 func (s *syncerTestSuite) Test_JobWithResources_MemoryLimitLiftedToBatchJobRequest() {
 	const batchName, componentName, namespace, rdName, jobName = "any-batch", "compute", "any-ns", "any-rd", "job1"
 
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2000,8 +1962,8 @@ func (s *syncerTestSuite) Test_JobWithResources_MemoryLimitLiftedToBatchJobReque
 				},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			Jobs: []radixv1.RadixDeployJobComponent{
@@ -2011,11 +1973,7 @@ func (s *syncerTestSuite) Test_JobWithResources_MemoryLimitLiftedToBatchJobReque
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	cfg := config.Config{
 		Runtime: config.RuntimeConfig{
@@ -2041,8 +1999,7 @@ func (s *syncerTestSuite) Test_JobWithResources_MemoryLimitLiftedToBatchJobReque
 	sut := s.createSyncer(batch, cfg)
 	s.Require().NoError(sut.OnSync(s.T().Context()))
 
-	jobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
-	s.Require().NoError(err)
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	s.Require().Len(jobs.Items[0].Spec.Template.Spec.Containers, 1)
 
@@ -2055,7 +2012,7 @@ func (s *syncerTestSuite) Test_JobWithVolumeMounts() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-job", "compute", "any-ns", "any-rd"
 	jobName := "any-job"
 	s.createNamespace(namespace, appName)
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2064,8 +2021,8 @@ func (s *syncerTestSuite) Test_JobWithVolumeMounts() {
 			},
 			Jobs: []radixv1.RadixBatchJob{{Name: jobName}},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -2078,15 +2035,11 @@ func (s *syncerTestSuite) Test_JobWithVolumeMounts() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	job := slice.FindAll(jobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, jobName) })[0]
 	s.Require().Len(job.Spec.Template.Spec.Volumes, 1)
@@ -2099,7 +2052,7 @@ func (s *syncerTestSuite) Test_JobWithAzureSecretRefs() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-job", "compute", "any-app-dev", "any-rd"
 	jobName := "any-job"
 	s.createNamespace(namespace, appName)
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2108,8 +2061,8 @@ func (s *syncerTestSuite) Test_JobWithAzureSecretRefs() {
 			},
 			Jobs: []radixv1.RadixBatchJob{{Name: jobName}},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	rd := s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName:     appName,
@@ -2126,17 +2079,14 @@ func (s *syncerTestSuite) Test_JobWithAzureSecretRefs() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	rd, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	deploySyncer := deployment.NewDeploymentSyncer(s.kubeClient, s.kubeUtil, s.radixClient, s.dynamicClient, s.certClient, utils.NewRegistrationBuilder().WithName(appName).BuildRR(), rd, nil, config.Config{})
+	})
+	rr := test.Load[*radixv1.RadixRegistration]("testdata/rr.yaml")
+	deploySyncer := deployment.NewDeploymentSyncer(s.dynamicClient, rr, rd, nil, config.Config{})
 	s.Require().NoError(deploySyncer.OnSync(context.Background()))
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	job := slice.FindAll(jobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, jobName) })[0]
 	s.Require().Len(job.Spec.Template.Spec.Volumes, 2)
@@ -2148,7 +2098,7 @@ func (s *syncerTestSuite) Test_JobWithAzureSecretRefs() {
 func (s *syncerTestSuite) Test_StopJob() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-batch", "compute", "any-ns", "any-rd"
 	job1Name, job2Name := "job1", "job2"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2160,8 +2110,8 @@ func (s *syncerTestSuite) Test_StopJob() {
 				{Name: job2Name},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -2171,31 +2121,28 @@ func (s *syncerTestSuite) Test_StopJob() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	// Run initial sync to ensure k8s jobs are created
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs := s.listJobs(namespace)
 	s.Require().Len(allJobs.Items, 2)
 
 	// Stop first job and check that k8s job is deleted
+	batch = s.getBatch(namespace, batchName)
 	batch.Spec.Jobs[0].Stop = new(true)
+	s.Require().NoError(s.dynamicClient.Update(context.Background(), batch))
 	sut = s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	allJobs, _ = s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	allJobs = s.listJobs(namespace)
 	s.Require().Len(allJobs.Items, 1)
 	s.Equal(getKubeJobName(batchName, job2Name), allJobs.Items[0].GetName())
-
 }
 
 func (s *syncerTestSuite) Test_SyncErrorWhenJobMissingInRadixDeployment() {
 	appName, batchName, componentName, namespace, rdName, missingComponentName := "any-app", "any-batch", "compute", "any-ns", "any-rd", "incorrect-job"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2204,8 +2151,8 @@ func (s *syncerTestSuite) Test_SyncErrorWhenJobMissingInRadixDeployment() {
 			},
 			Jobs: []radixv1.RadixBatchJob{{Name: "any-job-name"}},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -2215,17 +2162,13 @@ func (s *syncerTestSuite) Test_SyncErrorWhenJobMissingInRadixDeployment() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
-	err = sut.OnSync(context.Background())
+	err := sut.OnSync(context.Background())
 	s.Equal(err, newReconcileRadixDeploymentJobSpecNotFoundError(rdName, missingComponentName))
 	var target reconcileStatus
 	s.ErrorAs(err, &target)
-	batch, _ = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batch.GetName(), metav1.GetOptions{})
+	batch = s.getBatch(namespace, batch.GetName())
 	s.Equal(radixv1.BatchConditionTypeWaiting, batch.Status.Condition.Type)
 	s.Equal(invalidDeploymentReferenceReason, batch.Status.Condition.Reason)
 	s.Equal(err.Error(), batch.Status.Condition.Message)
@@ -2234,7 +2177,7 @@ func (s *syncerTestSuite) Test_SyncErrorWhenJobMissingInRadixDeployment() {
 
 func (s *syncerTestSuite) Test_SyncErrorWhenRadixDeploymentDoesNotExist() {
 	batchName, namespace, missingRdName, anyJobComponentName := "any-batch", "any-ns", "missing-rd", "any-job"
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2243,16 +2186,14 @@ func (s *syncerTestSuite) Test_SyncErrorWhenRadixDeploymentDoesNotExist() {
 			},
 			Jobs: []radixv1.RadixBatchJob{{Name: "any-job-name"}},
 		},
-	}
+	})
 
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
 	sut := s.createSyncer(batch, config.Config{})
-	err = sut.OnSync(context.Background())
+	err := sut.OnSync(context.Background())
 	s.Equal(err, newReconcileRadixDeploymentNotFoundError(missingRdName))
 	var target reconcileStatus
 	s.ErrorAs(err, &target)
-	batch, _ = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batch.GetName(), metav1.GetOptions{})
+	batch = s.getBatch(namespace, batch.GetName())
 	s.Equal(radixv1.BatchConditionTypeWaiting, batch.Status.Condition.Type)
 	s.Equal(invalidDeploymentReferenceReason, batch.Status.Condition.Reason)
 	s.Equal(radixv1.RadixBatchReconcileFailed, batch.Status.ReconcileStatus)
@@ -2260,7 +2201,7 @@ func (s *syncerTestSuite) Test_SyncErrorWhenRadixDeploymentDoesNotExist() {
 
 func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 	batchName, namespace, missingRdName, anyJobComponentName := "any-batch", "any-ns", "missing-rd", "any-job"
-	batch := &radixv1.RadixBatch{
+	batchTemplate := &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2279,7 +2220,6 @@ func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 		phase radixv1.RadixBatchJobPhase
 	}
 	type scenarioSpec struct {
-		testName                  string
 		stopStatus                map[string]bool
 		expectedSyncErr           error
 		expectedType              radixv1.RadixBatchConditionType
@@ -2289,9 +2229,8 @@ func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 		expectedCompletionTimeSet bool
 	}
 
-	scenarios := []scenarioSpec{
-		{
-			testName:                  "stop flag not set",
+	scenarios := map[string]scenarioSpec{
+		"stop flag not set": {
 			expectedSyncErr:           newReconcileRadixDeploymentNotFoundError(missingRdName),
 			expectedType:              radixv1.BatchConditionTypeWaiting,
 			expectedReason:            invalidDeploymentReferenceReason,
@@ -2299,8 +2238,7 @@ func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 			expectedCompletionTimeSet: false,
 			expectedJobStatuses:       []expectedJobStatusSpec{{name: "job1", phase: radixv1.BatchJobPhaseWaiting}, {name: "job2", phase: radixv1.BatchJobPhaseWaiting}},
 		},
-		{
-			testName:                  "stop flag set to false for both jobs",
+		"stop flag set to false for both jobs": {
 			stopStatus:                map[string]bool{"job1": false, "job2": false},
 			expectedSyncErr:           newReconcileRadixDeploymentNotFoundError(missingRdName),
 			expectedType:              radixv1.BatchConditionTypeWaiting,
@@ -2309,8 +2247,7 @@ func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 			expectedCompletionTimeSet: false,
 			expectedJobStatuses:       []expectedJobStatusSpec{{name: "job1", phase: radixv1.BatchJobPhaseWaiting}, {name: "job2", phase: radixv1.BatchJobPhaseWaiting}},
 		},
-		{
-			testName:                  "stop flag set to true for job1",
+		"stop flag set to true for job1": {
 			stopStatus:                map[string]bool{"job1": true, "job2": false},
 			expectedSyncErr:           newReconcileRadixDeploymentNotFoundError(missingRdName),
 			expectedType:              radixv1.BatchConditionTypeWaiting,
@@ -2319,8 +2256,7 @@ func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 			expectedCompletionTimeSet: false,
 			expectedJobStatuses:       []expectedJobStatusSpec{{name: "job1", phase: radixv1.BatchJobPhaseStopped}, {name: "job2", phase: radixv1.BatchJobPhaseWaiting}},
 		},
-		{
-			testName:                  "stop flag set to true for both jobs",
+		"stop flag set to true for both jobs": {
 			stopStatus:                map[string]bool{"job1": true, "job2": true},
 			expectedSyncErr:           nil,
 			expectedType:              radixv1.BatchConditionTypeCompleted,
@@ -2331,18 +2267,18 @@ func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 		},
 	}
 
-	for _, scenario := range scenarios {
-		s.Run(scenario.testName, func() {
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
+	for name, scenario := range scenarios {
+		s.Run(name, func() {
+			batch := batchTemplate.DeepCopy()
 			for jobName, stop := range scenario.stopStatus {
 				i := slice.FindIndex(batch.Spec.Jobs, func(j radixv1.RadixBatchJob) bool { return j.Name == jobName })
 				batch.Spec.Jobs[i].Stop = new(stop)
 			}
+			batch = s.createBatch(namespace, batch)
 			sut := s.createSyncer(batch, config.Config{})
-			err = sut.OnSync(context.Background())
+			err := sut.OnSync(context.Background())
 			s.Equal(scenario.expectedSyncErr, err)
-			batch, _ = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batch.GetName(), metav1.GetOptions{})
+			batch = s.getBatch(namespace, batch.GetName())
 			s.Equal(scenario.expectedType, batch.Status.Condition.Type)
 			s.Equal(scenario.expectedReason, batch.Status.Condition.Reason)
 			s.Equal(scenario.expectedMessage, batch.Status.Condition.Message)
@@ -2353,7 +2289,6 @@ func (s *syncerTestSuite) Test_HandleJobStopWhenMissingRadixDeploymentConfig() {
 			s.ElementsMatch(scenario.expectedJobStatuses, actualJobStatus)
 		})
 	}
-
 }
 
 func (s *syncerTestSuite) Test_BatchJobStatus() {
@@ -2768,12 +2703,10 @@ func (s *syncerTestSuite) Test_BatchJobStatus() {
 	for testName, test := range tests {
 		s.Run(testName, func() {
 
-			rd := &radixv1.RadixDeployment{
+			s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{AppName: appName, Jobs: []radixv1.RadixDeployJobComponent{{Name: jobComponentName}}},
-			}
-			_, err := s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			batch := &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
@@ -2786,27 +2719,23 @@ func (s *syncerTestSuite) Test_BatchJobStatus() {
 				batch.Status.JobStatuses = []radixv1.RadixBatchJobStatus{*currentStatus}
 				batch.Status.JobStatuses[0].Name = batchJobName
 			}
-			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			batch = s.createBatch(namespace, batch)
 
 			// Create k8s jobs required for building batch status
 			if kubeJob := test.job.kubeJob; kubeJob != nil {
-				j := &batchv1.Job{
+				s.createJob(namespace, &batchv1.Job{
 					Name:              getKubeJobName(batchName, batchJobName),
 					Namespace:         namespace,
 					Labels:            jobLabelsFunc(batchJobName),
 					CreationTimestamp: kubeJob.creationTimestamp,
 					Status:            kubeJob.status,
-				}
-				_, err = s.kubeClient.BatchV1().Jobs(namespace).Create(context.Background(), j, metav1.CreateOptions{})
-				s.Require().NoError(err)
+				})
 			}
 
 			// Run test
 			sut := s.createSyncer(batch, config.Config{}, WithClock(clock.NewFakeClock(now)))
 			s.Require().NoError(sut.OnSync(context.Background()))
-			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batchName, metav1.GetOptions{})
-			s.Require().NoError(err)
+			batch = s.getBatch(namespace, batchName)
 
 			expectedStatus := test.expectedStatus
 			expectedStatus.Name = batchJobName
@@ -2925,12 +2854,10 @@ func (s *syncerTestSuite) Test_BatchStatusCondition() {
 	for testName, test := range tests {
 		s.Run(testName, func() {
 
-			rd := &radixv1.RadixDeployment{
+			s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{AppName: appName, Jobs: []radixv1.RadixDeployJobComponent{{Name: jobComponentName}}},
-			}
-			_, err := s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			batch := &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
@@ -2942,23 +2869,19 @@ func (s *syncerTestSuite) Test_BatchStatusCondition() {
 			for batchJobName, job := range test.jobs {
 				batch.Spec.Jobs = append(batch.Spec.Jobs, radixv1.RadixBatchJob{Name: batchJobName, Stop: &job.stop})
 
-				j := &batchv1.Job{
+				s.createJob(namespace, &batchv1.Job{
 					Name:      getKubeJobName(batchName, batchJobName),
 					Namespace: namespace,
 					Labels:    jobLabelsFunc(batchJobName),
 					Status:    job.kubeJobStatus,
-				}
-				_, err = s.kubeClient.BatchV1().Jobs(namespace).Create(context.Background(), j, metav1.CreateOptions{})
-				s.Require().NoError(err)
+				})
 			}
-			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			batch = s.createBatch(namespace, batch)
 
 			// Run test
 			sut := s.createSyncer(batch, config.Config{}, WithClock(clock.NewFakeClock(now)))
 			s.Require().NoError(sut.OnSync(context.Background()))
-			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batchName, metav1.GetOptions{})
-			s.Require().NoError(err)
+			batch = s.getBatch(namespace, batchName)
 
 			actualJobPhases := slice.Map(batch.Status.JobStatuses, func(s radixv1.RadixBatchJobStatus) radixv1.RadixBatchJobPhase { return s.Phase })
 			s.ElementsMatch(test.expectedStatus.jobPhases, actualJobPhases)
@@ -2978,7 +2901,7 @@ func (s *syncerTestSuite) Test_ShouldRestartBatchJobNotRestartedBefore() {
 		batchJob2Name    = "job2"
 		restartTime      = "2020-01-01T08:00:00Z"
 	)
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -2999,32 +2922,25 @@ func (s *syncerTestSuite) Test_ShouldRestartBatchJobNotRestartedBefore() {
 				{Name: batchJob2Name, Phase: radixv1.BatchJobPhaseSucceeded},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
 			Jobs:    []radixv1.RadixDeployJobComponent{{Name: jobComponentName}},
 		},
-	}
-	kubeJob := &batchv1.Job{
+	})
+	s.createJob(namespace, &batchv1.Job{
 		Name:   "any-previous-job-name",
 		Labels: radixlabels.Merge(radixlabels.ForBatchName(batchName), radixlabels.ForBatchJobName(batchJob1Name)),
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.kubeClient.BatchV1().Jobs(namespace).Create(context.Background(), kubeJob, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batchName, metav1.GetOptions{})
-	s.Require().NoError(err)
+	batch = s.getBatch(namespace, batchName)
 	s.Equal(restartTime, batch.Status.JobStatuses[0].Restart)
 	s.Equal(radixv1.BatchJobPhaseWaiting, batch.Status.JobStatuses[0].Phase)
 	s.Equal(radixv1.BatchConditionTypeActive, batch.Status.Condition.Type)
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	s.Equal(getKubeJobName(batchName, batchJob1Name), jobs.Items[0].GetName())
 }
@@ -3041,7 +2957,7 @@ func (s *syncerTestSuite) Test_ShouldRestartBatchJobWithNewRestartTimestamp() {
 		newRestartTime   = "2020-01-01T08:00:00Z"
 		oldRestartTime   = "2020-01-01T07:00:00Z"
 	)
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -3062,32 +2978,25 @@ func (s *syncerTestSuite) Test_ShouldRestartBatchJobWithNewRestartTimestamp() {
 				{Name: batchJob2Name, Phase: radixv1.BatchJobPhaseSucceeded},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
 			Jobs:    []radixv1.RadixDeployJobComponent{{Name: jobComponentName}},
 		},
-	}
-	kubeJob := &batchv1.Job{
+	})
+	s.createJob(namespace, &batchv1.Job{
 		Name:   "any-previous-job-name",
 		Labels: radixlabels.Merge(radixlabels.ForBatchName(batchName), radixlabels.ForBatchJobName(batchJob1Name)),
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.kubeClient.BatchV1().Jobs(namespace).Create(context.Background(), kubeJob, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batchName, metav1.GetOptions{})
-	s.Require().NoError(err)
+	batch = s.getBatch(namespace, batchName)
 	s.Equal(newRestartTime, batch.Status.JobStatuses[0].Restart)
 	s.Equal(radixv1.BatchJobPhaseWaiting, batch.Status.JobStatuses[0].Phase)
 	s.Equal(radixv1.BatchConditionTypeActive, batch.Status.Condition.Type)
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	s.Equal(getKubeJobName(batchName, batchJob1Name), jobs.Items[0].GetName())
 }
@@ -3104,7 +3013,7 @@ func (s *syncerTestSuite) Test_ShouldNotRestartBatchJobWhenAlreadyRestarted() {
 		restartTime        = "2020-01-01T08:00:00Z"
 		exitingKubeJobName = "any-exiting-kube-job"
 	)
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -3125,32 +3034,25 @@ func (s *syncerTestSuite) Test_ShouldNotRestartBatchJobWhenAlreadyRestarted() {
 				{Name: batchJob2Name, Phase: radixv1.BatchJobPhaseSucceeded},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
 			Jobs:    []radixv1.RadixDeployJobComponent{{Name: jobComponentName}},
 		},
-	}
-	kubeJob := &batchv1.Job{
+	})
+	s.createJob(namespace, &batchv1.Job{
 		Name:   exitingKubeJobName,
 		Labels: radixlabels.Merge(radixlabels.ForBatchName(batchName), radixlabels.ForBatchJobName(batchJob1Name)),
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.kubeClient.BatchV1().Jobs(namespace).Create(context.Background(), kubeJob, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batchName, metav1.GetOptions{})
-	s.Require().NoError(err)
+	batch = s.getBatch(namespace, batchName)
 	s.Equal(restartTime, batch.Status.JobStatuses[0].Restart)
 	s.Equal(radixv1.BatchJobPhaseSucceeded, batch.Status.JobStatuses[0].Phase)
 	s.Equal(radixv1.BatchConditionTypeCompleted, batch.Status.Condition.Type)
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	s.Equal(exitingKubeJobName, jobs.Items[0].GetName())
 }
@@ -3167,7 +3069,7 @@ func (s *syncerTestSuite) Test_ShouldKeepRestartStatusOnSync() {
 		restartTime        = "2020-01-01T08:00:00Z"
 		exitingKubeJobName = "any-exiting-kube-job"
 	)
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -3188,22 +3090,17 @@ func (s *syncerTestSuite) Test_ShouldKeepRestartStatusOnSync() {
 				{Name: batchJob2Name, Phase: radixv1.BatchJobPhaseSucceeded},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
 			Jobs:    []radixv1.RadixDeployJobComponent{{Name: jobComponentName}},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batchName, metav1.GetOptions{})
-	s.Require().NoError(err)
+	batch = s.getBatch(namespace, batchName)
 	s.Equal(restartTime, batch.Status.JobStatuses[0].Restart)
 }
 
@@ -3217,7 +3114,7 @@ func (s *syncerTestSuite) Test_RestartCorrectlyHandledWithIntermediateStatusUpda
 		batchJobName     = "thejob"
 		restartTime      = "2020-01-01T08:00:00Z"
 	)
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -3246,34 +3143,27 @@ func (s *syncerTestSuite) Test_RestartCorrectlyHandledWithIntermediateStatusUpda
 				return jobs
 			}(),
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
 			Jobs:    []radixv1.RadixDeployJobComponent{{Name: jobComponentName}},
 		},
-	}
-	kubeJob := &batchv1.Job{
+	})
+	s.createJob(namespace, &batchv1.Job{
 		Name:   "any-previous-job-name",
 		Labels: radixlabels.Merge(radixlabels.ForBatchName(batchName), radixlabels.ForBatchJobName(batchJobName)),
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.kubeClient.BatchV1().Jobs(namespace).Create(context.Background(), kubeJob, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Get(context.Background(), batchName, metav1.GetOptions{})
-	s.Require().NoError(err)
+	batch = s.getBatch(namespace, batchName)
 	batchJobStatus, foundBatchJobStatus := slice.FindFirst(batch.Status.JobStatuses, func(s radixv1.RadixBatchJobStatus) bool { return s.Name == batchJobName })
 	s.Require().True(foundBatchJobStatus)
 	s.Equal(restartTime, batchJobStatus.Restart)
 	s.Equal(radixv1.BatchJobPhaseWaiting, batchJobStatus.Phase)
 	s.Equal(radixv1.BatchConditionTypeActive, batch.Status.Condition.Type)
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 1)
 	s.Equal(getKubeJobName(batchName, batchJobName), jobs.Items[0].GetName())
 }
@@ -3303,7 +3193,7 @@ func (s *syncerTestSuite) Test_FailurePolicy() {
 			},
 		},
 	}
-	batch := &radixv1.RadixBatch{
+	batch := s.createBatch(namespace, &radixv1.RadixBatch{
 		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 		Spec: radixv1.RadixBatchSpec{
 			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -3315,8 +3205,8 @@ func (s *syncerTestSuite) Test_FailurePolicy() {
 				{Name: jobName2, FailurePolicy: batchJobFailurePolicy},
 			},
 		},
-	}
-	rd := &radixv1.RadixDeployment{
+	})
+	rd := s.createRD(namespace, &radixv1.RadixDeployment{
 		Name: rdName,
 		Spec: radixv1.RadixDeploymentSpec{
 			AppName: appName,
@@ -3327,15 +3217,11 @@ func (s *syncerTestSuite) Test_FailurePolicy() {
 				},
 			},
 		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
+	})
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
+	jobs := s.listJobs(namespace)
 	s.Require().Len(jobs.Items, 2)
 
 	findJobByName := func(name string) func(j batchv1.Job) bool {
@@ -3463,25 +3349,12 @@ func (s *syncerTestSuite) Test_CommandAndArgs() {
 
 	for name, ts := range scenarios {
 		s.Run(name, func() {
-			job1Builder := utils.AnApplicationJobComponent().WithName(jobComponentName).
-				WithImage("radixdev.azurecr.io/job:imagetag").WithSchedulerPort(new(int32(8080))).
-				WithCommand(ts.componentCommand).WithArgs(ts.componentArgs)
-			raBuilder := utils.NewRadixApplicationBuilder().WithAppName(appName).
-				WithEnvironment(env1, "master").WithJobComponents(job1Builder)
+			rd := test.Load[*radixv1.RadixDeployment]("testdata/rd-command-args.yaml")
+			rd.Spec.Jobs[0].Command = ts.componentCommand
+			rd.Spec.Jobs[0].Args = ts.componentArgs
+			s.createRD(namespace, rd)
 
-			rd := utils.NewDeploymentBuilder().
-				WithRadixApplication(raBuilder).
-				WithAppName(appName).
-				WithImageTag("imagetag").
-				WithEnvironment(env1).
-				WithJobComponent(utils.NewDeployJobComponentBuilder().
-					WithName(jobComponentName).
-					WithImage("radixdev.azurecr.io/job:imagetag").
-					WithSchedulerPort(new(int32(8080))).
-					WithCommand(ts.componentCommand).WithArgs(ts.componentArgs)).
-				BuildRD()
-
-			batch := &radixv1.RadixBatch{
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -3492,17 +3365,12 @@ func (s *syncerTestSuite) Test_CommandAndArgs() {
 						{Name: jobName1, Command: ts.jobCommand, Args: ts.jobArgs},
 					},
 				},
-			}
-			_, err := s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
+			})
 
 			sut := s.createSyncer(batch, config.Config{})
 			s.Require().NoError(sut.OnSync(s.T().Context()))
 
-			kubeJobList, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
-			s.Require().NoError(err, "failed to list jobs")
+			kubeJobList := s.listJobs(namespace)
 			s.Require().Len(kubeJobList.Items, 1, "expected one job to be created")
 
 			kubeJobContainer := kubeJobList.Items[0].Spec.Template.Spec.Containers[0]
@@ -3612,7 +3480,7 @@ func (s *syncerTestSuite) Test_SafeToRestartAnnotation() {
 			appName, envName, batchName, componentName, rdName, jobName := "any-app", "any-env", "any-batch", "compute", "any-rd", "any-job"
 			namespace := utils.GetEnvironmentNamespace(appName, envName)
 
-			batch := &radixv1.RadixBatch{
+			batch := s.createBatch(namespace, &radixv1.RadixBatch{
 				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
 				Spec: radixv1.RadixBatchSpec{
 					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
@@ -3627,9 +3495,9 @@ func (s *syncerTestSuite) Test_SafeToRestartAnnotation() {
 						},
 					},
 				},
-			}
+			})
 
-			rd := &radixv1.RadixDeployment{
+			rd := s.createRD(namespace, &radixv1.RadixDeployment{
 				Name: rdName,
 				Spec: radixv1.RadixDeploymentSpec{
 					AppName: appName,
@@ -3642,20 +3510,14 @@ func (s *syncerTestSuite) Test_SafeToRestartAnnotation() {
 						},
 					},
 				},
-			}
-
-			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-			s.Require().NoError(err)
-			s.applyRadixDeploymentEnvVarsConfigMaps(s.kubeUtil, rd)
+			})
+			s.applyRadixDeploymentEnvVarsConfigMaps(rd)
 
 			cfg := config.Config{Operator: config.OperatorConfig{BatchSafeToRestartJobThreshold: tt.threshold}}
 			sut := s.createSyncer(batch, cfg)
 			s.Require().NoError(sut.OnSync(context.Background()))
 
-			allJobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
-			s.Require().NoError(err)
+			allJobs := s.listJobs(namespace)
 			s.Require().Len(allJobs.Items, 1)
 			kubejob := allJobs.Items[0]
 			s.Equal(tt.expectedAnnotationValue, kubejob.Spec.Template.Annotations[safeToEvictAnnotation])

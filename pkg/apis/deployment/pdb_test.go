@@ -5,14 +5,23 @@ import (
 	"testing"
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/stretchr/testify/assert"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/types"
+	"github.com/stretchr/testify/require"
+	policyv1 "k8s.io/api/policy/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
+func listPDBs(t *testing.T, dynamicClient client.Client, namespace string) *policyv1.PodDisruptionBudgetList {
+	t.Helper()
+	pdbs := &policyv1.PodDisruptionBudgetList{}
+	require.NoError(t, dynamicClient.List(context.Background(), pdbs, client.InNamespace(namespace)))
+	return pdbs
+}
+
 func TestHorizontalScaleChangePDB(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyAppName := "anyappname"
 	anyEnvironmentName := "test"
@@ -21,7 +30,7 @@ func TestHorizontalScaleChangePDB(t *testing.T) {
 	componentThreeName := "componentThreeName"
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -46,20 +55,20 @@ func TestHorizontalScaleChangePDB(t *testing.T) {
 	assert.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
 
-	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 	assert.Equal(t, 3, len(expectedDeployments), "Number of deployments wasn't as expected")
 	assert.Equal(t, componentOneName, deployments.Items[0].Name, "app deployment not there")
 
 	// Check PDB is added
-	pdbs, _ := client.PolicyV1().PodDisruptionBudgets(utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)).List(context.Background(), metav1.ListOptions{})
+	pdbs := listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 1, len(pdbs.Items))
 	assert.Equal(t, componentOneName, pdbs.Items[0].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	assert.Equal(t, componentOneName, pdbs.Items[0].ObjectMeta.Labels[kube.RadixComponentLabel])
 	assert.Equal(t, int32(1), pdbs.Items[0].Spec.MinAvailable.IntVal)
 
 	// Remove components
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -74,19 +83,19 @@ func TestHorizontalScaleChangePDB(t *testing.T) {
 	assert.NoError(t, err)
 	t.Run("validate deploy", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := listDeployments(t, prometheusclient, envNamespace)
+		deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, 1, len(expectedDeployments), "Number of deployments wasn't as expected")
 		assert.Equal(t, componentTwoName, deployments.Items[0].Name, "app deployment not there")
 	})
 
 	// Check PDB is removed
-	pdbs, _ = client.PolicyV1().PodDisruptionBudgets(utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)).List(context.Background(), metav1.ListOptions{})
+	pdbs = listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 0, len(pdbs.Items))
 }
 
 func TestObjectSynced_MultiComponentToOneComponent_HandlesPdbChange(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyAppName := "anyappname"
 	anyEnvironmentName := "test"
@@ -95,7 +104,7 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesPdbChange(t *testing.T
 	componentThreeName := "componentThreeName"
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -119,20 +128,20 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesPdbChange(t *testing.T
 	assert.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
 
-	deployments, _ := listDeployments(t, prometheusclient, envNamespace)
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 	assert.Equal(t, 3, len(expectedDeployments), "Number of deployments wasn't as expected")
 	assert.Equal(t, componentOneName, deployments.Items[0].Name, "app deployment not there")
 
 	// Check PDB is added
-	pdbs, _ := client.PolicyV1().PodDisruptionBudgets(utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)).List(context.Background(), metav1.ListOptions{})
+	pdbs := listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 1, len(pdbs.Items))
 	assert.Equal(t, componentOneName, pdbs.Items[0].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	assert.Equal(t, componentOneName, pdbs.Items[0].ObjectMeta.Labels[kube.RadixComponentLabel])
 	assert.Equal(t, int32(1), pdbs.Items[0].Spec.MinAvailable.IntVal)
 
 	// Remove components
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -147,19 +156,19 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesPdbChange(t *testing.T
 	assert.NoError(t, err)
 	t.Run("validate deploy", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := listDeployments(t, prometheusclient, envNamespace)
+		deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, 1, len(expectedDeployments), "Number of deployments wasn't as expected")
 		assert.Equal(t, componentTwoName, deployments.Items[0].Name, "app deployment not there")
 	})
 
 	// Check PDB is removed
-	pdbs, _ = client.PolicyV1().PodDisruptionBudgets(utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)).List(context.Background(), metav1.ListOptions{})
+	pdbs = listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 0, len(pdbs.Items))
 }
 
 func TestObjectSynced_ScalingReplicas_HandlesChange(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyAppName := "anyappname"
 	anyEnvironmentName := "test"
@@ -168,7 +177,7 @@ func TestObjectSynced_ScalingReplicas_HandlesChange(t *testing.T) {
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
 
 	// Define one component with >1 replicas and one component with <2 replicas
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -188,14 +197,14 @@ func TestObjectSynced_ScalingReplicas_HandlesChange(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Check PDB is added
-	pdbs, _ := client.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	pdbs := listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 1, len(pdbs.Items))
 	assert.Equal(t, componentOneName, pdbs.Items[0].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	assert.Equal(t, componentOneName, pdbs.Items[0].ObjectMeta.Labels[kube.RadixComponentLabel])
 	assert.Equal(t, int32(1), pdbs.Items[0].Spec.MinAvailable.IntVal)
 
 	// Define two components with <2 replicas
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -216,11 +225,11 @@ func TestObjectSynced_ScalingReplicas_HandlesChange(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Check PDB is removed
-	pdbs, _ = client.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	pdbs = listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 0, len(pdbs.Items))
 
 	// Define one component with >1 replicas and one component with <2 replicas
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -241,14 +250,14 @@ func TestObjectSynced_ScalingReplicas_HandlesChange(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Check PDB is added
-	pdbs, _ = client.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	pdbs = listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 1, len(pdbs.Items))
 	assert.Equal(t, componentOneName, pdbs.Items[0].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	assert.Equal(t, componentOneName, pdbs.Items[0].ObjectMeta.Labels[kube.RadixComponentLabel])
 	assert.Equal(t, int32(1), pdbs.Items[0].Spec.MinAvailable.IntVal)
 
 	// Delete component with >1 replicas. Expect PDBs to be removed
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -263,13 +272,13 @@ func TestObjectSynced_ScalingReplicas_HandlesChange(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Check PDB is removed
-	pdbs, _ = client.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	pdbs = listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 0, len(pdbs.Items))
 
 	componentThreeName := "componentThreeName"
 
 	// Set 3 components with >1 replicas. Expect 3 PDBs
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -294,17 +303,16 @@ func TestObjectSynced_ScalingReplicas_HandlesChange(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Check PDBs are added
-	pdbs, _ = client.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	pdbs = listPDBs(t, dynamicClient, envNamespace)
 
 	assert.Equal(t, 3, len(pdbs.Items))
 	assert.Equal(t, componentOneName, pdbs.Items[0].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	assert.Equal(t, componentThreeName, pdbs.Items[1].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	assert.Equal(t, componentTwoName, pdbs.Items[2].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
-
 }
 
 func TestObjectSynced_HorizontalScalingReplicas_HandlesChange(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyAppName := "anyappname"
 	anyEnvironmentName := "test"
@@ -313,7 +321,7 @@ func TestObjectSynced_HorizontalScalingReplicas_HandlesChange(t *testing.T) {
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
 
 	// Define one component with >1 replicas and one component with <2 replicas
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -334,14 +342,14 @@ func TestObjectSynced_HorizontalScalingReplicas_HandlesChange(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Check PDB is added
-	pdbs, _ := client.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	pdbs := listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 1, len(pdbs.Items))
 	assert.Equal(t, componentOneName, pdbs.Items[0].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	assert.Equal(t, componentOneName, pdbs.Items[0].ObjectMeta.Labels[kube.RadixComponentLabel])
 	assert.Equal(t, int32(1), pdbs.Items[0].Spec.MinAvailable.IntVal)
 
 	// Define two components with <2 replicas
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -363,12 +371,12 @@ func TestObjectSynced_HorizontalScalingReplicas_HandlesChange(t *testing.T) {
 	assert.NoError(t, err)
 
 	// Check PDB is removed
-	pdbs, _ = client.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	pdbs = listPDBs(t, dynamicClient, envNamespace)
 	assert.Equal(t, 0, len(pdbs.Items))
 }
 
 func TestObjectSynced_UpdatePdb_HandlesChange(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyAppName := "anyappname"
 	anyEnvironmentName := "test"
@@ -376,7 +384,7 @@ func TestObjectSynced_UpdatePdb_HandlesChange(t *testing.T) {
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
 
 	// Define a component with >1 replicas
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -391,22 +399,18 @@ func TestObjectSynced_UpdatePdb_HandlesChange(t *testing.T) {
 
 	assert.NoError(t, err)
 
-	existingPdb, _ := client.PolicyV1().PodDisruptionBudgets(envNamespace).Get(context.Background(), utils.GetPDBName(componentOneName), metav1.GetOptions{})
-	generatedPdb := utils.GetPDBConfig(componentOneName, envNamespace)
-	generatedPdb.ObjectMeta.Labels[kube.RadixComponentLabel] = "wrong"
-	generatedPdb.Spec.Selector.MatchLabels[kube.RadixComponentLabel] = "wrong"
+	existingPdb := &policyv1.PodDisruptionBudget{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: envNamespace, Name: GetPDBNameForComponent(componentOneName)}, existingPdb))
+	existingPdb.ObjectMeta.Labels[kube.RadixComponentLabel] = "wrong"
+	existingPdb.Spec.Selector.MatchLabels[kube.RadixComponentLabel] = "wrong"
+	require.NoError(t, dynamicClient.Update(context.Background(), existingPdb))
 
-	patchBytes, err := kube.MergePodDisruptionBudgets(existingPdb, generatedPdb)
-	assert.NoError(t, err)
-
-	_, err = client.PolicyV1().PodDisruptionBudgets(envNamespace).Patch(context.Background(), utils.GetPDBName(componentOneName), types.StrategicMergePatchType, patchBytes, metav1.PatchOptions{})
-	assert.NoError(t, err)
-
-	pdbWithWrongLabels, _ := client.PolicyV1().PodDisruptionBudgets(envNamespace).Get(context.Background(), utils.GetPDBName(componentOneName), metav1.GetOptions{})
+	pdbWithWrongLabels := &policyv1.PodDisruptionBudget{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: envNamespace, Name: GetPDBNameForComponent(componentOneName)}, pdbWithWrongLabels))
 	assert.Equal(t, "wrong", pdbWithWrongLabels.ObjectMeta.Labels[kube.RadixComponentLabel])
 	assert.Equal(t, "wrong", pdbWithWrongLabels.Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -421,7 +425,8 @@ func TestObjectSynced_UpdatePdb_HandlesChange(t *testing.T) {
 
 	assert.NoError(t, err)
 
-	pdbWithCorrectLabels, _ := client.PolicyV1().PodDisruptionBudgets(envNamespace).Get(context.Background(), utils.GetPDBName(componentOneName), metav1.GetOptions{})
+	pdbWithCorrectLabels := &policyv1.PodDisruptionBudget{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: envNamespace, Name: GetPDBNameForComponent(componentOneName)}, pdbWithCorrectLabels))
 	assert.Equal(t, componentOneName, pdbWithCorrectLabels.ObjectMeta.Labels[kube.RadixComponentLabel])
 	assert.Equal(t, componentOneName, pdbWithCorrectLabels.Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 }

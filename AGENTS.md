@@ -3,8 +3,15 @@
 - **Always** Grill the Human in the loop and ask clarifying questions before starting work.
 - Awoid using deprecetad fields in new code, unless to support legacy behaviour
 
+## Library
+
+- Always prefer dynamicClient
+- Always log out resulting operation when its different from None (eg created, updated)
+
 ## Testing
 
+- Always prefer table tests in the format map[string(name of test)]scenarioStruct
+- Always prefer yaml testData over builder pattern
 - **Always run `make test` to validate changes.** It runs the whole unit test suite (excluding generated clients and e2e). Unchanged packages are served from the Go test cache, so it is fast enough to run after every change.
 - Do not truncate or filter test output in a way that can hide failures (e.g. `| tail -40`). Check the exit code and list every failing test, e.g.:
   ```bash

@@ -9,11 +9,13 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/equinor/radix-operator/pkg/apis/utils/random"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
+	secretsstorev1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 )
 
 const (
@@ -38,8 +40,8 @@ func getRadixDeployComponentVolumeMounts(deployComponent radixv1.RadixCommonDepl
 }
 
 // GarbageCollectVolumeMountsSecretsNoLongerInSpecForComponent Garbage collect volume-mount related secrets that are no longer in the spec
-func GarbageCollectVolumeMountsSecretsNoLongerInSpecForComponent(ctx context.Context, kubeUtil *kube.Kube, namespace string, component radixv1.RadixCommonDeployComponent, excludeSecretNames []string) error {
-	secrets, err := listSecretsForVolumeMounts(ctx, kubeUtil, namespace, component)
+func GarbageCollectVolumeMountsSecretsNoLongerInSpecForComponent(ctx context.Context, dynamicClient client.Client, namespace string, component radixv1.RadixCommonDeployComponent, excludeSecretNames []string) error {
+	secrets, err := listSecretsForVolumeMounts(ctx, dynamicClient, namespace, component)
 	if err != nil {
 		return err
 	}
@@ -48,7 +50,7 @@ func GarbageCollectVolumeMountsSecretsNoLongerInSpecForComponent(ctx context.Con
 		if slice.Any(excludeSecretNames, func(s string) bool { return s == secret.Name }) {
 			continue
 		}
-		if err := kubeUtil.DeleteSecret(ctx, namespace, secret.GetName()); err != nil && !k8serrors.IsNotFound(err) {
+		if err := dynamicClient.Delete(ctx, &secret); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -56,14 +58,14 @@ func GarbageCollectVolumeMountsSecretsNoLongerInSpecForComponent(ctx context.Con
 }
 
 // CreateOrUpdateVolumeMountSecrets creates or updates secrets for volume mounts
-func CreateOrUpdateVolumeMountSecrets(ctx context.Context, kubeUtil *kube.Kube, appName, namespace string, component radixv1.RadixCommonDeployComponent) ([]string, error) {
+func CreateOrUpdateVolumeMountSecrets(ctx context.Context, dynamicClient client.Client, appName, namespace string, component radixv1.RadixCommonDeployComponent) ([]string, error) {
 	var secretsToManage []string
 	for _, volumeMount := range component.GetVolumeMounts() {
 		if volumeMount.HasEmptyDir() || volumeMount.UseAzureIdentity() {
 			continue
 		}
 		secretName := defaults.GetCsiAzureVolumeMountCredsSecretName(component.GetName(), volumeMount.Name)
-		if err := createOrUpdateVolumeMountSecret(ctx, kubeUtil, appName, namespace, component.GetName(), secretName, volumeMount); err != nil {
+		if err := createOrUpdateVolumeMountSecret(ctx, dynamicClient, appName, namespace, component.GetName(), secretName, volumeMount); err != nil {
 			return nil, err
 		}
 		secretsToManage = append(secretsToManage, secretName)
@@ -71,44 +73,33 @@ func CreateOrUpdateVolumeMountSecrets(ctx context.Context, kubeUtil *kube.Kube, 
 	return secretsToManage, nil
 }
 
-func createOrUpdateVolumeMountSecret(ctx context.Context, kubeUtil *kube.Kube, appName, namespace, componentName string, secretName string, volumeMount radixv1.RadixVolumeMount) error {
-	var currentSecret, desiredSecret *corev1.Secret
-	currentSecret, err := kubeUtil.KubeClient().CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil {
-		if !k8serrors.IsNotFound(err) {
-			return fmt.Errorf("failed to get current volume mount secret: %w", err)
-		}
-		desiredSecret = &corev1.Secret{
-			Name:      secretName,
-			Namespace: namespace,
-		}
-		currentSecret = nil
-	} else {
-		desiredSecret = currentSecret.DeepCopy()
+func createOrUpdateVolumeMountSecret(ctx context.Context, dynamicClient client.Client, appName, namespace, componentName string, secretName string, volumeMount radixv1.RadixVolumeMount) error {
+	secret := &corev1.Secret{
+		Name:      secretName,
+		Namespace: namespace,
 	}
 
-	desiredSecret.Labels = map[string]string{
-		kube.RadixAppLabel:             appName,
-		kube.RadixComponentLabel:       componentName,
-		kube.RadixMountTypeLabel:       string(volumeMount.GetVolumeMountType()),
-		kube.RadixVolumeMountNameLabel: volumeMount.Name,
-	}
-	data := map[string][]byte{}
-	data[defaults.CsiAzureCredsAccountKeyPart] = desiredSecret.Data[defaults.CsiAzureCredsAccountKeyPart]
-	if volumeMount.BlobFuse2 == nil || len(volumeMount.BlobFuse2.StorageAccount) == 0 {
-		data[defaults.CsiAzureCredsAccountNamePart] = desiredSecret.Data[defaults.CsiAzureCredsAccountNamePart]
-	}
-	desiredSecret.Data = data
-
-	if currentSecret == nil {
-		if _, err := kubeUtil.CreateSecret(ctx, namespace, desiredSecret); err != nil {
-			return fmt.Errorf("failed to create volume mount secret: %w", err)
+	op, err := controllerutil.CreateOrUpdate(ctx, dynamicClient, secret, func() error {
+		secret.Labels = map[string]string{
+			kube.RadixAppLabel:             appName,
+			kube.RadixComponentLabel:       componentName,
+			kube.RadixMountTypeLabel:       string(volumeMount.GetVolumeMountType()),
+			kube.RadixVolumeMountNameLabel: volumeMount.Name,
 		}
+		data := map[string][]byte{
+			defaults.CsiAzureCredsAccountKeyPart: secret.Data[defaults.CsiAzureCredsAccountKeyPart],
+		}
+		if volumeMount.BlobFuse2 == nil || len(volumeMount.BlobFuse2.StorageAccount) == 0 {
+			data[defaults.CsiAzureCredsAccountNamePart] = secret.Data[defaults.CsiAzureCredsAccountNamePart]
+		}
+		secret.Data = data
 		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create or update volume mount secret: %w", err)
 	}
-
-	if _, err := kubeUtil.UpdateSecret(ctx, currentSecret, desiredSecret); err != nil {
-		return fmt.Errorf("failed to update volume mount secret: %w", err)
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", secret.Namespace).Str("secret", secret.Name).Str("op", string(op)).Msg("reconcile volume mount Secret")
 	}
 
 	return nil
@@ -185,21 +176,21 @@ func getCsiRadixVolumeTypeId(radixVolumeMount *radixv1.RadixVolumeMount) (string
 	return "", fmt.Errorf("volume mount %s is not a blobFuse2 volume mount", radixVolumeMount.Name)
 }
 
-func getComponentSecretRefsVolumes(ctx context.Context, kubeUtil *kube.Kube, namespace string, deployComponent radixv1.RadixCommonDeployComponent, radixDeploymentName string) ([]corev1.Volume, error) {
-	azureKeyVaultVolumes, err := getComponentSecretRefsAzureKeyVaultVolumes(ctx, kubeUtil, namespace, deployComponent, radixDeploymentName)
+func getComponentSecretRefsVolumes(ctx context.Context, dynamicClient client.Client, namespace string, deployComponent radixv1.RadixCommonDeployComponent, radixDeploymentName string) ([]corev1.Volume, error) {
+	azureKeyVaultVolumes, err := getComponentSecretRefsAzureKeyVaultVolumes(ctx, dynamicClient, namespace, deployComponent, radixDeploymentName)
 	if err != nil {
 		return nil, err
 	}
 	return azureKeyVaultVolumes, nil
 }
 
-func getComponentSecretRefsAzureKeyVaultVolumes(ctx context.Context, kubeutil *kube.Kube, namespace string, deployComponent radixv1.RadixCommonDeployComponent, radixDeploymentName string) ([]corev1.Volume, error) {
+func getComponentSecretRefsAzureKeyVaultVolumes(ctx context.Context, dynamicClient client.Client, namespace string, deployComponent radixv1.RadixCommonDeployComponent, radixDeploymentName string) ([]corev1.Volume, error) {
 	secretRef := deployComponent.GetSecretRefs()
 	var volumes []corev1.Volume
 	for _, azureKeyVault := range secretRef.AzureKeyVaults {
 		secretProviderClassName := kube.GetComponentSecretProviderClassName(radixDeploymentName, deployComponent.GetName(), radixv1.RadixSecretRefTypeAzureKeyVault, azureKeyVault.Name)
-		secretProviderClass, err := kubeutil.GetSecretProviderClass(ctx, namespace, secretProviderClassName)
-		if err != nil {
+		secretProviderClass := &secretsstorev1.SecretProviderClass{}
+		if err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: secretProviderClassName}, secretProviderClass); err != nil {
 			return nil, err
 		}
 		for _, secretObject := range secretProviderClass.Spec.SecretObjects {
@@ -262,15 +253,14 @@ func trimVolumeNameToValidLength(volumeName string) string {
 	return fmt.Sprintf("%s-%s", volumeName[:volumeNameMaxLength-nameRandPartLength-1], randString)
 }
 
-func getLabelSelectorForCsiAzureVolumeMountSecret(component radixv1.RadixCommonDeployComponent) string {
-	return fmt.Sprintf("%s=%s, %s=%s", kube.RadixComponentLabel, component.GetName(), kube.RadixMountTypeLabel, string(radixv1.MountTypeBlobFuse2Fuse2CsiAzure))
-}
-
-func listSecretsForVolumeMounts(ctx context.Context, kubeUtil *kube.Kube, namespace string, component radixv1.RadixCommonDeployComponent) ([]*corev1.Secret, error) {
-	csiAzureVolumeMountSecret := getLabelSelectorForCsiAzureVolumeMountSecret(component)
-	csiSecrets, err := kubeUtil.ListSecretsWithSelector(ctx, namespace, csiAzureVolumeMountSecret)
+func listSecretsForVolumeMounts(ctx context.Context, dynamicClient client.Client, namespace string, component radixv1.RadixCommonDeployComponent) ([]corev1.Secret, error) {
+	list := &corev1.SecretList{}
+	err := dynamicClient.List(ctx, list,
+		client.InNamespace(namespace),
+		client.MatchingLabels(radixlabels.ForBlobFuse2VolumeMountSecret(component.GetName())),
+	)
 	if err != nil {
 		return nil, err
 	}
-	return csiSecrets, nil
+	return list.Items, nil
 }

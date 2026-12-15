@@ -17,10 +17,10 @@ import (
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/client-go/util/retry"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -72,7 +72,7 @@ func (s *syncer) reconcileKubeJob(ctx context.Context, batchJob *radixv1.RadixBa
 	}
 
 	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		_, err = s.kubeClient.BatchV1().Jobs(s.radixBatch.GetNamespace()).Create(ctx, job, metav1.CreateOptions{})
+		err := s.dynamicClient.Create(ctx, job)
 		if err == nil {
 			s.restartedJobs[batchJob.Name] = *batchJob
 		}
@@ -95,8 +95,8 @@ func (s *syncer) validatePayloadSecretReference(ctx context.Context, batchJob *r
 	if batchJob.PayloadSecretRef == nil {
 		return nil
 	}
-	payloadSecret, err := s.kubeClient.CoreV1().Secrets(s.radixBatch.GetNamespace()).Get(ctx, batchJob.PayloadSecretRef.Name, metav1.GetOptions{})
-	if err != nil {
+	payloadSecret := &corev1.Secret{}
+	if err := s.dynamicClient.Get(ctx, client.ObjectKey{Namespace: s.radixBatch.GetNamespace(), Name: batchJob.PayloadSecretRef.Name}, payloadSecret); err != nil {
 		return err
 	}
 	if !radixlabels.GetRadixBatchDescendantsSelector(jobComponent.GetName()).Matches(labels.Set(payloadSecret.GetLabels())) {
@@ -113,8 +113,8 @@ func (s *syncer) validatePayloadSecretReference(ctx context.Context, batchJob *r
 
 func (s *syncer) deleteJobs(ctx context.Context, jobsToDelete []*batchv1.Job) error {
 	for _, jobToDelete := range jobsToDelete {
-		err := s.kubeClient.BatchV1().Jobs(jobToDelete.GetNamespace()).Delete(ctx, jobToDelete.GetName(), metav1.DeleteOptions{PropagationPolicy: new(metav1.DeletePropagationBackground)})
-		if err != nil && !errors.IsNotFound(err) {
+		err := s.dynamicClient.Delete(ctx, jobToDelete, client.PropagationPolicy(metav1.DeletePropagationBackground))
+		if client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -216,6 +216,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 
 	job := &batchv1.Job{
 		Name:            kubeJobName,
+		Namespace:       s.radixBatch.GetNamespace(),
 		Labels:          jobLabels,
 		OwnerReferences: ownerReference(s.radixBatch),
 		Annotations:     annotations.ForKubernetesDeploymentObservedGeneration(rd),
@@ -293,7 +294,7 @@ func getJobImage(jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv
 }
 
 func (s *syncer) getContainerEnvironmentVariables(ctx context.Context, rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv1.RadixBatchJob, kubeJobName string) ([]corev1.EnvVar, error) {
-	environmentVariables, err := deployment.GetEnvironmentVariablesForRadixOperator(ctx, s.kubeUtil, s.cfg, rd.Spec.AppName, rd, jobComponent) //nolint:staticcheck
+	environmentVariables, err := deployment.GetEnvironmentVariablesForRadixOperator(ctx, s.dynamicClient, s.cfg, rd.Spec.AppName, rd, jobComponent) //nolint:staticcheck
 	if err != nil {
 		return nil, err
 	}
