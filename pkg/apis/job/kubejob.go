@@ -11,10 +11,12 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	pipelineJob "github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
@@ -26,8 +28,14 @@ func (job *Job) createPipelineJob(ctx context.Context) error {
 		return err
 	}
 
-	_, err = job.kubeclient.BatchV1().Jobs(namespace).Create(ctx, jobConfig, metav1.CreateOptions{})
-	return err
+	createdJob, err := job.kubeclient.BatchV1().Jobs(namespace).Create(ctx, jobConfig, metav1.CreateOptions{})
+	if err != nil {
+		return err
+	}
+	if err := job.createJobPDB(ctx, createdJob); err != nil {
+		return err
+	}
+	return nil
 }
 
 func (job *Job) getPipelineJobConfig() (*batchv1.Job, error) {
@@ -207,4 +215,12 @@ func (job *Job) findJobCondition(jobStatus batchv1.JobStatus) radixv1.RadixJobCo
 	default:
 		return radixv1.JobWaiting
 	}
+}
+
+func (job *Job) createJobPDB(ctx context.Context, kubeJob *batchv1.Job) error {
+	_, err := job.kubeclient.PolicyV1().PodDisruptionBudgets(kubeJob.Namespace).Create(ctx, utils.GetJobPDBConfig(kubeJob), metav1.CreateOptions{})
+	if err != nil && !errors.IsAlreadyExists(err) {
+		return fmt.Errorf("failed to create PDB for pipeline job %s: %w", kubeJob.Name, err)
+	}
+	return nil
 }
