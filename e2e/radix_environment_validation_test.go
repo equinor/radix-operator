@@ -15,9 +15,6 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// The RadixEnvironment webhook validates against an informer cache, so a RadixRegistration created just before can briefly be missing
-const radixEnvironmentWebhookRRNotSyncedMessage = "application does not exist"
-
 func newRadixEnvironment(appName, envName string) *v1.RadixEnvironment {
 	return &v1.RadixEnvironment{
 		Name:   utils.GetEnvironmentNamespace(appName, envName),
@@ -27,13 +24,6 @@ func newRadixEnvironment(appName, envName string) *v1.RadixEnvironment {
 			EnvName: envName,
 		},
 	}
-}
-
-func createRadixEnvironmentWhenWebhookCacheIsSynced(t *testing.T, c client.Client, re *v1.RadixEnvironment, opts ...client.CreateOption) error {
-	t.Helper()
-	return createWhenWebhookCacheIsSynced(t, radixEnvironmentWebhookRRNotSyncedMessage, func(ctx context.Context) error {
-		return c.Create(ctx, re.DeepCopy(), opts...)
-	})
 }
 
 // TestRadixEnvironmentEnvNameValidation tests the CEL validation rule on RadixEnvironmentSpec.EnvName
@@ -100,7 +90,7 @@ func TestRadixEnvironmentEnvNameValidation(t *testing.T) {
 			t.Parallel()
 			re := newRadixEnvironment(appName, tc.envName)
 
-			err := createRadixEnvironmentWhenWebhookCacheIsSynced(t, c, re, client.DryRunAll)
+			err := c.Create(t.Context(), re, client.DryRunAll)
 
 			if tc.shouldError {
 				assert.Error(t, err, "Expected validation error for envName: %q", tc.envName)
@@ -162,7 +152,7 @@ func TestRadixEnvironmentWebhookValidation(t *testing.T) {
 		{
 			name:          "unregistered application is rejected",
 			re:            newRadixEnvironment("test-re-unregistered", "dev"),
-			expectedError: radixEnvironmentWebhookRRNotSyncedMessage,
+			expectedError: "application does not exist",
 		},
 		{
 			name:          "namespace owned by another application is rejected",
@@ -179,7 +169,7 @@ func TestRadixEnvironmentWebhookValidation(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := createRadixEnvironmentWhenWebhookCacheIsSynced(t, c, tc.re, client.DryRunAll)
+			err := c.Create(t.Context(), tc.re, client.DryRunAll)
 
 			if tc.expectedError == "" {
 				assert.NoError(t, err)
@@ -198,7 +188,7 @@ func TestRadixEnvironmentImmutableFields(t *testing.T) {
 	createRadixRegistrationAndNamespaceForTest(t, c, appName)
 
 	re := newRadixEnvironment(appName, "dev")
-	require.NoError(t, createRadixEnvironmentWhenWebhookCacheIsSynced(t, c, re))
+	require.NoError(t, c.Create(t.Context(), re))
 	t.Cleanup(func() { _ = c.Delete(context.Background(), re) })
 
 	testCases := []struct {

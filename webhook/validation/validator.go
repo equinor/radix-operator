@@ -29,7 +29,7 @@ func SetupWebhook(mgr manager.Manager, cfg config.Config) {
 		NewGenericAdmissionValidator(raValidator, raValidator, nil).
 		Register(mgr, RadixApplicationValidatorWebhookPath)
 
-	reValidator := radixenvironment.CreateOnlineValidator(mgr.GetClient())
+	reValidator := radixenvironment.CreateOnlineValidator(mgr.GetAPIReader())
 	genericvalidator.
 		NewGenericAdmissionValidator(reValidator, reValidator, nil).
 		Register(mgr, RadixEnvironmentValidatorWebhookPath)

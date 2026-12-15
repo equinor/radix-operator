@@ -29,14 +29,17 @@ type Validator struct {
 var _ genericvalidator.Validator[*radixv1.RadixEnvironment] = &Validator{}
 var _ genericvalidator.UpdateValidator[*radixv1.RadixEnvironment] = &Validator{}
 
-func CreateOnlineValidator(client client.Client) *Validator {
+// CreateOnlineValidator creates a validator that also checks cluster state. apiReader must read directly from the
+// API server (not from an informer cache): the checks decide ownership of a namespace name, and a RadixRegistration
+// created just before could otherwise be missing from the cache and let another application claim the name.
+func CreateOnlineValidator(apiReader client.Reader) *Validator {
 	return &Validator{
 		createValidators: []validatorFunc{
 			nameValidator,
 			appLabelValidator,
-			createApplicationExistsValidator(client),
-			createNameNotReservedByOtherApplicationValidator(client),
-			createNamespaceUsableValidator(client),
+			createApplicationExistsValidator(apiReader),
+			createNameNotReservedByOtherApplicationValidator(apiReader),
+			createNamespaceUsableValidator(apiReader),
 		},
 	}
 }
@@ -87,10 +90,10 @@ func appLabelValidator(_ context.Context, re *radixv1.RadixEnvironment) (string,
 	return "", nil
 }
 
-func createApplicationExistsValidator(kubeClient client.Client) validatorFunc {
+func createApplicationExistsValidator(apiReader client.Reader) validatorFunc {
 	return func(ctx context.Context, re *radixv1.RadixEnvironment) (string, error) {
 		rr := &radixv1.RadixRegistration{}
-		if err := kubeClient.Get(ctx, client.ObjectKey{Name: re.Spec.AppName}, rr); err != nil {
+		if err := apiReader.Get(ctx, client.ObjectKey{Name: re.Spec.AppName}, rr); err != nil {
 			if k8sErrors.IsNotFound(err) {
 				return "", ErrApplicationNotFound
 			}
@@ -105,10 +108,10 @@ func createApplicationExistsValidator(kubeClient client.Client) validatorFunc {
 // falls under the namespace prefix of a different registered application. Since application "a" with environment "b-prod"
 // and application "a-b" with environment "prod" both resolve to namespace "a-b-prod", the longest registered application
 // name that prefixes the namespace is considered its owner.
-func createNameNotReservedByOtherApplicationValidator(kubeClient client.Client) validatorFunc {
+func createNameNotReservedByOtherApplicationValidator(apiReader client.Reader) validatorFunc {
 	return func(ctx context.Context, re *radixv1.RadixEnvironment) (string, error) {
 		rrList := &radixv1.RadixRegistrationList{}
-		if err := kubeClient.List(ctx, rrList); err != nil {
+		if err := apiReader.List(ctx, rrList); err != nil {
 			log.Ctx(ctx).Error().Err(err).Msg("failed to list RadixRegistrations")
 			return "", ErrInternalError
 		}
@@ -126,10 +129,10 @@ func createNameNotReservedByOtherApplicationValidator(kubeClient client.Client) 
 	}
 }
 
-func createNamespaceUsableValidator(kubeClient client.Client) validatorFunc {
+func createNamespaceUsableValidator(apiReader client.Reader) validatorFunc {
 	return func(ctx context.Context, re *radixv1.RadixEnvironment) (string, error) {
 		namespace := &corev1.Namespace{}
-		if err := kubeClient.Get(ctx, client.ObjectKey{Name: utils.GetEnvironmentNamespace(re.Spec.AppName, re.Spec.EnvName)}, namespace); err != nil {
+		if err := apiReader.Get(ctx, client.ObjectKey{Name: utils.GetEnvironmentNamespace(re.Spec.AppName, re.Spec.EnvName)}, namespace); err != nil {
 			if k8sErrors.IsNotFound(err) {
 				return "", nil
 			}

@@ -446,6 +446,8 @@ func createNamespaceUsableValidator(kubeClient client.Client) validatorFunc {
 // namespace is considered its owner. The RadixEnvironment webhook enforces the same rule on create.
 // An environment that already exists and is owned by this application is exempt, so registering a longer application name
 // later does not block the existing application from updating its RadixApplication.
+// This check gives early feedback when the RadixApplication is applied; the RadixEnvironment webhook, which reads directly
+// from the API server, is the authoritative enforcement point when the operator creates the RadixEnvironment.
 func createEnvironmentNameNotReservedValidator(kubeClient client.Client) validatorFunc {
 	return func(ctx context.Context, ra *radixv1.RadixApplication) ([]string, []error) {
 		rrList := &radixv1.RadixRegistrationList{}
