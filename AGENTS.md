@@ -6,7 +6,7 @@
 ## Library
 
 - Always prefer dynamicClient
-- Always log out resulting operation when its different from None (eg created, updated)
+- When using `op, err := controllerutil.CreateOrUpdate` Always log out resulting operation when its different from None (eg created, updated)
 
 ## Testing
 
