@@ -10,7 +10,7 @@ import (
 
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
-	"github.com/equinor/radix-operator/pkg/apis/metrics"
+	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/volumemount"
 	"github.com/rs/zerolog/log"
@@ -89,7 +89,7 @@ func (deploy *Deployment) OnSync(ctx context.Context) error {
 	}
 
 	deploy.maintainHistoryLimit(ctx, deploy.cfg.Operator.DeploymentHistoryLimit)
-	return metrics.RequestedResources(deploy.cfg, deploy.registration, deploy.radixDeployment)
+	return nil
 }
 
 func (deploy *Deployment) syncStatus(ctx context.Context, reconcileErr error) error {

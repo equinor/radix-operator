@@ -202,14 +202,6 @@ operator:
   defaultAppAdminGroups:
     - "default-app-admin-group1"
     - "default-app-admin-group2"
-  appNsLimitRange:
-    defaultMemory: 500M
-    defaultRequestMemory: 450M
-    defaultRequestCPU: 100m
-  envNsLimitRange:
-    defaultMemory: 555M
-    defaultRequestMemory: 444M
-    defaultRequestCPU: 111m
   batchSafeToRestartJobThreshold: 1234
   azureKeyVaultTenantID: any-tenant-id
   kubernetesAPIPort: 443

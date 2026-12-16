@@ -56,11 +56,6 @@ func (app *Application) reconcile(ctx context.Context) error {
 	}
 	log.Ctx(ctx).Debug().Msg("App namespace created")
 
-	if err := app.createLimitRangeOnAppNamespace(ctx); err != nil {
-		return fmt.Errorf("failed to create limit range on app namespace: %w", err)
-	}
-	log.Ctx(ctx).Debug().Msg("Limit range on app namespace created")
-
 	if err := app.applySecretsForPipelines(ctx); err != nil {
 		return fmt.Errorf("failed to apply pipeline secrets: %w", err)
 	}
