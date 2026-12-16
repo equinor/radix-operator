@@ -21,8 +21,8 @@ This document tracks all packages in `radix-operator` that still depend on stati
 These packages use `dynamicClient` exclusively (production code and unit tests):
 
 - [`pkg/apis/alert`](../pkg/apis/alert) (handler in `operator/alert` still needs a trivial `XS` cleanup)
-- [`pkg/apis/batch`](../pkg/apis/batch) and [`operator/batch/handler.go`](../operator/batch/handler.go)
-- [`pkg/apis/deployment`](../pkg/apis/deployment) and [`operator/deployment/handler.go`](../operator/deployment/handler.go)
+- [`pkg/apis/batch`](../pkg/apis/batch) and [`operator/batch`](../operator/batch)
+- [`pkg/apis/deployment`](../pkg/apis/deployment) and [`operator/deployment`](../operator/deployment)
 - [`pkg/apis/volumemount`](../pkg/apis/volumemount)
 - [`easyauth`](../easyauth) (entire binary)
 - [`webhook`](../webhook) (all production code; only 1 test file still references `kubefake`)
@@ -61,9 +61,7 @@ Note: [`pkg/apis/scheme`](../pkg/apis/scheme) imports `k8s.io/client-go/kubernet
 | [`operator/registration`](../operator/registration) | 2 (235) | 0 (0) | Handler: `kubeClient`, `kubeUtil`, `radixClient`; Controller: informers | No | **XS** *(handler)* | Pair with `pkg/apis/application`. |
 | [`operator/application`](../operator/application) | 2 (210) | 0 (0) | Handler: `kubeClient`, `kubeUtil`, `radixClient`; Controller: informers | No | **XS** *(handler)* | Pair with `pkg/apis/applicationconfig`. |
 | [`operator/job`](../operator/job) | 2 (275) | 0 (0) | Handler: `kubeClient`, `kubeUtil`, `radixClient`; Controller: informers | Partial | **XS** *(handler)* | Pair with `pkg/apis/job`. |
-| [`operator/batch`](../operator/batch) (controller only) | 1 (110) | 0 (0) | `kubeClient`, `radixClient`, `kube/radix` informers | Yes | **S** *(controller)* | Handler is already 100% `dynamicClient`; only `controller.go` still uses static informers. |
-| [`operator/deployment`](../operator/deployment) (controller only) | 1 (177) | 0 (0) | `kubeClient`, `radixClient`, `kube/radix` informers | Yes | **S** *(controller)* | Handler is already 100% `dynamicClient`; only `controller.go` still uses static informers. |
-| [`operator/common`](../operator/common) + all `operator/*/controller.go` + [`operator/main.go`](../operator/main.go) | 12 (~1,700) | 2 (~250) | `kubeInformers`, `radixInformers`, `kubeClient`, `radixClient`, `kubeUtil`, `kedaClient`, `secretProviderClient` | Partial | **XL** | Replacing `common.Controller` + `SharedInformerFactory` across all 8 controllers with controller-runtime `ctrl.Manager` (preserving namespace-partitioned locking, metrics, and secondary-resource owner watches). |
+| [`operator/common`](../operator/common) + remaining `operator/*/controller.go` + [`operator/main.go`](../operator/main.go) | 10 (~1,400) | 2 (~250) | `kubeInformers`, `radixInformers`, `kubeClient`, `radixClient`, `kubeUtil`, `kedaClient`, `secretProviderClient` | Partial | **XL** | Replacing `common.Controller` + `SharedInformerFactory` across remaining controllers with controller-runtime `ctrl.Manager` (preserving namespace-partitioned locking, metrics, and secondary-resource owner watches). |
 
 ### 3. Pipeline Runner (`pipeline-runner/*`)
 

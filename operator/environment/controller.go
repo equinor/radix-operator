@@ -89,6 +89,10 @@ func NewController(ctx context.Context,
 		panic(err)
 	}
 
+	getOwner := func(ctx context.Context, namespace, name string) (any, error) {
+		return radixClient.RadixV1().RadixEnvironments().Get(ctx, name, metav1.GetOptions{})
+	}
+
 	namespaceInformer := kubeInformerFactory.Core().V1().Namespaces()
 	if _, err := namespaceInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		DeleteFunc: func(obj any) {
@@ -202,10 +206,6 @@ func deepEqual(old, new *v1.RadixEnvironment) bool {
 	}
 
 	return true
-}
-
-func getOwner(ctx context.Context, radixClient radixclient.Interface, namespace, name string) (any, error) {
-	return radixClient.RadixV1().RadixEnvironments().Get(ctx, name, metav1.GetOptions{})
 }
 
 func getAddedOrDroppedEnvironmentNames(oldRa *v1.RadixApplication, newRa *v1.RadixApplication) []string {

@@ -160,19 +160,8 @@ func initializeClient(cacheCtx context.Context, configOptions ...utils.Kubernete
 
 	scheme := scheme.NewScheme()
 	cache, err := cache.New(cfg, cache.Options{Scheme: scheme})
-
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize cache")
-	}
-
-	go func() {
-		if err := cache.Start(cacheCtx); err != nil {
-			log.Fatal().Err(err).Msg("Failed to start cache")
-		}
-	}()
-
-	if synced := cache.WaitForCacheSync(cacheCtx); !synced {
-		log.Fatal().Msg("Failed to sync cache")
 	}
 
 	dynClient, err := client.New(cfg, client.Options{Scheme: scheme, Cache: &client.CacheOptions{Reader: cache}})
@@ -211,6 +200,7 @@ func (a *App) Run(ctx context.Context) error {
 	dnsAliasesController := a.createDNSAliasesController(ctx)
 
 	g.Go(func() error { return startMetricsServer(ctx, a.cfg.Operator.MetricsPort) })
+	g.Go(func() error { return a.dynamicCache.Start(ctx) })
 	g.Go(func() error { return registrationController.Run(ctx, a.cfg.Operator.RegistrationControllerThreads) })
 	g.Go(func() error { return applicationController.Run(ctx, a.cfg.Operator.ApplicationControllerThreads) })
 	g.Go(func() error { return environmentController.Run(ctx, a.cfg.Operator.EnvironmentControllerThreads) })
@@ -328,11 +318,9 @@ func (a *App) createDeploymentController(ctx context.Context) *common.Controller
 	)
 
 	return deployment.NewController(ctx,
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil.RadixClient(),
-		handler,
-		a.kubeInformerFactory,
-		a.radixInformerFactory)
+		a.dynamicClient,
+		a.dynamicCache,
+		handler)
 }
 
 func (a *App) createJobController(ctx context.Context) *common.Controller {
@@ -367,10 +355,9 @@ func (a *App) createBatchController(ctx context.Context) *common.Controller {
 	)
 
 	return batch.NewController(ctx,
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil.RadixClient(),
-		handler, a.kubeInformerFactory,
-		a.radixInformerFactory)
+		a.dynamicClient,
+		a.dynamicCache,
+		handler)
 }
 
 func startMetricsServer(ctx context.Context, port int) error {
