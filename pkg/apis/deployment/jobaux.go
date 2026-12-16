@@ -109,10 +109,11 @@ func (deploy *Deployment) createOrUpdateJobAuxDeployment(ctx context.Context, jo
 		}
 
 		depl.Labels = radixlabels.Merge(
+			depl.Labels,
 			radixlabels.ForApplicationName(deploy.registration.Name),
 			radixlabels.ForJobAuxObject(jobComp.GetName(), kube.RadixJobTypeManagerAux),
 		)
-		depl.Annotations = radixannotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment)
+		depl.Annotations = radixannotations.Merge(depl.Annotations, radixannotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment))
 		depl.Spec.Replicas = new(int32(1))
 		depl.Spec.Selector = &metav1.LabelSelector{
 			MatchLabels: desiredMatchLabels,

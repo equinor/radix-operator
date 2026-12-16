@@ -83,7 +83,7 @@ func (deploy *Deployment) grantAdminAccessToSecrets(ctx context.Context, roleNam
 		Namespace: namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, role, func() error {
-		role.Labels = roleLabels
+		role.Labels = labels.Merge(role.Labels, roleLabels)
 		role.Rules = []rbacv1.PolicyRule{
 			{
 				APIGroups:     []string{""},
@@ -106,7 +106,7 @@ func (deploy *Deployment) grantAdminAccessToSecrets(ctx context.Context, roleNam
 		Namespace: namespace,
 	}
 	op, err = controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, rb, func() error {
-		rb.Labels = roleLabels
+		rb.Labels = labels.Merge(rb.Labels, roleLabels)
 		rb.RoleRef = rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     k8s.KindRole,
@@ -133,7 +133,7 @@ func (deploy *Deployment) grantReaderAccessToSecrets(ctx context.Context, roleNa
 		Namespace: namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, role, func() error {
-		role.Labels = roleLabels
+		role.Labels = labels.Merge(role.Labels, roleLabels)
 		role.Rules = []rbacv1.PolicyRule{
 			{
 				APIGroups:     []string{""},
@@ -156,7 +156,7 @@ func (deploy *Deployment) grantReaderAccessToSecrets(ctx context.Context, roleNa
 		Namespace: namespace,
 	}
 	op, err = controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, rb, func() error {
-		rb.Labels = roleLabels
+		rb.Labels = labels.Merge(rb.Labels, roleLabels)
 		rb.RoleRef = rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     k8s.KindRole,

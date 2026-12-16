@@ -744,7 +744,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		sa := serviceAccounts.Items[0]
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), sa.Name)
 		assert.Equal(t, map[string]string{"azure.workload.identity/client-id": clientId}, sa.Annotations)
-		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true"}, sa.Labels)
+		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true", "any-other-label": "any-value"}, sa.Labels)
 	})
 
 	t.Run("component removed, custom SA is garbage collected", func(t *testing.T) {

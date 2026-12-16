@@ -97,8 +97,8 @@ func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Conte
 			return fmt.Errorf("failed to merge pod spec for job scheduler %s: %w", component.Name, err)
 		}
 
-		depl.Labels = deploy.getDeploymentLabels(component)
-		depl.Annotations = annotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment)
+		depl.Labels = radixlabels.Merge(depl.Labels, deploy.getDeploymentLabels(component))
+		depl.Annotations = annotations.Merge(depl.Annotations, annotations.ForKubernetesDeploymentObservedGeneration(deploy.radixDeployment))
 		depl.Spec.Replicas = new(int32(1))
 		depl.Spec.Strategy = getDeploymentStrategy(deploy.cfg)
 		depl.Spec.Selector = &metav1.LabelSelector{
@@ -157,10 +157,10 @@ func (deploy *Deployment) createOrUpdateServiceForJobScheduler(ctx context.Conte
 		Namespace: deploy.radixDeployment.Namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, svc, func() error {
-		svc.Labels = map[string]string{
+		svc.Labels = radixlabels.Merge(svc.Labels, map[string]string{
 			kube.RadixAppLabel:       deploy.registration.GetName(),
 			kube.RadixComponentLabel: job.GetName(),
-		}
+		})
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
 		svc.Spec.Selector = map[string]string{
 			kube.RadixComponentLabel:         job.GetName(),

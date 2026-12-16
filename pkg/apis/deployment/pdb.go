@@ -31,7 +31,7 @@ func (deploy *Deployment) createOrUpdatePodDisruptionBudget(ctx context.Context,
 		Namespace: namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, pdb, func() error {
-		pdb.Labels = labels.ForComponentName(componentName)
+		pdb.Labels = labels.Merge(pdb.Labels, labels.ForComponentName(componentName))
 		pdb.Spec = policyv1.PodDisruptionBudgetSpec{
 			MinAvailable: &intstr.IntOrString{
 				IntVal: 1,

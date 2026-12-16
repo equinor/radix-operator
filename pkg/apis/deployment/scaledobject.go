@@ -46,7 +46,7 @@ func (deploy *Deployment) createOrUpdateScaledObject(ctx context.Context, deploy
 			Namespace: namespace,
 		}
 		op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, auth, func() error {
-			auth.Labels = desiredAuth.Labels
+			auth.Labels = labels.Merge(auth.Labels, desiredAuth.Labels)
 			auth.Spec = desiredAuth.Spec
 			auth.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
 			return controllerutil.SetControllerReference(deploy.radixDeployment, auth, deploy.dynamicClient.Scheme())
@@ -64,10 +64,10 @@ func (deploy *Deployment) createOrUpdateScaledObject(ctx context.Context, deploy
 		Namespace: namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, scaler, func() error {
-		scaler.Labels = map[string]string{
+		scaler.Labels = labels.Merge(scaler.Labels, map[string]string{
 			kube.RadixAppLabel:       deploy.radixDeployment.Spec.AppName, //nolint:staticcheck
 			kube.RadixComponentLabel: componentName,
-		}
+		})
 		scaler.Spec = kedav1.ScaledObjectSpec{
 			MinReplicaCount: horizontalScaling.MinReplicas,
 			MaxReplicaCount: new(horizontalScaling.MaxReplicas),

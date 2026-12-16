@@ -80,12 +80,12 @@ func createOrUpdateVolumeMountSecret(ctx context.Context, dynamicClient client.C
 	}
 
 	op, err := controllerutil.CreateOrUpdate(ctx, dynamicClient, secret, func() error {
-		secret.Labels = map[string]string{
+		secret.Labels = radixlabels.Merge(secret.Labels, map[string]string{
 			kube.RadixAppLabel:             appName,
 			kube.RadixComponentLabel:       componentName,
 			kube.RadixMountTypeLabel:       string(volumeMount.GetVolumeMountType()),
 			kube.RadixVolumeMountNameLabel: volumeMount.Name,
-		}
+		})
 		data := map[string][]byte{
 			defaults.CsiAzureCredsAccountKeyPart: secret.Data[defaults.CsiAzureCredsAccountKeyPart],
 		}

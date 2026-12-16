@@ -107,8 +107,8 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 			podTemplate.Spec.Containers[0].StartupProbe = nil
 		}
 
-		depl.Labels = deploy.getDeploymentLabels(deployComponent)
-		depl.Annotations = deploy.getDeploymentAnnotations()
+		depl.Labels = radixlabels.Merge(depl.Labels, deploy.getDeploymentLabels(deployComponent))
+		depl.Annotations = radixannotations.Merge(depl.Annotations, deploy.getDeploymentAnnotations())
 		depl.Spec.Replicas = new(getDeployComponentReplicas(deployComponent, depl.Spec.Replicas))
 		depl.Spec.Strategy = getDeploymentStrategy(deploy.cfg)
 		depl.Spec.RevisionHistoryLimit = getRevisionHistoryLimit(deployComponent)

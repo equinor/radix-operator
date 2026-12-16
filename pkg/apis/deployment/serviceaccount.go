@@ -25,8 +25,8 @@ func (deploy *Deployment) createOrUpdateServiceAccountForJobScheduler(ctx contex
 		Namespace: deploy.radixDeployment.Namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, sa, func() error {
-		sa.Labels = getComponentServiceAccountLabels(job.GetName())
-		sa.Annotations = radixannotations.AzureWorkloadIdentityAnnotation(job.GetIdentity().GetAzure().GetClientId())
+		sa.Labels = radixlabels.Merge(sa.Labels, getComponentServiceAccountLabels(job.GetName()))
+		sa.Annotations = radixannotations.Merge(sa.Annotations, radixannotations.AzureWorkloadIdentityAnnotation(job.GetIdentity().GetAzure().GetClientId()))
 		return nil
 	})
 	if err != nil {
@@ -48,8 +48,8 @@ func createOrUpdateServiceAccountForComponent(ctx context.Context, component *ra
 		Namespace: deploy.radixDeployment.Namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, sa, func() error {
-		sa.Labels = getComponentServiceAccountLabels(component.GetName())
-		sa.Annotations = radixannotations.AzureWorkloadIdentityAnnotation(component.GetIdentity().GetAzure().GetClientId())
+		sa.Labels = radixlabels.Merge(sa.Labels, getComponentServiceAccountLabels(component.GetName()))
+		sa.Annotations = radixannotations.Merge(sa.Annotations, radixannotations.AzureWorkloadIdentityAnnotation(component.GetIdentity().GetAzure().GetClientId()))
 		return nil
 	})
 	if err != nil {

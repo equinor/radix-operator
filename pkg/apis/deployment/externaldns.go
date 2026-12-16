@@ -352,7 +352,7 @@ func (deploy *Deployment) createOrUpdateExternalDnsCertificate(ctx context.Conte
 		Namespace: deploy.radixDeployment.Namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, cert, func() error {
-		cert.Labels = labels.ForExternalDNSResource(deploy.registration.Name, externalDns)
+		cert.Labels = labels.Merge(cert.Labels, labels.ForExternalDNSResource(deploy.registration.Name, externalDns))
 		cert.Spec = cmv1.CertificateSpec{
 			DNSNames: []string{externalDns.FQDN},
 			IssuerRef: cmmeta.IssuerReference{
@@ -397,7 +397,7 @@ func (deploy *Deployment) createOrUpdateExternalDnsTlsSecret(ctx context.Context
 				corev1.TLSPrivateKeyKey: nil,
 			}
 		}
-		secret.Labels = labels.ForExternalDNSResource(deploy.registration.Name, externalDns)
+		secret.Labels = labels.Merge(secret.Labels, labels.ForExternalDNSResource(deploy.registration.Name, externalDns))
 		return nil
 	})
 	if err != nil {

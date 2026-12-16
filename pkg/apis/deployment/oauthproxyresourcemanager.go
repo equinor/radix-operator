@@ -404,8 +404,8 @@ func (o *oauthProxyResourceManager) createOrUpdateServiceAccount(ctx context.Con
 		Namespace: o.rd.Namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, sa, func() error {
-		sa.Labels = radixlabels.ForOAuthProxyComponentServiceAccount(component)
-		sa.Annotations = annotations.AzureWorkloadIdentityAnnotation(oauth2.GetClientID())
+		sa.Labels = radixlabels.Merge(sa.Labels, radixlabels.ForOAuthProxyComponentServiceAccount(component))
+		sa.Annotations = annotations.Merge(sa.Annotations, annotations.AzureWorkloadIdentityAnnotation(oauth2.GetClientID()))
 		return nil
 	})
 	if err != nil {
@@ -474,7 +474,7 @@ func (o *oauthProxyResourceManager) createOrUpdateAppAdminRbac(ctx context.Conte
 		Namespace: namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, role, func() error {
-		role.Labels = roleLabels
+		role.Labels = radixlabels.Merge(role.Labels, roleLabels)
 		role.Rules = []rbacv1.PolicyRule{
 			{
 				APIGroups:     []string{""},
@@ -497,7 +497,7 @@ func (o *oauthProxyResourceManager) createOrUpdateAppAdminRbac(ctx context.Conte
 		Namespace: namespace,
 	}
 	op, err = controllerutil.CreateOrUpdate(ctx, o.dynamicClient, rb, func() error {
-		rb.Labels = roleLabels
+		rb.Labels = radixlabels.Merge(rb.Labels, roleLabels)
 		rb.RoleRef = rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     k8s.KindRole,
@@ -526,7 +526,7 @@ func (o *oauthProxyResourceManager) createOrUpdateAppReaderRbac(ctx context.Cont
 		Namespace: namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, role, func() error {
-		role.Labels = roleLabels
+		role.Labels = radixlabels.Merge(role.Labels, roleLabels)
 		role.Rules = []rbacv1.PolicyRule{
 			{
 				APIGroups:     []string{""},
@@ -549,7 +549,7 @@ func (o *oauthProxyResourceManager) createOrUpdateAppReaderRbac(ctx context.Cont
 		Namespace: namespace,
 	}
 	op, err = controllerutil.CreateOrUpdate(ctx, o.dynamicClient, rb, func() error {
-		rb.Labels = roleLabels
+		rb.Labels = radixlabels.Merge(rb.Labels, roleLabels)
 		rb.RoleRef = rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     k8s.KindRole,
@@ -656,7 +656,7 @@ func (o *oauthProxyResourceManager) createOrUpdateDeployment(ctx context.Context
 		}
 
 		oauthutil.MergeAuxOAuthProxyComponentResourceLabels(depl, o.rd.Spec.AppName, component) //nolint:staticcheck
-		depl.Annotations = annotations.ForKubernetesDeploymentObservedGeneration(o.rd)
+		depl.Annotations = annotations.Merge(depl.Annotations, annotations.ForKubernetesDeploymentObservedGeneration(o.rd))
 		depl.Spec.Replicas = new(replicas)
 		depl.Spec.Selector = &metav1.LabelSelector{
 			MatchLabels: radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck

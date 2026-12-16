@@ -6,6 +6,7 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/networking/v1"
@@ -28,10 +29,10 @@ func (deploy *Deployment) reconcileNetworkPolicy(ctx context.Context, name strin
 		Namespace: deploy.radixDeployment.GetNamespace(),
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, np, func() error {
-		np.Labels = map[string]string{
+		np.Labels = radixlabels.Merge(np.Labels, map[string]string{
 			kube.RadixAppLabel: deploy.registration.GetName(),
 			kube.RadixEnvLabel: deploy.radixDeployment.Spec.Environment,
-		}
+		})
 		np.Spec = spec
 		np.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
 		return controllerutil.SetControllerReference(deploy.radixDeployment, np, deploy.dynamicClient.Scheme())

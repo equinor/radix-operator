@@ -7,6 +7,7 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -25,10 +26,10 @@ func (deploy *Deployment) createOrUpdateService(ctx context.Context, deployCompo
 		Namespace: namespace,
 	}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, svc, func() error {
-		svc.Labels = map[string]string{
+		svc.Labels = radixlabels.Merge(svc.Labels, map[string]string{
 			kube.RadixAppLabel:       deploy.radixDeployment.Spec.AppName, //nolint:staticcheck
 			kube.RadixComponentLabel: deployComponent.GetName(),
-		}
+		})
 		svc.Spec.Type = corev1.ServiceTypeClusterIP
 		svc.Spec.Selector = map[string]string{kube.RadixComponentLabel: deployComponent.GetName()}
 		svc.Spec.Ports = utils.GetServicePorts(ports)

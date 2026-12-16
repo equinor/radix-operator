@@ -665,3 +665,23 @@ func TestDeployment_GarbageCollection(t *testing.T) {
 		})
 	}
 }
+
+func TestDeployment_PreservesExistingAnnotationsOnUpdate(t *testing.T) {
+	env := newKubeDeploymentTestEnv(t)
+	rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+	rd := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+
+	env.sync(t, rr, rd)
+
+	// Simulate kube-controller-manager adding the deployment revision annotation
+	depl := env.getDeployment(t, rd.Namespace, "comp1")
+	depl.Annotations["deployment.kubernetes.io/revision"] = "1"
+	require.NoError(t, env.dynamicClient.Update(t.Context(), depl))
+
+	rd.Generation = 2
+	env.sync(t, rr, rd)
+
+	updated := env.getDeployment(t, rd.Namespace, "comp1")
+	assert.Equal(t, "1", updated.Annotations["deployment.kubernetes.io/revision"], "kubernetes-managed deployment annotations must be preserved")
+	assert.Equal(t, "2", updated.Annotations[kube.RadixDeploymentObservedGeneration])
+}

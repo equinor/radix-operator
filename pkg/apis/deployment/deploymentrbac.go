@@ -36,7 +36,7 @@ func configureRbacForRadixJobSchedulers(ctx context.Context, deploy *Deployment)
 		Namespace: namespace,
 	}
 	op, err = controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, rb, func() error {
-		rb.Labels = labels.ForApplicationName(appName)
+		rb.Labels = labels.Merge(rb.Labels, labels.ForApplicationName(appName))
 		rb.RoleRef = rbacv1.RoleRef{
 			APIGroup: rbacv1.GroupName,
 			Kind:     k8s.KindClusterRole,

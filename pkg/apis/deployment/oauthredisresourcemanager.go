@@ -250,7 +250,7 @@ func (o *oauthRedisResourceManager) createOrUpdateDeployment(ctx context.Context
 		}
 
 		oauthutil.MergeAuxOAuthRedisComponentResourceLabels(depl, o.rd.Spec.AppName, component) //nolint:staticcheck
-		depl.Annotations = annotations.ForKubernetesDeploymentObservedGeneration(o.rd)
+		depl.Annotations = annotations.Merge(depl.Annotations, annotations.ForKubernetesDeploymentObservedGeneration(o.rd))
 		depl.Spec.Replicas = new(replicas)
 		depl.Spec.Selector = &metav1.LabelSelector{
 			MatchLabels: radixlabels.ForAuxOAuthRedisComponent(o.rd.Spec.AppName, component), //nolint:staticcheck

@@ -149,11 +149,11 @@ func (deploy *Deployment) createOrUpdateComponentRuntimeSecret(ctx context.Conte
 		if secret.Type == "" {
 			secret.Type = corev1.SecretTypeOpaque
 		}
-		secret.Labels = map[string]string{
+		secret.Labels = radixlabels.Merge(secret.Labels, map[string]string{
 			kube.RadixAppLabel:           deploy.registration.Name,
 			kube.RadixComponentLabel:     component.GetName(),
 			kube.RadixExternalAliasLabel: "false",
-		}
+		})
 
 		// Remove orphaned secret keys
 		for secretKey := range secret.Data {
