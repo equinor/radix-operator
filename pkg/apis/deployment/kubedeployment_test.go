@@ -463,16 +463,16 @@ func TestDeployment_RuntimeTemplateMerge(t *testing.T) {
 
 	podTemplate := depl.Spec.Template
 	assert.Equal(t, map[string]string{
-		"from-template":             "true",
-		kube.RadixAppLabel:          "any-app",
-		kube.RadixAppIDLabel:        rr.Spec.AppID.String(),
-		kube.RadixComponentLabel:    "comp1",
-		kube.RadixCommitLabel:       "abc123",
+		"from-template":               "true",
+		kube.RadixAppLabel:            "any-app",
+		kube.RadixAppIDLabel:          rr.Spec.AppID.String(),
+		kube.RadixComponentLabel:      "comp1",
+		kube.RadixCommitLabel:         "abc123",
 		"azure.workload.identity/use": "true",
 	}, podTemplate.Labels)
 	assert.Equal(t, map[string]string{
-		"from-template":                   "true",
-		kube.RadixBranchAnnotation:        "main",
+		"from-template":                    "true",
+		kube.RadixBranchAnnotation:         "main",
 		kube.RadixDeploymentNameAnnotation: "deployment1",
 	}, podTemplate.Annotations)
 
@@ -566,13 +566,11 @@ func TestDeployment_GarbageCollection(t *testing.T) {
 	}{
 		"deletes deployment for component removed from spec": {
 			existingDeployments: []appsv1.Deployment{{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "removed-comp",
-					Namespace: "any-app-test",
-					Labels: map[string]string{
-						kube.RadixComponentLabel:     "removed-comp",
-						kube.RadixComponentTypeLabel: string(v1.RadixComponentTypeComponent),
-					},
+				Name:      "removed-comp",
+				Namespace: "any-app-test",
+				Labels: map[string]string{
+					kube.RadixComponentLabel:     "removed-comp",
+					kube.RadixComponentTypeLabel: string(v1.RadixComponentTypeComponent),
 				},
 			}},
 			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
@@ -582,11 +580,9 @@ func TestDeployment_GarbageCollection(t *testing.T) {
 		},
 		"preserves deployment without component label": {
 			existingDeployments: []appsv1.Deployment{{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "unmanaged",
-					Namespace: "any-app-test",
-					Labels:    map[string]string{"app": "other"},
-				},
+				Name:      "unmanaged",
+				Namespace: "any-app-test",
+				Labels:    map[string]string{"app": "other"},
 			}},
 			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
 				assert.Contains(t, deployments, "unmanaged")
@@ -595,14 +591,12 @@ func TestDeployment_GarbageCollection(t *testing.T) {
 		},
 		"replaces deployment when component type changes from component to job": {
 			existingDeployments: []appsv1.Deployment{{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "comp1",
-					Namespace: "any-app-test",
-					UID:       existingUID,
-					Labels: map[string]string{
-						kube.RadixComponentLabel:     "comp1",
-						kube.RadixComponentTypeLabel: string(v1.RadixComponentTypeComponent),
-					},
+				Name:      "comp1",
+				Namespace: "any-app-test",
+				UID:       existingUID,
+				Labels: map[string]string{
+					kube.RadixComponentLabel:     "comp1",
+					kube.RadixComponentTypeLabel: string(v1.RadixComponentTypeComponent),
 				},
 			}},
 			mutateRD: func(rd *v1.RadixDeployment) {
@@ -617,13 +611,11 @@ func TestDeployment_GarbageCollection(t *testing.T) {
 		},
 		"preserves legacy deployment missing component-type label when still a component": {
 			existingDeployments: []appsv1.Deployment{{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "comp1",
-					Namespace: "any-app-test",
-					UID:       existingUID,
-					Labels: map[string]string{
-						kube.RadixComponentLabel: "comp1",
-					},
+				Name:      "comp1",
+				Namespace: "any-app-test",
+				UID:       existingUID,
+				Labels: map[string]string{
+					kube.RadixComponentLabel: "comp1",
 				},
 			}},
 			assertResult: func(t *testing.T, deployments map[string]*appsv1.Deployment) {
@@ -634,13 +626,11 @@ func TestDeployment_GarbageCollection(t *testing.T) {
 		},
 		"replaces legacy deployment missing component-type label when changed to job": {
 			existingDeployments: []appsv1.Deployment{{
-				ObjectMeta: metav1.ObjectMeta{
-					Name:      "comp1",
-					Namespace: "any-app-test",
-					UID:       existingUID,
-					Labels: map[string]string{
-						kube.RadixComponentLabel: "comp1",
-					},
+				Name:      "comp1",
+				Namespace: "any-app-test",
+				UID:       existingUID,
+				Labels: map[string]string{
+					kube.RadixComponentLabel: "comp1",
 				},
 			}},
 			mutateRD: func(rd *v1.RadixDeployment) {
@@ -664,7 +654,7 @@ func TestDeployment_GarbageCollection(t *testing.T) {
 				sc.mutateRD(rd)
 			}
 
-			require.NoError(t, env.dynamicClient.Create(t.Context(), &corev1.Namespace{ObjectMeta: metav1.ObjectMeta{Name: rd.Namespace}}))
+			require.NoError(t, env.dynamicClient.Create(t.Context(), &corev1.Namespace{Name: rd.Namespace}))
 			for i := range sc.existingDeployments {
 				require.NoError(t, env.dynamicClient.Create(t.Context(), sc.existingDeployments[i].DeepCopy()))
 			}

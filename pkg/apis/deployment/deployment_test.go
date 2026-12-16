@@ -115,12 +115,10 @@ var testConfig = config.Config{
 func createEnvNamespace(ctx context.Context, dynamicClient client.Client, appName, envName string) (string, error) {
 	nsName := utils.GetEnvironmentNamespace(appName, envName)
 	ns := &corev1.Namespace{
-		ObjectMeta: metav1.ObjectMeta{
-			Name: nsName,
-			Labels: map[string]string{
-				kube.RadixAppLabel: appName,
-				kube.RadixEnvLabel: envName,
-			},
+		Name: nsName,
+		Labels: map[string]string{
+			kube.RadixAppLabel: appName,
+			kube.RadixEnvLabel: envName,
 		},
 	}
 	err := dynamicClient.Create(ctx, ns)
