@@ -2,15 +2,20 @@ package e2e
 
 import (
 	"context"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
+	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/wait"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -160,6 +165,107 @@ func TestRadixJobQueueingOrder(t *testing.T) {
 	// the newer "dev" job.
 	assert.Less(t, indexOf(activationOrder, devJob1), indexOf(activationOrder, devJob2),
 		"the older dev job (%s) should run before the newer dev job (%s), order: %v", devJob1, devJob2, activationOrder)
+}
+
+// TestRadixJobDeletionPromotesQueuedJob verifies that deleting a running RadixJob wakes up the
+// next queued job targeting the same environment.
+func TestRadixJobDeletionPromotesQueuedJob(t *testing.T) {
+	t.Parallel()
+	c := getClient(t)
+	appName := "queue-delete-" + strings.ToLower(ulid.Make().String()[:8])
+
+	appNamespace := createRadixRegistrationAndNamespaceForTest(t, c, appName)
+	require.NoError(t, waitForSecret(t.Context(), c, appNamespace, defaults.GitPrivateKeySecretName, queueTestTimeout),
+		"registration secret %s should be created in %s", defaults.GitPrivateKeySecretName, appNamespace)
+
+	ra := &v1.RadixApplication{
+		Name: appName, Namespace: appNamespace,
+		Spec: v1.RadixApplicationSpec{
+			Environments: []v1.Environment{{Name: "dev", Build: v1.EnvBuild{From: "main"}}},
+		},
+	}
+	require.NoError(t, c.Create(t.Context(), ra), "should create RadixApplication")
+	require.NoError(t, waitForPipelineRBAC(t.Context(), c, appNamespace, queueTestTimeout),
+		"pipeline RBAC should be provisioned in %s", appNamespace)
+
+	const blockerJobName = "stuck-first"
+	blockerKubeJob := &batchv1.Job{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      blockerJobName,
+			Namespace: appNamespace,
+			Labels:    map[string]string{kube.RadixJobNameLabel: blockerJobName},
+		},
+		Spec: batchv1.JobSpec{
+			Template: corev1.PodTemplateSpec{
+				Spec: corev1.PodSpec{
+					RestartPolicy: corev1.RestartPolicyNever,
+					Containers: []corev1.Container{{
+						Name:  "pause",
+						Image: "registry.k8s.io/pause:3.10",
+					}},
+				},
+			},
+		},
+	}
+	require.NoError(t, c.Create(t.Context(), blockerKubeJob), "should create the running blocker Kubernetes Job")
+	require.NoError(t, wait.PollUntilContextTimeout(t.Context(), queueTestPollInterval, queueTestTimeout, true, func(ctx context.Context) (bool, error) {
+		job := &batchv1.Job{}
+		if err := c.Get(ctx, client.ObjectKey{Namespace: appNamespace, Name: blockerJobName}, job); err != nil {
+			return false, nil
+		}
+		return job.Status.Active > 0, nil
+	}), "blocker Kubernetes Job should have an active pod")
+
+	createBuildDeployJob := func(name string) *v1.RadixJob {
+		rj := &v1.RadixJob{
+			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: appNamespace},
+			Spec: v1.RadixJobSpec{
+				AppName:      appName,
+				PipeLineType: v1.BuildDeploy,
+				Build:        v1.RadixBuildSpec{Branch: "main", GitRef: "main", GitRefType: v1.GitRefBranch}, //nolint:staticcheck
+			},
+		}
+		require.NoError(t, c.Create(t.Context(), rj), "should create build-deploy job %s", name)
+		return rj
+	}
+
+	blockerRadixJob := createBuildDeployJob(blockerJobName)
+	blockerCondition, err := waitForJobCondition(t.Context(), c, appNamespace, blockerJobName, func(condition v1.RadixJobCondition) bool {
+		return condition == v1.JobRunning
+	}, queueTestTimeout)
+	require.NoError(t, err, "blocker RadixJob should be running, last condition: %s", blockerCondition)
+
+	// Make the test Job behave like the pipeline Job created by the operator. Deleting its
+	// RadixJob should then also garbage-collect the associated Kubernetes Job.
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: appNamespace, Name: blockerJobName}, blockerKubeJob))
+	blockerKubeJob.OwnerReferences = []metav1.OwnerReference{{
+		APIVersion: v1.SchemeGroupVersion.Identifier(),
+		Kind:       v1.KindRadixJob,
+		Name:       blockerRadixJob.Name,
+		UID:        blockerRadixJob.UID,
+		Controller: new(true),
+	}}
+	require.NoError(t, c.Update(t.Context(), blockerKubeJob), "should associate Kubernetes Job with blocker RadixJob")
+
+	const queuedJobName = "queued-second"
+	createBuildDeployJob(queuedJobName)
+	queuedCondition, err := waitForJobCondition(t.Context(), c, appNamespace, queuedJobName, func(condition v1.RadixJobCondition) bool {
+		return condition == v1.JobQueued
+	}, queueTestTimeout)
+	require.NoError(t, err, "second RadixJob should be queued behind the running blocker, last condition: %s", queuedCondition)
+
+	// Let reconciliation of the queued state settle so an already-enqueued retry cannot mask a
+	// missing wake-up on the RadixJob delete event.
+	time.Sleep(queueTestCreationSpacing)
+	require.NoError(t, c.Delete(t.Context(), blockerRadixJob), "should delete the running blocker RadixJob")
+	condition, err := waitForJobCondition(t.Context(), c, appNamespace, queuedJobName, hasStartedCondition, queueTestTimeout)
+	require.NoError(t, err, "queued RadixJob should be promoted after blocker deletion, last condition: %s", condition)
+
+	require.NoError(t, wait.PollUntilContextTimeout(t.Context(), queueTestPollInterval, queueTestTimeout, true, func(ctx context.Context) (bool, error) {
+		job := &batchv1.Job{}
+		err := c.Get(ctx, client.ObjectKey{Namespace: appNamespace, Name: queuedJobName}, job)
+		return err == nil, nil
+	}), "promoted RadixJob should create its Kubernetes pipeline Job")
 }
 
 func isActiveCondition(cond v1.RadixJobCondition) bool {
