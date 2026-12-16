@@ -52,6 +52,9 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 		}
 
 		containerSecurityCtx := &corev1.SecurityContext{}
+		if readOnlyFS := deployComponent.GetReadOnlyFileSystem(); readOnlyFS != nil {
+			containerSecurityCtx.ReadOnlyRootFilesystem = readOnlyFS
+		}
 		if runAsUser := deployComponent.GetRunAsUser(); runAsUser != nil {
 			containerSecurityCtx.RunAsUser = runAsUser
 		}

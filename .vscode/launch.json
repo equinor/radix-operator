@@ -118,7 +118,7 @@
 			"mode": "auto",
 			"program": "${workspaceFolder}/operator/main.go",
 			"env": {
-				"USE_PROFILER": "true",
+				"USE_PROFILER": "false",
 				"KUBERNETES_SERVICE_PORT": "443",
 				"RADIXCONFIG_OPERATOR_LOGLEVEL": "info",
 				"RADIXCONFIG_OPERATOR_LOGPRETTYPRINT": "true",

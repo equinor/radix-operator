@@ -1,5 +1,3 @@
-
-# Temparoray, fix this file!!!!!!!
 spec:
   securityContext:
     runAsNonRoot: true
@@ -15,6 +13,6 @@ spec:
         runAsNonRoot: true
         seccompProfile:
           type: RuntimeDefault
-      resources: 
+      resources:
         requests:
           cpu: 50m # A CPU Request is required for default CPU Autoscaler to work

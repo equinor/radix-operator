@@ -685,3 +685,62 @@ func TestDeployment_PreservesExistingAnnotationsOnUpdate(t *testing.T) {
 	assert.Equal(t, "1", updated.Annotations["deployment.kubernetes.io/revision"], "kubernetes-managed deployment annotations must be preserved")
 	assert.Equal(t, "2", updated.Annotations[kube.RadixDeploymentObservedGeneration])
 }
+
+func TestDeployment_ReadOnlyRootFilesystem(t *testing.T) {
+	scenarios := map[string]struct {
+		templateReadOnly  *bool
+		componentReadOnly *bool
+		expected          *bool
+	}{
+		"nil component setting preserves template default true": {
+			templateReadOnly:  new(true),
+			componentReadOnly: nil,
+			expected:          new(true),
+		},
+		"nil component setting preserves template default nil": {
+			templateReadOnly:  nil,
+			componentReadOnly: nil,
+			expected:          nil,
+		},
+		"explicit true sets readOnlyRootFilesystem true": {
+			templateReadOnly:  nil,
+			componentReadOnly: new(true),
+			expected:          new(true),
+		},
+		"explicit false overrides template default true": {
+			templateReadOnly:  new(true),
+			componentReadOnly: new(false),
+			expected:          new(false),
+		},
+	}
+
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment]("testdata/rd-base.yaml")
+			rd.Spec.Components[0].ReadOnlyFileSystem = sc.componentReadOnly
+
+			cfg := testConfig
+			cfg.Runtime.ComponentTemplate = config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{{
+							Name: config.WorkloadContainerName,
+							SecurityContext: &corev1.SecurityContext{
+								ReadOnlyRootFilesystem: sc.templateReadOnly,
+							},
+						}},
+					},
+				},
+			}
+
+			env.syncWithConfig(t, rr, rd, cfg)
+
+			depl := env.getDeployment(t, rd.Namespace, "comp1")
+			require.Len(t, depl.Spec.Template.Spec.Containers, 1)
+			require.NotNil(t, depl.Spec.Template.Spec.Containers[0].SecurityContext)
+			assert.Equal(t, sc.expected, depl.Spec.Template.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem)
+		})
+	}
+}
