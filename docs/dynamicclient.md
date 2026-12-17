@@ -177,7 +177,7 @@ The pipeline runner already has `dynamicClient` wired into `model.PipelineInfo` 
 ## Checklist & Caveats for Every Package Migration
 
 ### 1. RBAC `watch` Verbs (Cached `dynamicClient`)
-Controller-runtime's cached client automatically starts a list+watch informer for every GVK that is read (`Get`/`List`). Verify the ClusterRole in [`charts/radix-operator/templates/radix-operator-rbac.yaml`](../charts/radix-operator/templates/radix-operator-rbac.yaml) grants `watch` (not just `get`/`list`).
+Controller-runtime's cached client automatically starts a list+watch informer for every GVK that is read (`Get`/`List`), unless that type is listed in `CacheOptions.DisableFor`. In [`operator/main.go`](../operator/main.go), caching is disabled for `appsv1.ReplicaSet` and `batchv1.Job` so volume GC deletion-safety checks always perform live API server reads (and to avoid caching every `ReplicaSet` in the cluster). For all other types, verify the ClusterRole in [`charts/radix-operator/templates/radix-operator-rbac.yaml`](../charts/radix-operator/templates/radix-operator-rbac.yaml) grants `watch` (not just `get`/`list`).
 
 Currently missing `watch` in `radix-operator-rbac.yaml`:
 - `tekton.dev`: `pipelines`, `tasks` (currently `create, get, list, update`)

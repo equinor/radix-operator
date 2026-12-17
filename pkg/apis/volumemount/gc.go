@@ -132,6 +132,9 @@ func (c *volumeCollector) delete(ctx context.Context, pvcs []corev1.PersistentVo
 //   - Kubernetes Jobs that have not finished, which can create Pods, e.g. to retry a failed Pod.
 //   - ReplicaSets with replicas, which recreate Pods, e.g. after an eviction. This includes the ReplicaSet of the previous revision
 //     of a Deployment while a rollout is in progress or has failed, so the previous revision keeps working until it is scaled down.
+//
+// In the operator, dynamicClient disables caching for Jobs and ReplicaSets (CacheOptions.DisableFor in operator/main.go)
+// so these deletion-safety checks read live state from the API server.
 func (c *volumeCollector) getClaimNamesUsedByWorkloads(ctx context.Context) (map[string]struct{}, error) {
 	claimNames := make(map[string]struct{})
 	addClaimNames := func(podSpec *corev1.PodSpec) {

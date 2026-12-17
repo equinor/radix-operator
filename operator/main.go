@@ -41,6 +41,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -164,7 +166,18 @@ func initializeClient(cacheCtx context.Context, configOptions ...utils.Kubernete
 		log.Fatal().Err(err).Msg("Failed to initialize cache")
 	}
 
-	dynClient, err := client.New(cfg, client.Options{Scheme: scheme, Cache: &client.CacheOptions{Reader: cache}})
+	dynClient, err := client.New(cfg, client.Options{
+		Scheme: scheme,
+		Cache: &client.CacheOptions{
+			Reader: cache,
+			// Read Jobs and ReplicaSets directly from the API server so volume GC deletion-safety
+			// checks never rely on stale informer caches, and to avoid caching all cluster ReplicaSets.
+			DisableFor: []client.Object{
+				&appsv1.ReplicaSet{},
+				&batchv1.Job{},
+			},
+		},
+	})
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize dynamic client")
 	}
