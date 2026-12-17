@@ -124,6 +124,43 @@ func (s *jobTestSuite) Test_Controller_Calls_Handler() {
 	s.waitForNotCleanup("Cleanup called on create k8s job")
 }
 
+func (s *jobTestSuite) Test_Controller_RequeuesQueuedJobs_OnRadixJobDelete() {
+	namespace, appName := "any-ns", "any-app-name"
+	newJob := func(name string, condition v1.RadixJobCondition) *v1.RadixJob {
+		return &v1.RadixJob{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1.RadixJobSpec{AppName: appName}, Status: v1.RadixJobStatus{Condition: condition}}
+	}
+	runningJob, queuedJob, succeededJob := newJob("running-job", v1.JobRunning), newJob("queued-job", v1.JobQueued), newJob("succeeded-job", v1.JobSucceeded)
+
+	handler := NewMockHandler(s.MockCtrl)
+	handler.EXPECT().CleanupJobHistory(gomock.Any(), appName).AnyTimes()
+
+	sut := NewController(s.Ctx, s.KubeClient, s.RadixClient, handler, s.KubeInformerFactory, s.RadixInformerFactory)
+	s.RadixInformerFactory.Start(s.Ctx.Done())
+	s.KubeInformerFactory.Start(s.Ctx.Done())
+	go func() {
+		err := sut.Run(s.Ctx, 4)
+		s.Require().NoError(err)
+	}()
+
+	// Create jobs. Only non-done jobs are synced on add
+	handler.EXPECT().Sync(gomock.Any(), namespace, runningJob.Name).Times(1).DoAndReturn(s.SyncedChannelCallback())
+	handler.EXPECT().Sync(gomock.Any(), namespace, queuedJob.Name).Times(1).DoAndReturn(s.SyncedChannelCallback())
+	for _, rj := range []*v1.RadixJob{runningJob, queuedJob, succeededJob} {
+		_, err := s.RadixClient.RadixV1().RadixJobs(namespace).Create(s.Ctx, rj, metav1.CreateOptions{})
+		s.Require().NoError(err)
+	}
+	s.WaitForSynced("Sync called on add running RadixJob")
+	s.WaitForSynced("Sync called on add queued RadixJob")
+
+	// Delete running RJ should sync queued RJ only
+	handler.EXPECT().Sync(gomock.Any(), namespace, queuedJob.Name).Times(1).DoAndReturn(s.SyncedChannelCallback())
+	handler.EXPECT().Sync(gomock.Any(), namespace, succeededJob.Name).Times(0)
+	err := s.RadixClient.RadixV1().RadixJobs(namespace).Delete(s.Ctx, runningJob.Name, metav1.DeleteOptions{})
+	s.Require().NoError(err)
+	s.WaitForSynced("Sync called on queued RadixJob after delete RadixJob")
+	s.WaitForNotSynced("Sync called on done RadixJob after delete RadixJob")
+}
+
 func (s *jobTestSuite) cleanupChannelCallback() func(ctx context.Context, appName string) error {
 	return func(ctx context.Context, appName string) error {
 		s.cleanup <- true

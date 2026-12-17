@@ -15,6 +15,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/labels"
 	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
@@ -92,14 +93,25 @@ func NewController(ctx context.Context,
 		DeleteFunc: func(obj any) {
 			radixJob, converted := obj.(*v1.RadixJob)
 			if !converted {
-				logger.Error().Msg("RadixJob object cast failed during deleted event received.")
-				return
+				tombstone, ok := obj.(cache.DeletedFinalStateUnknown)
+				if !ok {
+					logger.Error().Msg("RadixJob object cast failed during deleted event received.")
+					return
+				}
+				radixJob, converted = tombstone.Obj.(*v1.RadixJob)
+				if !converted {
+					logger.Error().Msg("RadixJob tombstone object cast failed during deleted event received.")
+					return
+				}
 			}
 			key, err := cache.MetaNamespaceKeyFunc(radixJob)
-			if err == nil {
-				logger.Debug().Msgf("Job object deleted event received for %s. Do nothing", key)
+			if err != nil {
+				logger.Error().Err(err).Msg("Failed to get key for deleted RadixJob")
+				return
 			}
+			logger.Debug().Msgf("Job object deleted event received for %s", key)
 			metrics.CustomResourceDeleted(crType)
+			requeueQueuedJobs(controller, radixJob.Namespace, key)
 		},
 	}); err != nil {
 		panic(err)
@@ -146,6 +158,23 @@ func NewController(ctx context.Context,
 	}
 
 	return controller
+}
+
+func requeueQueuedJobs(controller *common.Controller, namespace, deletedJobKey string) {
+	logger := log.With().Str("controller", controllerAgentName).Logger()
+	queuedJobs, err := controller.RadixInformerFactory.Radix().V1().RadixJobs().Lister().RadixJobs(namespace).List(labels.Everything())
+	if err != nil {
+		logger.Error().Err(err).Msgf("Failed to list RadixJobs after deleted event for %s", deletedJobKey)
+		return
+	}
+	for _, queuedJob := range queuedJobs {
+		if !queuedJob.Status.Condition.IsQueuedOrEmpty() {
+			continue
+		}
+		if err := controller.Enqueue(queuedJob); err != nil {
+			logger.Error().Err(err).Msgf("Failed to enqueue RadixJob %s after deleting %s", queuedJob.Name, deletedJobKey)
+		}
+	}
 }
 
 func getRadixJob(ctx context.Context, radixClient radixclient.Interface, namespace, name string) (any, error) {
