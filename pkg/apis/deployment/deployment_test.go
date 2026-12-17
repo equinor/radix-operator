@@ -652,6 +652,7 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		deployments, _ := listDeployments(t, dynamicClient, envNs)
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 		assert.Equal(t, "true", expectedDeployments[0].Spec.Template.Labels["azure.workload.identity/use"])
 
 		// Deploy component with new Azure identity must update SA
@@ -830,10 +831,12 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 		require.Equal(t, 1, len(expectedJobDeployments))
 		assert.Equal(t, new(true), expectedJobDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, expectedJobDeployments[0].Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, expectedJobDeployments[0].Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 		expectedJobAuxDeployments := getDeploymentsForRadixJobAux(allDeployments.Items)
 		require.Equal(t, 1, len(expectedJobAuxDeployments))
 		assert.Equal(t, new(false), expectedJobAuxDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedJobAuxDeployments[0].Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, defaultServiceAccountName, expectedJobAuxDeployments[0].Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 
 		// And change app back to a component
 		_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().

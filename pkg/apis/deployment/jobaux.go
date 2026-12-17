@@ -94,6 +94,7 @@ func (deploy *Deployment) createOrUpdateJobAuxDeployment(ctx context.Context, jo
 			Spec: corev1.PodSpec{
 				ImagePullSecrets:             imagePullSecrets,
 				ServiceAccountName:           GetComponentServiceAccountName(jobComp),
+				DeprecatedServiceAccount:     GetComponentServiceAccountName(jobComp), //nolint:staticcheck // the API server mirrors serviceAccountName here; set it to avoid an Update on every sync
 				AutomountServiceAccountToken: new(false),
 				Volumes:                      volumes,
 				Containers: []corev1.Container{

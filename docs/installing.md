@@ -4,7 +4,7 @@ This guide explains how to install the `radix-operator` Helm chart, from a minim
 
 ## Prerequisites
 
-- Kubernetes `>= 1.24.0`
+- Kubernetes `>= 1.35.0` (the chart's `kubeVersion`). The operator is built against the Kubernetes 1.37 client libraries (`k8s.io/* v0.37`). The bundled base templates include the API server defaults that apply to all supported versions, see [Base templates include API server defaults](#6-base-templates-include-api-server-defaults)
 - Helm v3 (with OCI support)
 - Container registries for pipeline images and build cache (`config.pipelineRunner`)
 
@@ -378,3 +378,20 @@ After merging, `SanitizePodResources` ensures no container has a `limit` lower t
 ### 5. Operator-computed annotations overwrite template values
 
 The `cluster-autoscaler.kubernetes.io/safe-to-evict` annotation on job pods is always computed dynamically from `safeToRestart`, `timeLimitSeconds`, and `config.operator.batchSafeToRestartJobThreshold`, so any value set for it in `jobTemplate` will be overwritten.
+
+### 6. Base templates include API server defaults
+
+The operator rebuilds the whole pod template on every sync and compares it with the stored Deployment. The API server fills in defaults for fields the operator leaves empty. If those defaults are missing from the template, the comparison never matches, and the operator sends an Update for every Deployment on every sync. The Updates don't change the stored object, but each one costs an API call and logs `op=updated`.
+
+To avoid this, the bundled `*-base.yaml` files in [charts/radix-operator/files/](../charts/radix-operator/files/) set these defaults explicitly:
+
+- **Pod:** `restartPolicy: Always` (Deployment templates; Job templates use `Never`), `dnsPolicy: ClusterFirst`, `terminationGracePeriodSeconds: 30`, `schedulerName: default-scheduler`
+- **Containers and init containers:** `terminationMessagePath: /dev/termination-log`, `terminationMessagePolicy: File`, and an explicit `imagePullPolicy`
+- **Ports and probes:** `protocol: TCP` on ports, `scheme: HTTP` on `httpGet` probes
+
+These values are the Kubernetes defaults in every version the chart supports (`>= 1.35.0`).
+
+- **Replacing a `base`:** if you replace a `base` in `config.runtime`, include these fields. You don't need them in an `overlay`, because overlays merge onto `base`.
+- **Fields in an overlay:** a field you add there that has a Kubernetes default (for example `ports`, probes, or volume sources with a `defaultMode`) must also set that default explicitly.
+
+The e2e test `TestComponentTemplateIncludesServerDefaults` ([e2e/runtime_template_defaults_test.go](../e2e/runtime_template_defaults_test.go)) is a sanity check: it dry-runs a Deployment built from the component template and fails if the API server adds anything. The Kind cluster used by the e2e tests is not pinned to a Kubernetes version. Run this test when upgrading Kubernetes, and add any newly reported defaults to the base templates.

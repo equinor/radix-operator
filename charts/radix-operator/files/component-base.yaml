@@ -1,4 +1,8 @@
 spec:
+  restartPolicy: Always
+  dnsPolicy: ClusterFirst
+  terminationGracePeriodSeconds: 30
+  schedulerName: default-scheduler
   securityContext:
     runAsNonRoot: true
     seccompProfile:
@@ -7,6 +11,8 @@ spec:
   containers:
     - name: workload
       imagePullPolicy: Always
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
       securityContext:
         allowPrivilegeEscalation: false
         privileged: false

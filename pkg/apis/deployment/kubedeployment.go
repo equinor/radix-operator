@@ -90,8 +90,9 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 				Affinity: &corev1.Affinity{
 					PodAntiAffinity: getComponentPodAntiAffinity(appName, deployComponent.GetName()),
 				},
-				ServiceAccountName: GetComponentServiceAccountName(deployComponent),
-				Volumes:            volumes,
+				ServiceAccountName:       GetComponentServiceAccountName(deployComponent),
+				DeprecatedServiceAccount: GetComponentServiceAccountName(deployComponent), //nolint:staticcheck // the API server mirrors serviceAccountName here; set it to avoid an Update on every sync
+				Volumes:                  volumes,
 			},
 		})
 		if err != nil {

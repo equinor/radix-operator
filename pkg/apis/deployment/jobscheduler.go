@@ -69,6 +69,7 @@ func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Conte
 			ports = []corev1.ContainerPort{{
 				Name:          defaults.RadixJobSchedulerPortName,
 				ContainerPort: *component.SchedulerPort,
+				Protocol:      corev1.ProtocolTCP,
 			}}
 		}
 
@@ -83,6 +84,7 @@ func (deploy *Deployment) createOrUpdateJobSchedulerDeployment(ctx context.Conte
 			Spec: corev1.PodSpec{
 				ImagePullSecrets:             imagePullSecrets,
 				ServiceAccountName:           defaults.RadixJobSchedulerServiceAccountName,
+				DeprecatedServiceAccount:     defaults.RadixJobSchedulerServiceAccountName, //nolint:staticcheck // the API server mirrors serviceAccountName here; set it to avoid an Update on every sync
 				AutomountServiceAccountToken: new(true),
 				Containers: []corev1.Container{
 					{

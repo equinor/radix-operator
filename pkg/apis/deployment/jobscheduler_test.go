@@ -182,7 +182,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.JobSchedulerHistoryLimit, Value: "15"})
 		assert.ElementsMatch(t, []corev1.ContainerPort{
 			{Name: "readyz", ContainerPort: 18081},
-			{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080},
+			{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080, Protocol: corev1.ProtocolTCP},
 		}, c.Ports)
 		require.NotNil(t, c.ReadinessProbe)
 		require.NotNil(t, c.ReadinessProbe.HTTPGet)
@@ -539,10 +539,10 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 
 				if jobsExist {
 					assert.Equal(t, "deploy-update", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))
-					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 9000}}, jobContainer.Ports)
+					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 9000, Protocol: corev1.ProtocolTCP}}, jobContainer.Ports)
 				} else {
 					assert.Equal(t, "deploy-create", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))
-					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8000}}, jobContainer.Ports)
+					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8000, Protocol: corev1.ProtocolTCP}}, jobContainer.Ports)
 				}
 			})
 

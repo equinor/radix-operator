@@ -36,7 +36,7 @@ func (s *controllerTestSuite) Test_RadixBatchEvents() {
 	}()
 	s.Require().True(s.DynamicCache.WaitForCacheSync(s.Ctx))
 
-	batch := &v1.RadixBatch{ObjectMeta: metav1.ObjectMeta{Name: batchName, Namespace: namespace}}
+	batch := &v1.RadixBatch{Name: batchName, Namespace: namespace}
 
 	// Adding a RadixBatch should trigger sync
 	s.Handler.EXPECT().Sync(gomock.Any(), namespace, batchName).DoAndReturn(s.SyncedChannelCallback()).Times(1)
@@ -56,12 +56,10 @@ func (s *controllerTestSuite) Test_RadixBatchEvents() {
 
 	// Add Kubernetes Job with ownerreference to RadixBatch should not trigger sync
 	kubejob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      jobName,
-			Namespace: namespace,
-			OwnerReferences: []metav1.OwnerReference{
-				{APIVersion: v1.SchemeGroupVersion.Identifier(), Kind: v1.KindRadixBatch, Name: batchName, Controller: new(true)},
-			},
+		Name:      jobName,
+		Namespace: namespace,
+		OwnerReferences: []metav1.OwnerReference{
+			{APIVersion: v1.SchemeGroupVersion.Identifier(), Kind: v1.KindRadixBatch, Name: batchName, Controller: new(true)},
 		},
 	}
 	s.Handler.EXPECT().Sync(gomock.Any(), namespace, batchName).DoAndReturn(s.SyncedChannelCallback()).Times(0)

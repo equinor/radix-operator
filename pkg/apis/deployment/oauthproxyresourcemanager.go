@@ -648,7 +648,8 @@ func (o *oauthProxyResourceManager) createOrUpdateDeployment(ctx context.Context
 						Env:  envVars,
 					},
 				},
-				ServiceAccountName: oauth2.GetServiceAccountName(componentName),
+				ServiceAccountName:       oauth2.GetServiceAccountName(componentName),
+				DeprecatedServiceAccount: oauth2.GetServiceAccountName(componentName), //nolint:staticcheck // the API server mirrors serviceAccountName here; set it to avoid an Update on every sync
 			},
 		})
 		if err != nil {

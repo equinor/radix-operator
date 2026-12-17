@@ -628,6 +628,7 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_DeploymentCrea
 	s.Equal(expectedDeployLabels, actualDeploy.Labels)
 	s.Len(actualDeploy.Spec.Template.Spec.Containers, 1)
 	s.Equal(expectedPodLabels, actualDeploy.Spec.Template.Labels)
+	s.Equal(actualDeploy.Spec.Template.Spec.ServiceAccountName, actualDeploy.Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 
 	defaultContainer := actualDeploy.Spec.Template.Spec.Containers[0]
 	s.Equal("quay.io/oauth2-proxy/oauth2-proxy:v7.6.2", defaultContainer.Image)

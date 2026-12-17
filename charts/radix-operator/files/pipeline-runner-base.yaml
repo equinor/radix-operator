@@ -2,6 +2,9 @@ metadata:
   annotations:
     cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
 spec:
+  dnsPolicy: ClusterFirst
+  terminationGracePeriodSeconds: 30
+  schedulerName: default-scheduler
   securityContext:
     fsGroup: 1000
     runAsNonRoot: true
@@ -13,6 +16,8 @@ spec:
     - name: radix-pipeline
       image: ghcr.io/equinor/radix/pipeline:{{ .Chart.AppVersion }}
       imagePullPolicy: "Always"
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
       securityContext:
         allowPrivilegeEscalation: false
         capabilities:
@@ -36,6 +41,8 @@ spec:
     - name: clone-config
       image: docker.io/alpine/git:latest
       imagePullPolicy: "Always"
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
       command:
         - sh
         - -c
