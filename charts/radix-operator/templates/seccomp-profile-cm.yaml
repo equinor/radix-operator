@@ -4,7 +4,7 @@ metadata:
   name: {{ .Values.seccompProfile.installer.configMapName }}
   namespace: kube-system
   annotations:
-    description: "configmap with seccomp profile suitable for running buildah. It's a copy of the moby container runtime's default seccomp profile, but with the addition of two syscalls: clone3 and unshare, and with setsockopt(SOL_TCP, TCP_ULP) blocked to prevent attaching kTLS. https://github.com/moby/moby/blob/b335e3d305be86bd28089a057d8be6a346445549/profiles/seccomp/default.json"
+    description: "configmap with seccomp profile suitable for running buildah. It's a copy of the moby container runtime's default seccomp profile, but with the addition of two syscalls: clone3 and unshare, and with setsockopt(SOL_TCP, TCP_ULP) blocked to prevent attaching kTLS, and io_uring disabled since it can bypass the setsockopt filter. https://github.com/moby/moby/blob/b335e3d305be86bd28089a057d8be6a346445549/profiles/seccomp/default.json"
 data:
   {{ .Values.seccompProfile.fileNameOnNode }}: |
     {
@@ -194,9 +194,6 @@ data:
             "ioprio_set",
             "io_setup",
             "io_submit",
-            "io_uring_enter",
-            "io_uring_register",
-            "io_uring_setup",
             "ipc",
             "kill",
             "landlock_add_rule",
@@ -517,6 +514,16 @@ data:
             }
           ],
           "comment": "Allow setsockopt when bit 4 of optname is 0"
+        },
+        {
+          "names": [
+            "io_uring_enter",
+            "io_uring_register",
+            "io_uring_setup"
+          ],
+          "action": "SCMP_ACT_ERRNO",
+          "errnoRet": 38,
+          "comment": "Disable io_uring, since IORING_OP_URING_CMD can call setsockopt (SOCKET_URING_OP_SETSOCKOPT) without passing the setsockopt filter. Return ENOSYS so callers fall back to regular syscalls"
         },
         {
           "names": [
