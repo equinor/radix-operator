@@ -14,7 +14,6 @@ import (
 	"syscall"
 	"time"
 
-	certclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	"github.com/equinor/radix-operator/operator/alert"
 	"github.com/equinor/radix-operator/operator/application"
 	"github.com/equinor/radix-operator/operator/batch"
@@ -42,6 +41,8 @@ import (
 	"github.com/rs/zerolog"
 	"github.com/rs/zerolog/log"
 	"golang.org/x/sync/errgroup"
+	appsv1 "k8s.io/api/apps/v1"
+	batchv1 "k8s.io/api/batch/v1"
 	kubeinformers "k8s.io/client-go/informers"
 	"k8s.io/client-go/kubernetes"
 	_ "k8s.io/client-go/plugin/pkg/client/auth"
@@ -69,7 +70,6 @@ type App struct {
 	dynamicCache         cache.Cache
 	dynamicClient        client.Client
 	secretProviderClient secretProviderClient.Interface
-	certClient           certclient.Interface
 	kubeUtil             *kube.Kube
 	kedaClient           kedav2.Interface
 }
@@ -126,7 +126,7 @@ func initializeApp(ctx context.Context, cfg config.Config) (*App, error) {
 	rateLimitConfig := utils.WithKubernetesClientRateLimiter(flowcontrol.NewTokenBucketRateLimiter(app.cfg.Operator.KubeClientRateLimitQPS, app.cfg.Operator.KubeClientRateLimitBurst))
 	warningHandler := utils.WithKubernetesWarningHandler(utils.ZerologWarningHandlerAdapter(log.Warn))
 	app.dynamicCache, app.dynamicClient = initializeClient(ctx, rateLimitConfig, warningHandler)
-	app.client, app.radixClient, app.kedaClient, app.secretProviderClient, app.certClient, _ = utils.GetKubernetesClient(rateLimitConfig, warningHandler)
+	app.client, app.radixClient, app.kedaClient, app.secretProviderClient, _, _ = utils.GetKubernetesClient(rateLimitConfig, warningHandler)
 	app.eventRecorder, err = event.NewRecorder("Radix controller", app.client.CoreV1().Events(""))
 	if err != nil {
 		return nil, fmt.Errorf("failed to create event recorder: %w", err)
@@ -162,22 +162,22 @@ func initializeClient(cacheCtx context.Context, configOptions ...utils.Kubernete
 
 	scheme := scheme.NewScheme()
 	cache, err := cache.New(cfg, cache.Options{Scheme: scheme})
-
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize cache")
 	}
 
-	go func() {
-		if err := cache.Start(cacheCtx); err != nil {
-			log.Fatal().Err(err).Msg("Failed to start cache")
-		}
-	}()
-
-	if synced := cache.WaitForCacheSync(cacheCtx); !synced {
-		log.Fatal().Msg("Failed to sync cache")
-	}
-
-	dynClient, err := client.New(cfg, client.Options{Scheme: scheme, Cache: &client.CacheOptions{Reader: cache}})
+	dynClient, err := client.New(cfg, client.Options{
+		Scheme: scheme,
+		Cache: &client.CacheOptions{
+			Reader: cache,
+			// Read Jobs and ReplicaSets directly from the API server so volume GC deletion-safety
+			// checks never rely on stale informer caches, and to avoid caching all cluster ReplicaSets.
+			DisableFor: []client.Object{
+				&appsv1.ReplicaSet{},
+				&batchv1.Job{},
+			},
+		},
+	})
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize dynamic client")
 	}
@@ -213,6 +213,7 @@ func (a *App) Run(ctx context.Context) error {
 	dnsAliasesController := a.createDNSAliasesController(ctx)
 
 	g.Go(func() error { return startMetricsServer(ctx, a.cfg.Operator.MetricsPort) })
+	g.Go(func() error { return a.dynamicCache.Start(ctx) })
 	g.Go(func() error { return registrationController.Run(ctx, a.cfg.Operator.RegistrationControllerThreads) })
 	g.Go(func() error { return applicationController.Run(ctx, a.cfg.Operator.ApplicationControllerThreads) })
 	g.Go(func() error { return environmentController.Run(ctx, a.cfg.Operator.EnvironmentControllerThreads) })
@@ -324,22 +325,15 @@ func (a *App) createDNSAliasesController(ctx context.Context) *common.Controller
 
 func (a *App) createDeploymentController(ctx context.Context) *common.Controller {
 	handler := deployment.NewHandler(
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil,
-		a.kubeUtil.RadixClient(),
-		a.kedaClient,
 		a.dynamicClient,
-		a.certClient,
 		a.eventRecorder,
 		a.cfg,
 	)
 
 	return deployment.NewController(ctx,
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil.RadixClient(),
-		handler,
-		a.kubeInformerFactory,
-		a.radixInformerFactory)
+		a.dynamicClient,
+		a.dynamicCache,
+		handler)
 }
 
 func (a *App) createJobController(ctx context.Context) *common.Controller {
@@ -368,18 +362,15 @@ func (a *App) createAlertController(ctx context.Context) *common.Controller {
 
 func (a *App) createBatchController(ctx context.Context) *common.Controller {
 	handler := batch.NewHandler(
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil,
-		a.kubeUtil.RadixClient(),
+		a.dynamicClient,
 		a.eventRecorder,
 		a.cfg,
 	)
 
 	return batch.NewController(ctx,
-		a.kubeUtil.KubeClient(),
-		a.kubeUtil.RadixClient(),
-		handler, a.kubeInformerFactory,
-		a.radixInformerFactory)
+		a.dynamicClient,
+		a.dynamicCache,
+		handler)
 }
 
 func startMetricsServer(ctx context.Context, port int) error {

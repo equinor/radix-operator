@@ -218,7 +218,14 @@ func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.In
 		return err
 	}
 
-	deploymentSyncer := deployment.NewDeploymentSyncer(kubeClient, commonTestUtils.GetKubeUtil(), radixClient, dynamicClient, certClient, radixRegistration, rd, nil, config.Config{
+	ctx := context.Background()
+	if err := controllertest.SyncRadixDeploymentToDynamic(ctx, dynamicClient, radixClient, rd.Namespace); err != nil {
+		return err
+	}
+	if err := dynamicClient.Get(ctx, dynamicclient.ObjectKeyFromObject(rd), rd); err != nil {
+		return err
+	}
+	deploymentSyncer := deployment.NewDeploymentSyncer(dynamicClient, radixRegistration, rd, nil, config.Config{
 		Common: config.CommonConfig{
 			ClusterName: clusterName,
 			DNSZone:     "dev.radix.equinor.com",
@@ -230,5 +237,9 @@ func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.In
 		},
 	})
 
-	return deploymentSyncer.OnSync(context.Background())
+	if err := deploymentSyncer.OnSync(ctx); err != nil {
+		return err
+	}
+
+	return controllertest.MirrorDynamicToStaticClients(ctx, rd.Namespace, dynamicClient, kubeClient, radixClient, nil, nil, nil)
 }

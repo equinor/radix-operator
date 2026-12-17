@@ -279,10 +279,9 @@ The AppID is a ULID and doesn't tell a human which application a client belongs 
 Dex client `name` to the application name. Dex shows the name on its approval screen, and it makes clients easy
 to identify when debugging.
 
-`spec.appID` is optional in the `RadixRegistration` CRD. All existing `RadixRegistrations` have one, and the
-API server sets it on new registrations. The controller and webhook treat a missing AppID as an error for that
-application instead of falling back to the name. A missing AppID can be added later, since the CRD immutability
-rule only applies when the old object has a value.
+`spec.appID` is required, non-zero, and immutable in the `RadixRegistration` CRD, and the API server sets it on
+new registrations. The controller and webhook still reject a missing AppID as an error instead of falling back to
+the name.
 
 ### Reconcile loop
 

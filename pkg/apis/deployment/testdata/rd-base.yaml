@@ -1,0 +1,12 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixDeployment
+metadata:
+  name: deployment1
+  namespace: any-app-test
+  uid: 11111111-2222-3333-4444-555555555555
+spec:
+  appname: any-app
+  environment: test
+  components:
+    - name: comp1
+      image: any-image:latest

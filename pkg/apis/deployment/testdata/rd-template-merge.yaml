@@ -1,0 +1,36 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixDeployment
+metadata:
+  name: deployment1
+  namespace: any-app-test
+  uid: 11111111-2222-3333-4444-555555555555
+  generation: 7
+  labels:
+    radix-branch: main
+spec:
+  appname: any-app
+  environment: test
+  imagePullSecrets:
+    - name: rd-pull-secret
+  components:
+    - name: comp1
+      image: any-image:v2
+      command:
+        - sh
+        - -c
+      args:
+        - echo hello
+      ports:
+        - name: http
+          port: 8080
+      runAsUser: 1000
+      alwaysPullImageOnDeploy: true
+      identity:
+        azure:
+          clientId: any-client-id
+      environmentVariables:
+        RADIX_GIT_COMMIT_HASH: abc123
+      resources:
+        requests:
+          cpu: 100m
+          memory: 1Gi

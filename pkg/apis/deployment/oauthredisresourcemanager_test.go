@@ -10,12 +10,9 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
-	kedav2 "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned"
-	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
@@ -23,23 +20,15 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/selection"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes"
-	kubefake "k8s.io/client-go/kubernetes/fake"
-	secretProviderClient "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned"
-	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type OAuthRedisResourceManagerTestSuite struct {
 	suite.Suite
-	kubeClient           kubernetes.Interface
-	radixClient          radixclient.Interface
-	kedaClient           kedav2.Interface
-	secretProviderClient secretProviderClient.Interface
-	kubeUtil             *kube.Kube
-	ctrl                 *gomock.Controller
-	cfg                  config.Config
+	dynamicClient client.Client
+	ctrl          *gomock.Controller
+	cfg           config.Config
 }
 
 func TestOAuthRedisResourceManagerTestSuite(t *testing.T) {
@@ -83,12 +72,20 @@ func (s *OAuthRedisResourceManagerTestSuite) SetupTest() {
 }
 
 func (s *OAuthRedisResourceManagerTestSuite) setupTest() {
-	s.kubeClient = kubefake.NewSimpleClientset()
-	s.radixClient = radixfake.NewSimpleClientset() // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-	s.kedaClient = kedafake.NewSimpleClientset()
-	s.secretProviderClient = secretproviderfake.NewSimpleClientset()
-	s.kubeUtil, _ = kube.New(s.kubeClient, s.radixClient, s.kedaClient, s.secretProviderClient)
+	s.dynamicClient = test.CreateClient()
 	s.ctrl = gomock.NewController(s.T())
+}
+
+func (s *OAuthRedisResourceManagerTestSuite) listDeployments(opts ...client.ListOption) (*appsv1.DeploymentList, error) {
+	deploys := &appsv1.DeploymentList{}
+	err := s.dynamicClient.List(context.Background(), deploys, opts...)
+	return deploys, err
+}
+
+func (s *OAuthRedisResourceManagerTestSuite) listServices(opts ...client.ListOption) (*corev1.ServiceList, error) {
+	svcs := &corev1.ServiceList{}
+	err := s.dynamicClient.List(context.Background(), svcs, opts...)
+	return svcs, err
 }
 
 func (s *OAuthRedisResourceManagerTestSuite) TearDownTest() {
@@ -101,12 +98,12 @@ func (s *OAuthRedisResourceManagerTestSuite) TestNewOAuthRedisResourceManager() 
 	rd := utils.NewDeploymentBuilder().BuildRD()
 	rr := utils.NewRegistrationBuilder().BuildRR()
 
-	oauthManager := NewOAuthRedisResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	oauthManager := NewOAuthRedisResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	sut, ok := oauthManager.(*oauthRedisResourceManager)
 	s.True(ok)
 	s.Equal(rd, sut.rd)
 	s.Equal(rr, sut.rr)
-	s.Equal(s.kubeUtil, sut.kubeutil)
+	s.Equal(s.dynamicClient, sut.dynamicClient)
 }
 
 func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_ComponentRestartEnvVar() {
@@ -139,10 +136,10 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_ComponentRestartEnvVar() 
 	}
 	for _, test := range tests {
 		s.Run(test.name, func() {
-			sut := &oauthRedisResourceManager{test.rd, rr, s.kubeUtil, zerolog.Nop(), s.cfg}
+			sut := &oauthRedisResourceManager{test.rd, rr, s.dynamicClient, zerolog.Nop(), s.cfg}
 			err := sut.Sync(context.Background())
 			s.Nil(err)
-			deploys, _ := s.kubeClient.AppsV1().Deployments(corev1.NamespaceAll).List(context.Background(), metav1.ListOptions{LabelSelector: s.getAppNameSelector(appName)})
+			deploys, _ := s.listDeployments(client.MatchingLabels(radixlabels.ForApplicationName(appName)))
 			envVarExist := slice.Any(deploys.Items[0].Spec.Template.Spec.Containers[0].Env, func(ev corev1.EnvVar) bool { return ev.Name == defaults.RadixRestartEnvironmentVariable })
 			s.Equal(test.expectRestartEnvVar, envVarExist)
 		})
@@ -186,16 +183,18 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_PodTemplateFromConfigIsMe
 		},
 	}
 
-	sut := &oauthRedisResourceManager{rd, rr, s.kubeUtil, zerolog.Nop(), s.cfg}
+	sut := &oauthRedisResourceManager{rd, rr, s.dynamicClient, zerolog.Nop(), s.cfg}
 	s.Require().NoError(sut.Sync(context.Background()))
 
-	deploys, err := s.kubeClient.AppsV1().Deployments(corev1.NamespaceAll).List(context.Background(), metav1.ListOptions{LabelSelector: s.getAppNameSelector(appName)})
+	deploys, err := s.listDeployments(client.MatchingLabels(radixlabels.ForApplicationName(appName)))
 	s.Require().NoError(err)
 	s.Require().Len(deploys.Items, 1)
 
 	expectedLabels := map[string]string{kube.RadixAppLabel: appName, kube.RadixAuxiliaryComponentLabel: "comp", kube.RadixAuxiliaryComponentTypeLabel: v1.OAuthRedisAuxiliaryComponentType}
 	s.Equal(expectedLabels, deploys.Items[0].Labels)
-	s.ElementsMatch([]metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, deploys.Items[0].OwnerReferences)
+	expectedOwnerRef := getOwnerReferenceOfDeployment(rd)
+	expectedOwnerRef.BlockOwnerDeletion = new(true)
+	s.ElementsMatch([]metav1.OwnerReference{expectedOwnerRef}, deploys.Items[0].OwnerReferences)
 
 	podSpec := deploys.Items[0].Spec.Template
 	s.Equal(expectedPodTemplate, podSpec)
@@ -214,12 +213,12 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_NotPublicOrNoOAuth() {
 	rr := utils.NewRegistrationBuilder().WithName(appName).BuildRR()
 
 	for _, scenario := range scenarios {
-		sut := &oauthRedisResourceManager{scenario.rd, rr, s.kubeUtil, zerolog.Nop(), s.cfg}
+		sut := &oauthRedisResourceManager{scenario.rd, rr, s.dynamicClient, zerolog.Nop(), s.cfg}
 		err := sut.Sync(context.Background())
 		s.Nil(err)
-		deploys, _ := s.kubeClient.AppsV1().Deployments(corev1.NamespaceAll).List(context.Background(), metav1.ListOptions{LabelSelector: s.getAppNameSelector(appName)})
+		deploys, _ := s.listDeployments(client.MatchingLabels(radixlabels.ForApplicationName(appName)))
 		s.Len(deploys.Items, 0)
-		services, _ := s.kubeClient.CoreV1().Services(corev1.NamespaceAll).List(context.Background(), metav1.ListOptions{LabelSelector: s.getAppNameSelector(appName)})
+		services, _ := s.listServices(client.MatchingLabels(radixlabels.ForApplicationName(appName)))
 		s.Len(services.Items, 0)
 	}
 }
@@ -305,10 +304,10 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_OauthDeploymentReplicas()
 	for _, test := range tests {
 		s.Run(test.name, func() {
 			s.setupTest()
-			sut := &oauthRedisResourceManager{test.rd, rr, s.kubeUtil, zerolog.Nop(), s.cfg}
+			sut := &oauthRedisResourceManager{test.rd, rr, s.dynamicClient, zerolog.Nop(), s.cfg}
 			err := sut.Sync(context.Background())
 			s.Nil(err)
-			deploys, _ := sut.kubeutil.KubeClient().AppsV1().Deployments(corev1.NamespaceAll).List(context.Background(), metav1.ListOptions{LabelSelector: s.getAppNameSelector(appName)})
+			deploys, _ := s.listDeployments(client.MatchingLabels(radixlabels.ForApplicationName(appName)))
 			s.Equal(test.expectedReplicas, *deploys.Items[0].Spec.Replicas)
 		})
 	}
@@ -324,17 +323,19 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_OAuthRedisServiceCreated(
 		WithEnvironment(envName).
 		WithComponent(utils.NewDeployComponentBuilder().WithName(componentName).WithPublicPort("http").WithAuthentication(&v1.Authentication{OAuth2: &v1.OAuth2{SessionStoreType: v1.SessionStoreSystemManaged}})).
 		BuildRD()
-	sut := &oauthRedisResourceManager{rd, rr, s.kubeUtil, zerolog.Nop(), s.cfg}
+	sut := &oauthRedisResourceManager{rd, rr, s.dynamicClient, zerolog.Nop(), s.cfg}
 	err := sut.Sync(context.Background())
 	s.Nil(err)
 
 	expectedLabels := map[string]string{kube.RadixAppLabel: appName, kube.RadixAuxiliaryComponentLabel: componentName, kube.RadixAuxiliaryComponentTypeLabel: v1.OAuthRedisAuxiliaryComponentType}
 	expectedServiceName := utils.GetAuxOAuthRedisServiceName(componentName)
-	actualServices, _ := s.kubeClient.CoreV1().Services(envNs).List(context.Background(), metav1.ListOptions{})
+	actualServices, _ := s.listServices(client.InNamespace(envNs))
 	s.Len(actualServices.Items, 1)
 	s.Equal(expectedServiceName, actualServices.Items[0].Name)
 	s.Equal(expectedLabels, actualServices.Items[0].Labels)
-	s.ElementsMatch([]metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, actualServices.Items[0].OwnerReferences)
+	expectedOwnerRef := getOwnerReferenceOfDeployment(rd)
+	expectedOwnerRef.BlockOwnerDeletion = new(true)
+	s.ElementsMatch([]metav1.OwnerReference{expectedOwnerRef}, actualServices.Items[0].OwnerReferences)
 	s.Equal(corev1.ServiceTypeClusterIP, actualServices.Items[0].Spec.Type)
 	s.Len(actualServices.Items[0].Spec.Ports, 1)
 	s.Equal(corev1.ServicePort{Port: v1.OAuthRedisPortNumber, TargetPort: intstr.FromInt32(v1.OAuthRedisPortNumber), Protocol: corev1.ProtocolTCP}, actualServices.Items[0].Spec.Ports[0])
@@ -351,15 +352,15 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_OAuthRedisUninstall() {
 		WithComponent(utils.NewDeployComponentBuilder().WithName(component1Name).WithPublicPort("http").WithAuthentication(&v1.Authentication{OAuth2: &v1.OAuth2{SessionStoreType: v1.SessionStoreSystemManaged}})).
 		WithComponent(utils.NewDeployComponentBuilder().WithName(component2Name).WithPublicPort("http").WithAuthentication(&v1.Authentication{OAuth2: &v1.OAuth2{SessionStoreType: v1.SessionStoreSystemManaged}})).
 		BuildRD()
-	sut := &oauthRedisResourceManager{rd, rr, s.kubeUtil, zerolog.Nop(), s.cfg}
+	sut := &oauthRedisResourceManager{rd, rr, s.dynamicClient, zerolog.Nop(), s.cfg}
 	err := sut.Sync(context.Background())
 	s.NoError(err, "failed to sync oauth redis manager")
 
 	// Bootstrap oauth redis resources for two components
-	actualDeploys, err := s.kubeClient.AppsV1().Deployments(envNs).List(context.Background(), metav1.ListOptions{})
+	actualDeploys, err := s.listDeployments(client.InNamespace(envNs))
 	s.NoError(err, "failed to list deployments")
 	s.Len(actualDeploys.Items, 2)
-	actualServices, err := s.kubeClient.CoreV1().Services(envNs).List(context.Background(), metav1.ListOptions{})
+	actualServices, err := s.listServices(client.InNamespace(envNs))
 	s.NoError(err, "failed to list services")
 	s.Len(actualServices.Items, 2)
 
@@ -370,15 +371,15 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_Sync_OAuthRedisUninstall() {
 		WithComponent(utils.NewDeployComponentBuilder().WithName(component1Name).WithPublicPort("http").WithAuthentication(&v1.Authentication{OAuth2: &v1.OAuth2{SessionStoreType: v1.SessionStoreSystemManaged}})).
 		WithComponent(utils.NewDeployComponentBuilder().WithName(component2Name).WithPublicPort("http").WithAuthentication(&v1.Authentication{})).
 		BuildRD()
-	sut = &oauthRedisResourceManager{rd, rr, s.kubeUtil, zerolog.Nop(), s.cfg}
+	sut = &oauthRedisResourceManager{rd, rr, s.dynamicClient, zerolog.Nop(), s.cfg}
 	err = sut.Sync(context.Background())
 	s.Nil(err)
-	actualDeploys, err = s.kubeClient.AppsV1().Deployments(envNs).List(context.Background(), metav1.ListOptions{})
+	actualDeploys, err = s.listDeployments(client.InNamespace(envNs))
 	s.NoError(err, "failed to list deployments after OAuth config change")
 	s.Len(actualDeploys.Items, 1)
 	s.Equal(utils.GetAuxiliaryComponentDeploymentName(component1Name, v1.OAuthRedisAuxiliaryComponentSuffix), actualDeploys.Items[0].Name)
 	s.Equal(s.cfg.Common.ExternalRegistryAuthSecret, actualDeploys.Items[0].Spec.Template.Spec.ImagePullSecrets[0].Name)
-	actualServices, err = s.kubeClient.CoreV1().Services(envNs).List(context.Background(), metav1.ListOptions{})
+	actualServices, err = s.listServices(client.InNamespace(envNs))
 	s.NoError(err, "failed to list services after OAuth config change")
 	s.Len(actualServices.Items, 1)
 	s.Equal(utils.GetAuxOAuthRedisServiceName(component1Name), actualServices.Items[0].Name)
@@ -409,16 +410,16 @@ func (s *OAuthRedisResourceManagerTestSuite) Test_GarbageCollect() {
 	s.addService("svc6", "myapp-dev", "myapp2", "c6", v1.OAuthRedisAuxiliaryComponentType)
 	s.addService("svc7", "myapp-qa", "myapp", "c7", v1.OAuthRedisAuxiliaryComponentType)
 
-	sut := oauthRedisResourceManager{rd: rd, kubeutil: s.kubeUtil}
+	sut := oauthRedisResourceManager{rd: rd, dynamicClient: s.dynamicClient}
 	err := sut.GarbageCollect(context.Background())
 	s.Nil(err)
 
-	actualDeployments, err := s.kubeClient.AppsV1().Deployments(metav1.NamespaceAll).List(context.Background(), metav1.ListOptions{})
+	actualDeployments, err := s.listDeployments()
 	s.Require().NoError(err, "failed to list deployments")
 	s.Len(actualDeployments.Items, 5)
 	s.ElementsMatch([]string{"d1", "d2", "d5", "d6", "d7"}, s.getObjectNames(actualDeployments.Items))
 
-	actualServices, err := s.kubeClient.CoreV1().Services(metav1.NamespaceAll).List(context.Background(), metav1.ListOptions{})
+	actualServices, err := s.listServices()
 	s.Require().NoError(err, "failed to list services")
 	s.Len(actualServices.Items, 5)
 	s.ElementsMatch([]string{"svc1", "svc2", "svc5", "svc6", "svc7"}, s.getObjectNames(actualServices.Items))
@@ -443,18 +444,13 @@ func (s *OAuthRedisResourceManagerTestSuite) getObjectNames(items any) []string 
 	return names
 }
 
-func (*OAuthRedisResourceManagerTestSuite) getAppNameSelector(appName string) string {
-	r, _ := labels.NewRequirement(kube.RadixAppLabel, selection.Equals, []string{appName})
-	return r.String()
-}
-
 func (s *OAuthRedisResourceManagerTestSuite) addDeployment(name, namespace, appName, auxComponentName, auxComponentType string) {
 	deploy := &appsv1.Deployment{
 		Name:      name,
 		Namespace: namespace,
 		Labels:    s.buildResourceLabels(appName, auxComponentName, auxComponentType),
 	}
-	_, err := s.kubeClient.AppsV1().Deployments(namespace).Create(context.Background(), deploy, metav1.CreateOptions{})
+	err := s.dynamicClient.Create(context.Background(), deploy)
 	s.Require().NoError(err)
 }
 
@@ -464,7 +460,7 @@ func (s *OAuthRedisResourceManagerTestSuite) addService(name, namespace, appName
 		Namespace: namespace,
 		Labels:    s.buildResourceLabels(appName, auxComponentName, auxComponentType),
 	}
-	_, err := s.kubeClient.CoreV1().Services(namespace).Create(context.Background(), service, metav1.CreateOptions{})
+	err := s.dynamicClient.Create(context.Background(), service)
 	s.Require().NoError(err)
 }
 

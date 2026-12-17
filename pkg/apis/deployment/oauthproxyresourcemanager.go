@@ -10,6 +10,7 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
+	"github.com/equinor/radix-operator/pkg/apis/defaults/k8s"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
@@ -22,11 +23,13 @@ import (
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	rbacv1 "k8s.io/api/rbac/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	kubelabels "k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
@@ -42,22 +45,22 @@ const (
 )
 
 // NewOAuthProxyResourceManager creates a new OAuthProxyResourceManager
-func NewOAuthProxyResourceManager(rd *radixv1.RadixDeployment, rr *radixv1.RadixRegistration, kubeutil *kube.Kube, cfg config.Config) AuxiliaryResourceManager {
+func NewOAuthProxyResourceManager(rd *radixv1.RadixDeployment, rr *radixv1.RadixRegistration, dynamicClient client.Client, cfg config.Config) AuxiliaryResourceManager {
 	return &oauthProxyResourceManager{
-		rd:       rd,
-		rr:       rr,
-		kubeutil: kubeutil,
-		config:   cfg,
-		logger:   log.Logger.With().Str("resource_kind", radixv1.KindRadixDeployment).Str("resource_name", cache.MetaObjectToName(&rd.ObjectMeta).String()).Str("aux", "oauth2").Logger(),
+		rd:            rd,
+		rr:            rr,
+		dynamicClient: dynamicClient,
+		config:        cfg,
+		logger:        log.Logger.With().Str("resource_kind", radixv1.KindRadixDeployment).Str("resource_name", cache.MetaObjectToName(&rd.ObjectMeta).String()).Str("aux", "oauth2").Logger(),
 	}
 }
 
 type oauthProxyResourceManager struct {
-	rd       *radixv1.RadixDeployment
-	rr       *radixv1.RadixRegistration
-	kubeutil *kube.Kube
-	config   config.Config
-	logger   zerolog.Logger
+	rd            *radixv1.RadixDeployment
+	rr            *radixv1.RadixRegistration
+	dynamicClient client.Client
+	config        config.Config
+	logger        zerolog.Logger
 }
 
 func (o *oauthProxyResourceManager) Sync(ctx context.Context) error {
@@ -123,15 +126,14 @@ func (o *oauthProxyResourceManager) garbageCollect(ctx context.Context) error {
 }
 
 func (o *oauthProxyResourceManager) garbageCollectDeployment(ctx context.Context) error {
-	deployments, err := o.kubeutil.ListDeployments(ctx, o.rd.Namespace)
-	if err != nil {
+	deployments := &appsv1.DeploymentList{}
+	if err := o.dynamicClient.List(ctx, deployments, client.InNamespace(o.rd.Namespace)); err != nil {
 		return err
 	}
 
-	for _, deployment := range deployments {
-		if o.isEligibleForGarbageCollection(deployment) {
-			err := o.kubeutil.KubeClient().AppsV1().Deployments(deployment.Namespace).Delete(ctx, deployment.Name, metav1.DeleteOptions{})
-			if err != nil && !kubeerrors.IsNotFound(err) {
+	for _, deployment := range deployments.Items {
+		if o.isEligibleForGarbageCollection(&deployment) {
+			if err := o.dynamicClient.Delete(ctx, &deployment); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 			o.logger.Info().Msgf("Deleted deployment: %s in namespace %s", deployment.GetName(), deployment.Namespace)
@@ -142,15 +144,14 @@ func (o *oauthProxyResourceManager) garbageCollectDeployment(ctx context.Context
 }
 
 func (o *oauthProxyResourceManager) garbageCollectSecrets(ctx context.Context) error {
-	secrets, err := o.kubeutil.ListSecrets(ctx, o.rd.Namespace)
-	if err != nil {
+	secrets := &corev1.SecretList{}
+	if err := o.dynamicClient.List(ctx, secrets, client.InNamespace(o.rd.Namespace)); err != nil {
 		return err
 	}
 
-	for _, secret := range secrets {
-		if o.isEligibleForGarbageCollection(secret) {
-			err := o.kubeutil.KubeClient().CoreV1().Secrets(secret.Namespace).Delete(ctx, secret.Name, metav1.DeleteOptions{})
-			if err != nil && !kubeerrors.IsNotFound(err) {
+	for _, secret := range secrets.Items {
+		if o.isEligibleForGarbageCollection(&secret) {
+			if err := o.dynamicClient.Delete(ctx, &secret); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 			o.logger.Info().Msgf("Deleted secret: %s in namespace %s", secret.GetName(), secret.Namespace)
@@ -161,15 +162,14 @@ func (o *oauthProxyResourceManager) garbageCollectSecrets(ctx context.Context) e
 }
 
 func (o *oauthProxyResourceManager) garbageCollectServices(ctx context.Context) error {
-	services, err := o.kubeutil.ListServices(ctx, o.rd.Namespace)
-	if err != nil {
+	services := &corev1.ServiceList{}
+	if err := o.dynamicClient.List(ctx, services, client.InNamespace(o.rd.Namespace)); err != nil {
 		return err
 	}
 
-	for _, service := range services {
-		if o.isEligibleForGarbageCollection(service) {
-			err := o.kubeutil.KubeClient().CoreV1().Services(service.Namespace).Delete(ctx, service.Name, metav1.DeleteOptions{})
-			if err != nil && !kubeerrors.IsNotFound(err) {
+	for _, service := range services.Items {
+		if o.isEligibleForGarbageCollection(&service) {
+			if err := o.dynamicClient.Delete(ctx, &service); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -179,15 +179,14 @@ func (o *oauthProxyResourceManager) garbageCollectServices(ctx context.Context) 
 }
 
 func (o *oauthProxyResourceManager) garbageCollectRoles(ctx context.Context) error {
-	roles, err := o.kubeutil.ListRoles(ctx, o.rd.Namespace)
-	if err != nil {
+	roles := &rbacv1.RoleList{}
+	if err := o.dynamicClient.List(ctx, roles, client.InNamespace(o.rd.Namespace)); err != nil {
 		return err
 	}
 
-	for _, role := range roles {
-		if o.isEligibleForGarbageCollection(role) {
-			err := o.kubeutil.KubeClient().RbacV1().Roles(role.Namespace).Delete(ctx, role.Name, metav1.DeleteOptions{})
-			if err != nil && !kubeerrors.IsNotFound(err) {
+	for _, role := range roles.Items {
+		if o.isEligibleForGarbageCollection(&role) {
+			if err := o.dynamicClient.Delete(ctx, &role); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -197,15 +196,14 @@ func (o *oauthProxyResourceManager) garbageCollectRoles(ctx context.Context) err
 }
 
 func (o *oauthProxyResourceManager) garbageCollectRoleBinding(ctx context.Context) error {
-	roleBindings, err := o.kubeutil.ListRoleBindings(ctx, o.rd.Namespace)
-	if err != nil {
+	roleBindings := &rbacv1.RoleBindingList{}
+	if err := o.dynamicClient.List(ctx, roleBindings, client.InNamespace(o.rd.Namespace)); err != nil {
 		return err
 	}
 
-	for _, rolebinding := range roleBindings {
-		if o.isEligibleForGarbageCollection(rolebinding) {
-			err := o.kubeutil.KubeClient().RbacV1().RoleBindings(rolebinding.Namespace).Delete(ctx, rolebinding.Name, metav1.DeleteOptions{})
-			if err != nil && !kubeerrors.IsNotFound(err) {
+	for _, rolebinding := range roleBindings.Items {
+		if o.isEligibleForGarbageCollection(&rolebinding) {
+			if err := o.dynamicClient.Delete(ctx, &rolebinding); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -242,10 +240,10 @@ func (o *oauthProxyResourceManager) install(ctx context.Context, component radix
 		return err
 	}
 
-	if err := createOrUpdateOAuthProxyServiceAccount(ctx, o.kubeutil, o.rd, component); err != nil {
+	if err := o.createOrUpdateServiceAccount(ctx, component); err != nil {
 		return fmt.Errorf("failed to create OAuth proxy service account: %w", err)
 	}
-	if err := garbageCollectServiceAccountNoLongerInSpecForOAuthProxyComponent(ctx, o.kubeutil, o.rd, component); err != nil {
+	if err := garbageCollectServiceAccountNoLongerInSpecForOAuthProxyComponent(ctx, o.dynamicClient, o.rd, component); err != nil {
 		return fmt.Errorf("failed to garbage collect service account no longer in spec for OAuth proxy component: %w", err)
 	}
 	return o.createOrUpdateDeployment(ctx, component)
@@ -261,7 +259,7 @@ func (o *oauthProxyResourceManager) uninstall(ctx context.Context, component rad
 		return err
 	}
 
-	if err := deleteOAuthProxyServiceAccounts(ctx, o.kubeutil, o.rd.Namespace, component); err != nil {
+	if err := deleteOAuthProxyServiceAccounts(ctx, o.dynamicClient, o.rd.Namespace, component); err != nil {
 		return err
 	}
 
@@ -277,14 +275,16 @@ func (o *oauthProxyResourceManager) uninstall(ctx context.Context, component rad
 }
 
 func (o *oauthProxyResourceManager) deleteDeployment(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	selector := kubelabels.SelectorFromValidatedSet(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)).String() //nolint:staticcheck
-	deployments, err := o.kubeutil.ListDeploymentsWithSelector(ctx, o.rd.Namespace, selector)
-	if err != nil {
+	deployments := &appsv1.DeploymentList{}
+	if err := o.dynamicClient.List(ctx, deployments,
+		client.InNamespace(o.rd.Namespace),
+		client.MatchingLabels(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)), //nolint:staticcheck
+	); err != nil {
 		return err
 	}
 
-	for _, deployment := range deployments {
-		if err := o.kubeutil.KubeClient().AppsV1().Deployments(deployment.Namespace).Delete(ctx, deployment.Name, metav1.DeleteOptions{}); err != nil {
+	for _, deployment := range deployments.Items {
+		if err := o.dynamicClient.Delete(ctx, &deployment); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -293,14 +293,16 @@ func (o *oauthProxyResourceManager) deleteDeployment(ctx context.Context, compon
 }
 
 func (o *oauthProxyResourceManager) deleteServices(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	selector := kubelabels.SelectorFromValidatedSet(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)).String() //nolint:staticcheck
-	services, err := o.kubeutil.ListServicesWithSelector(ctx, o.rd.Namespace, selector)
-	if err != nil {
+	services := &corev1.ServiceList{}
+	if err := o.dynamicClient.List(ctx, services,
+		client.InNamespace(o.rd.Namespace),
+		client.MatchingLabels(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)), //nolint:staticcheck
+	); err != nil {
 		return err
 	}
 
-	for _, service := range services {
-		if err := o.kubeutil.KubeClient().CoreV1().Services(service.Namespace).Delete(ctx, service.Name, metav1.DeleteOptions{}); err != nil {
+	for _, service := range services.Items {
+		if err := o.dynamicClient.Delete(ctx, &service); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -309,14 +311,16 @@ func (o *oauthProxyResourceManager) deleteServices(ctx context.Context, componen
 }
 
 func (o *oauthProxyResourceManager) deleteSecrets(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	selector := kubelabels.SelectorFromValidatedSet(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)).String() //nolint:staticcheck
-	secrets, err := o.kubeutil.ListSecretsWithSelector(ctx, o.rd.Namespace, selector)
-	if err != nil {
+	secrets := &corev1.SecretList{}
+	if err := o.dynamicClient.List(ctx, secrets,
+		client.InNamespace(o.rd.Namespace),
+		client.MatchingLabels(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)), //nolint:staticcheck
+	); err != nil {
 		return err
 	}
 
-	for _, secret := range secrets {
-		if err := o.kubeutil.KubeClient().CoreV1().Secrets(secret.Namespace).Delete(ctx, secret.Name, metav1.DeleteOptions{}); err != nil {
+	for _, secret := range secrets.Items {
+		if err := o.dynamicClient.Delete(ctx, &secret); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 		o.logger.Info().Msgf("Deleted secret: %s in namespace %s", secret.GetName(), secret.Namespace)
@@ -326,14 +330,16 @@ func (o *oauthProxyResourceManager) deleteSecrets(ctx context.Context, component
 }
 
 func (o *oauthProxyResourceManager) deleteRoleBindings(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	selector := kubelabels.SelectorFromValidatedSet(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)).String() //nolint:staticcheck
-	roleBindings, err := o.kubeutil.ListRoleBindingsWithSelector(ctx, o.rd.Namespace, selector)
-	if err != nil {
+	roleBindings := &rbacv1.RoleBindingList{}
+	if err := o.dynamicClient.List(ctx, roleBindings,
+		client.InNamespace(o.rd.Namespace),
+		client.MatchingLabels(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)), //nolint:staticcheck
+	); err != nil {
 		return err
 	}
 
-	for _, rolebinding := range roleBindings {
-		if err := o.kubeutil.KubeClient().RbacV1().RoleBindings(rolebinding.Namespace).Delete(ctx, rolebinding.Name, metav1.DeleteOptions{}); err != nil {
+	for _, rolebinding := range roleBindings.Items {
+		if err := o.dynamicClient.Delete(ctx, &rolebinding); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -342,14 +348,16 @@ func (o *oauthProxyResourceManager) deleteRoleBindings(ctx context.Context, comp
 }
 
 func (o *oauthProxyResourceManager) deleteRoles(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	selector := kubelabels.SelectorFromValidatedSet(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)).String() //nolint:staticcheck
-	roles, err := o.kubeutil.ListRolesWithSelector(ctx, o.rd.Namespace, selector)
-	if err != nil {
+	roles := &rbacv1.RoleList{}
+	if err := o.dynamicClient.List(ctx, roles,
+		client.InNamespace(o.rd.Namespace),
+		client.MatchingLabels(radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component)), //nolint:staticcheck
+	); err != nil {
 		return err
 	}
 
-	for _, role := range roles {
-		if err := o.kubeutil.KubeClient().RbacV1().Roles(role.Namespace).Delete(ctx, role.Name, metav1.DeleteOptions{}); err != nil {
+	for _, role := range roles.Items {
+		if err := o.dynamicClient.Delete(ctx, &role); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -358,13 +366,61 @@ func (o *oauthProxyResourceManager) deleteRoles(ctx context.Context, component r
 }
 
 func (o *oauthProxyResourceManager) createOrUpdateService(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	service := o.buildServiceSpec(component)
-	return o.kubeutil.ApplyService(ctx, o.rd.Namespace, service)
+	svc := &corev1.Service{
+		Name:      utils.GetAuxOAuthProxyComponentServiceName(component.GetName()),
+		Namespace: o.rd.Namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, svc, func() error {
+		oauthutil.MergeAuxOAuthProxyComponentResourceLabels(svc, o.rd.Spec.AppName, component) //nolint:staticcheck
+		svc.Spec.Type = corev1.ServiceTypeClusterIP
+		svc.Spec.Selector = radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component) //nolint:staticcheck
+		svc.Spec.Ports = []corev1.ServicePort{
+			{
+				Port:       defaults.OAuthProxyPortNumber,
+				TargetPort: intstr.FromInt32(defaults.OAuthProxyPortNumber),
+				Protocol:   corev1.ProtocolTCP,
+			},
+		}
+		svc.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(o.rd, svc, o.dynamicClient.Scheme())
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", svc.Namespace).Str("service", svc.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy Service")
+	}
+	return nil
+}
+
+func (o *oauthProxyResourceManager) createOrUpdateServiceAccount(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
+	oauth2 := component.GetAuthentication().GetOAuth2()
+	if !oauth2.GetUseAzureIdentity() {
+		return nil
+	}
+
+	sa := &corev1.ServiceAccount{
+		Name:      oauth2.GetServiceAccountName(component.GetName()),
+		Namespace: o.rd.Namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, sa, func() error {
+		sa.Labels = radixlabels.Merge(sa.Labels, radixlabels.ForOAuthProxyComponentServiceAccount(component))
+		sa.Annotations = annotations.Merge(sa.Annotations, annotations.AzureWorkloadIdentityAnnotation(oauth2.GetClientID()))
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", sa.Namespace).Str("serviceaccount", sa.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy ServiceAccount")
+	}
+	return nil
 }
 
 func (o *oauthProxyResourceManager) createOrUpdateSecret(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
 	secretName := utils.GetAuxiliaryComponentSecretName(component.GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix)
-	existingSecret, err := o.kubeutil.GetSecret(ctx, o.rd.Namespace, secretName)
+	existingSecret := &corev1.Secret{}
+	err := o.dynamicClient.Get(ctx, client.ObjectKey{Namespace: o.rd.Namespace, Name: secretName}, existingSecret)
 	if err != nil {
 		if !kubeerrors.IsNotFound(err) {
 			return err
@@ -373,8 +429,8 @@ func (o *oauthProxyResourceManager) createOrUpdateSecret(ctx context.Context, co
 		if err != nil {
 			return err
 		}
-		_, err = o.kubeutil.CreateSecret(ctx, o.rd.Namespace, secret)
-		return err
+		secret.Namespace = o.rd.Namespace
+		return o.dynamicClient.Create(ctx, secret)
 	}
 
 	secret := existingSecret.DeepCopy()
@@ -396,8 +452,7 @@ func (o *oauthProxyResourceManager) createOrUpdateSecret(ctx context.Context, co
 	if _, ok := secret.Data[defaults.OAuthClientSecretKeyName]; ok && component.GetAuthentication().GetOAuth2().GetUseAzureIdentity() {
 		delete(secret.Data, defaults.OAuthClientSecretKeyName)
 	}
-	_, err = o.kubeutil.UpdateSecret(ctx, existingSecret, secret)
-	return err
+	return o.dynamicClient.Update(ctx, secret)
 }
 
 func (o *oauthProxyResourceManager) createOrUpdateRbac(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
@@ -412,48 +467,104 @@ func (o *oauthProxyResourceManager) createOrUpdateAppAdminRbac(ctx context.Conte
 	secretName := utils.GetAuxiliaryComponentSecretName(component.GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix)
 	roleName := o.getRoleAndRoleBindingName("radix-app-adm", component.GetName())
 	namespace := o.rd.Namespace
+	roleLabels := radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component) //nolint:staticcheck
 
-	// create role
-	role := kube.CreateAppRole(
-		o.rd.Spec.AppName, //nolint:staticcheck
-		roleName,
-		radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-		kube.ManageSecretsRule([]string{secretName}),
-	)
-
-	err := o.kubeutil.ApplyRole(ctx, namespace, role)
+	role := &rbacv1.Role{
+		Name:      roleName,
+		Namespace: namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, role, func() error {
+		role.Labels = radixlabels.Merge(role.Labels, roleLabels)
+		role.Rules = []rbacv1.PolicyRule{
+			{
+				APIGroups:     []string{""},
+				Resources:     []string{"secrets"},
+				ResourceNames: []string{secretName},
+				Verbs:         []string{"get", "list", "watch", "update", "patch", "delete"},
+			},
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", role.Namespace).Str("role", role.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy Role")
+	}
 
-	// create rolebinding
-	subjects := utils.GetAppAdminRbacSubjects(o.config, o.rr)
-	rolebinding := kube.GetRolebindingToRoleWithLabelsForSubjects(roleName, subjects, role.Labels)
-	return o.kubeutil.ApplyRoleBinding(ctx, namespace, rolebinding)
+	rb := &rbacv1.RoleBinding{
+		Name:      roleName,
+		Namespace: namespace,
+	}
+	op, err = controllerutil.CreateOrUpdate(ctx, o.dynamicClient, rb, func() error {
+		rb.Labels = radixlabels.Merge(rb.Labels, roleLabels)
+		rb.RoleRef = rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     k8s.KindRole,
+			Name:     roleName,
+		}
+		rb.Subjects = utils.GetAppAdminRbacSubjects(o.config, o.rr)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", rb.Namespace).Str("rolebinding", rb.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy RoleBinding")
+	}
+	return nil
 }
 
 func (o *oauthProxyResourceManager) createOrUpdateAppReaderRbac(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
 	secretName := utils.GetAuxiliaryComponentSecretName(component.GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix)
 	roleName := o.getRoleAndRoleBindingName("radix-app-reader", component.GetName())
 	namespace := o.rd.Namespace
+	roleLabels := radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component) //nolint:staticcheck
 
-	// create role
-	role := kube.CreateAppRole(
-		o.rd.Spec.AppName, //nolint:staticcheck
-		roleName,
-		radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-		kube.ReadSecretsRule([]string{secretName}),
-	)
-
-	err := o.kubeutil.ApplyRole(ctx, namespace, role)
+	role := &rbacv1.Role{
+		Name:      roleName,
+		Namespace: namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, role, func() error {
+		role.Labels = radixlabels.Merge(role.Labels, roleLabels)
+		role.Rules = []rbacv1.PolicyRule{
+			{
+				APIGroups:     []string{""},
+				Resources:     []string{"secrets"},
+				ResourceNames: []string{secretName},
+				Verbs:         []string{"get", "list", "watch"},
+			},
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", role.Namespace).Str("role", role.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy Role")
+	}
 
-	// create rolebinding
-	subjects := utils.GetAppReaderRbacSubjects(o.rr)
-	rolebinding := kube.GetRolebindingToRoleWithLabelsForSubjects(roleName, subjects, role.Labels)
-	return o.kubeutil.ApplyRoleBinding(ctx, namespace, rolebinding)
+	rb := &rbacv1.RoleBinding{
+		Name:      roleName,
+		Namespace: namespace,
+	}
+	op, err = controllerutil.CreateOrUpdate(ctx, o.dynamicClient, rb, func() error {
+		rb.Labels = radixlabels.Merge(rb.Labels, roleLabels)
+		rb.RoleRef = rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     k8s.KindRole,
+			Name:     roleName,
+		}
+		rb.Subjects = utils.GetAppReaderRbacSubjects(o.rr)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", rb.Namespace).Str("rolebinding", rb.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy RoleBinding")
+	}
+	return nil
 }
 
 func (o *oauthProxyResourceManager) getRoleAndRoleBindingName(prefix, componentName string) string {
@@ -484,27 +595,6 @@ func (o *oauthProxyResourceManager) buildOAuthProxySecret(appName string, compon
 	return secret, nil
 }
 
-func (o *oauthProxyResourceManager) buildServiceSpec(component radixv1.RadixCommonDeployComponent) *corev1.Service {
-	serviceName := utils.GetAuxOAuthProxyComponentServiceName(component.GetName())
-	service := &corev1.Service{
-		Name:            serviceName,
-		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(o.rd)},
-		Spec: corev1.ServiceSpec{
-			Type:     corev1.ServiceTypeClusterIP,
-			Selector: radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-			Ports: []corev1.ServicePort{
-				{
-					Port:       defaults.OAuthProxyPortNumber,
-					TargetPort: intstr.FromInt32(defaults.OAuthProxyPortNumber),
-					Protocol:   corev1.ProtocolTCP,
-				},
-			},
-		},
-	}
-	oauthutil.MergeAuxOAuthProxyComponentResourceLabels(service, o.rd.Spec.AppName, component) //nolint:staticcheck
-	return service
-}
-
 func (o *oauthProxyResourceManager) generateRandomSecretValue() ([]byte, error) {
 	randomBytes := random.GenerateRandomKey(32)
 	// Extra check to make sure correct number of bytes are returned for the random key
@@ -518,88 +608,72 @@ func (o *oauthProxyResourceManager) generateRandomSecretValue() ([]byte, error) 
 }
 
 func (o *oauthProxyResourceManager) createOrUpdateDeployment(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	current, desired, err := o.getCurrentAndDesiredDeployment(ctx, component)
-	if err != nil {
-		return err
-	}
-
-	if err := o.kubeutil.ApplyDeployment(ctx, o.rd.Namespace, current, desired); err != nil {
-		return err
-	}
-	return nil
-}
-
-func (o *oauthProxyResourceManager) getCurrentAndDesiredDeployment(ctx context.Context, component radixv1.RadixCommonDeployComponent) (*appsv1.Deployment, *appsv1.Deployment, error) {
-	deploymentName := utils.GetAuxiliaryComponentDeploymentName(component.GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix)
-
-	currentDeployment, err := o.kubeutil.GetDeployment(ctx, o.rd.Namespace, deploymentName)
-	if err != nil && !kubeerrors.IsNotFound(err) {
-		return nil, nil, err
-	}
-	desiredDeployment, err := o.getDesiredDeployment(component)
-	if err != nil {
-		return nil, nil, err
-	}
-
-	return currentDeployment, desiredDeployment, nil
-}
-
-func (o *oauthProxyResourceManager) getDesiredDeployment(component radixv1.RadixCommonDeployComponent) (*appsv1.Deployment, error) {
 	componentName := component.GetName()
 	deploymentName := utils.GetAuxiliaryComponentDeploymentName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)
 	oauth2 := component.GetAuthentication().GetOAuth2()
 
-	var replicas int32 = 1
-	if isComponentStopped(component) || component.HasZeroReplicas() {
-		replicas = 0
+	depl := &appsv1.Deployment{
+		Name:      deploymentName,
+		Namespace: o.rd.Namespace,
 	}
 
-	var imagePullSecrets []corev1.LocalObjectReference
-	if o.config.Common.ExternalRegistryAuthSecret != "" {
-		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: o.config.Common.ExternalRegistryAuthSecret})
-	}
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, depl, func() error {
+		var replicas int32 = 1
+		if isComponentStopped(component) || component.HasZeroReplicas() {
+			replicas = 0
+		}
 
-	// Spec.Strategy defaults to RollingUpdate, ref https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
-	envVars, err := o.getEnvVars(component)
-	if err != nil {
-		return nil, err
-	}
+		var imagePullSecrets []corev1.LocalObjectReference
+		if o.config.Common.ExternalRegistryAuthSecret != "" {
+			imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: o.config.Common.ExternalRegistryAuthSecret})
+		}
 
-	podTemplate, err := kubemerge.MergePodTemplate(o.config.Runtime.Oauth2ProxyTemplate.Base, o.config.Runtime.Oauth2ProxyTemplate.Overlay, corev1.PodTemplateSpec{
-		Labels: radixlabels.Merge(
-			radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-			radixlabels.ForApplicationID(o.rr.Spec.AppID),
-			radixlabels.ForOAuthProxyPodWithRadixIdentity(oauth2),
-		),
-		Spec: corev1.PodSpec{
-			ImagePullSecrets: imagePullSecrets,
-			Containers: []corev1.Container{
-				{
-					Name: ProxyContainerName,
-					Env:  envVars,
+		// Spec.Strategy defaults to RollingUpdate, ref https://kubernetes.io/docs/concepts/workloads/controllers/deployment/#strategy
+		envVars, err := o.getEnvVars(component)
+		if err != nil {
+			return err
+		}
+
+		podTemplate, err := kubemerge.MergePodTemplate(o.config.Runtime.Oauth2ProxyTemplate.Base, o.config.Runtime.Oauth2ProxyTemplate.Overlay, corev1.PodTemplateSpec{
+			Labels: radixlabels.Merge(
+				radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
+				radixlabels.ForApplicationID(o.rr.Spec.AppID),
+				radixlabels.ForOAuthProxyPodWithRadixIdentity(oauth2),
+			),
+			Spec: corev1.PodSpec{
+				ImagePullSecrets: imagePullSecrets,
+				Containers: []corev1.Container{
+					{
+						Name: ProxyContainerName,
+						Env:  envVars,
+					},
 				},
+				ServiceAccountName:       oauth2.GetServiceAccountName(componentName),
+				DeprecatedServiceAccount: oauth2.GetServiceAccountName(componentName), //nolint:staticcheck // the API server mirrors serviceAccountName here; set it to avoid an Update on every sync
 			},
-			ServiceAccountName: oauth2.GetServiceAccountName(componentName),
-		},
+		})
+		if err != nil {
+			return fmt.Errorf("failed to merge pod spec for oauth2proxy: %w", err)
+		}
+
+		oauthutil.MergeAuxOAuthProxyComponentResourceLabels(depl, o.rd.Spec.AppName, component) //nolint:staticcheck
+		depl.Annotations = annotations.Merge(depl.Annotations, annotations.ForKubernetesDeploymentObservedGeneration(o.rd))
+		depl.Spec.Replicas = new(replicas)
+		depl.Spec.Selector = &metav1.LabelSelector{
+			MatchLabels: radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
+		}
+		depl.Spec.Template = podTemplate
+		depl.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(o.rd, depl, o.dynamicClient.Scheme())
 	})
 	if err != nil {
-		return nil, fmt.Errorf("failed to merge pod spec for oauth2proxy: %w", err)
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", depl.Namespace).Str("deployment", depl.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy Deployment")
 	}
 
-	desiredDeployment := &appsv1.Deployment{
-		Name:            deploymentName,
-		Annotations:     annotations.ForKubernetesDeploymentObservedGeneration(o.rd),
-		OwnerReferences: []metav1.OwnerReference{getOwnerReferenceOfDeployment(o.rd)},
-		Spec: appsv1.DeploymentSpec{
-			Replicas: new(replicas),
-			Selector: &metav1.LabelSelector{
-				MatchLabels: radixlabels.ForAuxOAuthProxyComponent(o.rd.Spec.AppName, component), //nolint:staticcheck
-			},
-			Template: podTemplate,
-		},
-	}
-	oauthutil.MergeAuxOAuthProxyComponentResourceLabels(desiredDeployment, o.rd.Spec.AppName, component) //nolint:staticcheck
-	return desiredDeployment, nil
+	return nil
 }
 
 func (o *oauthProxyResourceManager) getEnvVars(component radixv1.RadixCommonDeployComponent) ([]corev1.EnvVar, error) {

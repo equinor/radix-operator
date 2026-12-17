@@ -3,6 +3,7 @@ kind: RadixRegistration
 metadata:
   name: radix-web-console
 spec:
+  appID: 01JZATE0C4S08NN83882S41ZTJ
   cloneURL: "git@github.com:equinor/radix-web-console.git"
   sharedSecret: "NotSoSecret"
   adGroups:

@@ -1,4 +1,8 @@
 spec:
+  restartPolicy: Always
+  dnsPolicy: ClusterFirst
+  terminationGracePeriodSeconds: 30
+  schedulerName: default-scheduler
   securityContext:
     seccompProfile:
       type: RuntimeDefault
@@ -11,6 +15,8 @@ spec:
     - name: "session-store"
       image: "docker.io/redis:latest"
       imagePullPolicy: "Always"
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
       args: 
         - "redis-server"
         - "--save"
@@ -25,6 +31,7 @@ spec:
         - "$(REDIS_PASSWORD)"
       ports:
         - containerPort: 6379
+          protocol: TCP
       readinessProbe: 
         tcpSocket:
           port: 6379

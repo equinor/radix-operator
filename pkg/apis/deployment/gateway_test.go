@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"testing"
 
-	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -13,17 +12,10 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
-	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	"github.com/stretchr/testify/suite"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
-	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	gatewayapiv1 "sigs.k8s.io/gateway-api/apis/v1"
-	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
 )
 
 const (
@@ -39,12 +31,7 @@ const (
 
 type GatewayTestSuite struct {
 	suite.Suite
-	kubeClient    kubernetes.Interface
-	radixClient   radixclient.Interface
-	kubeUtil      *kube.Kube
 	dynamicClient client.Client
-	certClient    *certfake.Clientset
-	testUtils     *test.Utils
 	cfg           config.Config
 }
 
@@ -61,17 +48,7 @@ func (s *GatewayTestSuite) SetupSubTest() {
 }
 
 func (s *GatewayTestSuite) setupTest() {
-	s.kubeClient = kubefake.NewSimpleClientset()
-	radixClient := radixfake.NewSimpleClientset() // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-	s.radixClient = radixClient
-	kedaClient := kedafake.NewSimpleClientset()
 	s.dynamicClient = test.CreateClient()
-	secretProviderClient := secretproviderfake.NewSimpleClientset()
-	s.certClient = certfake.NewSimpleClientset()
-	s.kubeUtil, _ = kube.New(s.kubeClient, radixClient, kedaClient, secretProviderClient)
-	handlerTestUtils := test.NewTestUtils(s.kubeClient, radixClient, kedaClient, secretProviderClient)
-	s.Require().NoError(handlerTestUtils.CreateClusterPrerequisites())
-	s.testUtils = &handlerTestUtils
 	s.cfg = config.Config{
 		Common: config.CommonConfig{
 			DNSZone:               testDNSZone,
@@ -90,22 +67,20 @@ func (s *GatewayTestSuite) setupTest() {
 }
 
 func (s *GatewayTestSuite) applyDeploymentWithSync(deploymentBuilder utils.DeploymentBuilder) (*radixv1.RadixDeployment, error) {
-	rd, err := s.testUtils.ApplyDeployment(context.Background(), deploymentBuilder)
+	ctx := context.Background()
+	rr, rd, err := applyDeploymentToDynamic(ctx, s.dynamicClient, deploymentBuilder)
 	if err != nil {
 		return nil, err
 	}
 
-	rr, err := s.radixClient.RadixV1().RadixRegistrations().Get(context.Background(), rd.Spec.AppName, metav1.GetOptions{}) //nolint:staticcheck
-	if err != nil {
+	syncer := NewDeploymentSyncer(s.dynamicClient, rr, rd, nil, s.cfg)
+	if err := syncer.OnSync(ctx); err != nil {
 		return nil, err
 	}
 
-	syncer := NewDeploymentSyncer(s.kubeClient, s.kubeUtil, s.radixClient, s.dynamicClient, s.certClient, rr, rd, nil, s.cfg)
-	if err := syncer.OnSync(context.Background()); err != nil {
-		return nil, err
-	}
-
-	return s.radixClient.RadixV1().RadixDeployments(rd.GetNamespace()).Get(context.Background(), rd.GetName(), metav1.GetOptions{})
+	result := &radixv1.RadixDeployment{}
+	err = s.dynamicClient.Get(ctx, client.ObjectKeyFromObject(rd), result)
+	return result, err
 }
 
 func (s *GatewayTestSuite) getHTTPRoute(ctx context.Context, name, namespace string) (*gatewayapiv1.HTTPRoute, error) {

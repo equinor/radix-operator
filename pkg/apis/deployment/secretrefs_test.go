@@ -15,7 +15,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 	secretsstorev1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 )
 
@@ -189,7 +189,8 @@ func TestSecretDeployed_SecretRefsCredentialsSecrets(t *testing.T) {
 			assert.NotNil(t, radixDeployment)
 
 			envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-			allSecrets, _ := testEnv.kubeclient.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+			allSecrets := &corev1.SecretList{}
+			require.NoError(t, testEnv.dynamicClient.List(context.Background(), allSecrets, client.InNamespace(envNamespace)))
 			secrets := test.GetAzureKeyVaultTypeSecrets(allSecrets)
 
 			for _, azureKeyVault := range scenario.radixSecretRefs.AzureKeyVaults {
@@ -212,7 +213,8 @@ func TestSecretDeployed_SecretRefsCredentialsSecrets(t *testing.T) {
 			assert.NotNil(t, rd)
 
 			envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-			allSecretProviderClasses, _ := testEnv.secretproviderclient.SecretsstoreV1().SecretProviderClasses(envNamespace).List(context.Background(), metav1.ListOptions{})
+			allSecretProviderClasses := &secretsstorev1.SecretProviderClassList{}
+			require.NoError(t, testEnv.dynamicClient.List(context.Background(), allSecretProviderClasses, client.InNamespace(envNamespace)))
 			secretProviderClasses := allSecretProviderClasses.Items
 			validatedSecretProviderClassesCount := 0
 

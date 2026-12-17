@@ -28,11 +28,11 @@ func Test_ForRadixDeploymentName(t *testing.T) {
 	assert.Equal(t, expected, actual)
 }
 
-func Test_ForServiceAccountWithRadixIdentity(t *testing.T) {
-	actual := ForServiceAccountWithRadixIdentityClientId("")
+func Test_AzureWorkloadIdentityAnnotation(t *testing.T) {
+	actual := AzureWorkloadIdentityAnnotation("")
 	assert.Equal(t, map[string]string(nil), actual)
 
-	actual = ForServiceAccountWithRadixIdentityClientId("anyclientid")
+	actual = AzureWorkloadIdentityAnnotation("anyclientid")
 	expected := map[string]string{"azure.workload.identity/client-id": "anyclientid"}
 	assert.Equal(t, expected, actual)
 }

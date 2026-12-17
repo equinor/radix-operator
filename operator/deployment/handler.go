@@ -6,17 +6,11 @@ import (
 	"github.com/equinor/radix-operator/operator/common"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/deployment"
-	"github.com/equinor/radix-operator/pkg/apis/kube"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	kedav2 "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned"
+	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/rs/zerolog/log"
-	"sigs.k8s.io/controller-runtime/pkg/client"
-
-	certclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	"k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/record"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // HandlerConfigOption defines a configuration function used for additional configuration of Handler
@@ -31,35 +25,21 @@ func WithDeploymentSyncerFactory(factory deployment.DeploymentSyncerFactory) Han
 
 // handler Instance variables
 type handler struct {
-	kubeclient              kubernetes.Interface
-	radixclient             radixclient.Interface
 	dynamicClient           client.Client
-	certClient              certclient.Interface
-	kedaClient              kedav2.Interface
 	events                  common.SyncEventRecorder
-	kubeutil                *kube.Kube
 	deploymentSyncerFactory deployment.DeploymentSyncerFactory
 	config                  config.Config
 }
 
 // NewHandler Constructor
-func NewHandler(kubeclient kubernetes.Interface,
-	kubeutil *kube.Kube,
-	radixclient radixclient.Interface,
-	kedaClient kedav2.Interface,
+func NewHandler(
 	dynamicClient client.Client,
-	certClient certclient.Interface,
 	eventRecorder record.EventRecorder,
 	config config.Config,
 	options ...HandlerConfigOption) common.Handler {
 
 	handler := &handler{
-		kubeclient:              kubeclient,
-		radixclient:             radixclient,
-		kedaClient:              kedaClient,
 		dynamicClient:           dynamicClient,
-		certClient:              certClient,
-		kubeutil:                kubeutil,
 		deploymentSyncerFactory: deployment.DeploymentSyncerFactoryFunc(deployment.NewDeploymentSyncer),
 		events:                  common.NewSyncEventRecorder(eventRecorder),
 		config:                  config,
@@ -74,8 +54,8 @@ func NewHandler(kubeclient kubernetes.Interface,
 
 // Sync Is created on sync of resource
 func (t *handler) Sync(ctx context.Context, namespace, name string) error {
-	rd, err := t.radixclient.RadixV1().RadixDeployments(namespace).Get(ctx, name, metav1.GetOptions{})
-	if err != nil {
+	rd := &radixv1.RadixDeployment{}
+	if err := t.dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, rd); err != nil {
 		// The Deployment resource may no longer exist, in which case we stop
 		// processing.
 		if errors.IsNotFound(err) {
@@ -89,8 +69,8 @@ func (t *handler) Sync(ctx context.Context, namespace, name string) error {
 	ctx = logger.WithContext(ctx)
 	logger.Debug().Msgf("Sync deployment %s", rd.Name)
 
-	radixRegistration, err := t.radixclient.RadixV1().RadixRegistrations().Get(ctx, rd.Spec.AppName, metav1.GetOptions{}) //nolint:staticcheck
-	if err != nil {
+	radixRegistration := &radixv1.RadixRegistration{}
+	if err := t.dynamicClient.Get(ctx, client.ObjectKey{Name: rd.Spec.AppName}, radixRegistration); err != nil { //nolint:staticcheck
 		// The Registration resource may no longer exist, in which case we stop
 		// processing.
 		if errors.IsNotFound(err) {
@@ -102,14 +82,13 @@ func (t *handler) Sync(ctx context.Context, namespace, name string) error {
 	}
 
 	auxResourceManagers := []deployment.AuxiliaryResourceManager{
-		deployment.NewOAuthProxyResourceManager(rd, radixRegistration, t.kubeutil, t.config),
-		deployment.NewOAuthRedisResourceManager(rd, radixRegistration, t.kubeutil, t.config),
+		deployment.NewOAuthProxyResourceManager(rd, radixRegistration, t.dynamicClient, t.config),
+		deployment.NewOAuthRedisResourceManager(rd, radixRegistration, t.dynamicClient, t.config),
 	}
 
 	syncRD := rd.DeepCopy()
-	deployment := t.deploymentSyncerFactory.CreateDeploymentSyncer(t.kubeclient, t.kubeutil, t.radixclient, t.dynamicClient, t.certClient, radixRegistration, syncRD, auxResourceManagers, t.config)
-	err = deployment.OnSync(ctx)
-	if err != nil {
+	deploymentSyncer := t.deploymentSyncerFactory.CreateDeploymentSyncer(t.dynamicClient, radixRegistration, syncRD, auxResourceManagers, t.config)
+	if err := deploymentSyncer.OnSync(ctx); err != nil {
 		t.events.RecordSyncErrorEvent(syncRD, err)
 		return err
 	}

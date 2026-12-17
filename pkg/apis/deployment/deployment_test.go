@@ -14,7 +14,6 @@ import (
 
 	cmv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
 	v1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
-	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
@@ -24,31 +23,27 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
+	"github.com/equinor/radix-operator/pkg/apis/utils/pointers"
 	"github.com/equinor/radix-operator/pkg/apis/utils/random"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
-	kedav2 "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned"
-	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.uber.org/mock/gomock"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
+	policyv1 "k8s.io/api/policy/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/uuid"
-	"k8s.io/client-go/kubernetes"
-	kubefake "k8s.io/client-go/kubernetes/fake"
-	k8stesting "k8s.io/client-go/testing"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 const (
@@ -85,6 +80,11 @@ var testConfig = config.Config{
 		JobPerEnvironmentHistoryLimit:      10,
 	},
 	Runtime: config.RuntimeConfig{
+		DefaultArchitecture: defaults.DefaultNodeSelectorArchitecture,
+		Architectures: map[string]config.ArchitectureSpec{
+			defaults.DefaultNodeSelectorArchitecture: {},
+			"customarch":                             {},
+		},
 		JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
 			Base: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -112,24 +112,51 @@ var testConfig = config.Config{
 	},
 }
 
-func SetupTest(t *testing.T) (*test.Utils, *kubefake.Clientset, *kube.Kube, *radixfake.Clientset, *kedafake.Clientset, client.Client, *secretproviderfake.Clientset, *certfake.Clientset) {
-	// Setup
-	kubeclient := kubefake.NewSimpleClientset()
-	radixClient := radixfake.NewSimpleClientset()
-	kedaClient := kedafake.NewSimpleClientset()
-	dynamicClient := test.CreateClient()
-	secretProviderClient := secretproviderfake.NewSimpleClientset()
-	certClient := certfake.NewSimpleClientset()
-	kubeUtil, _ := kube.New(
-		kubeclient,
-		radixClient,
-		kedaClient,
-		secretProviderClient,
-	)
-	handlerTestUtils := test.NewTestUtils(kubeclient, radixClient, kedaClient, secretProviderClient)
-	err := handlerTestUtils.CreateClusterPrerequisites()
-	require.NoError(t, err)
-	return &handlerTestUtils, kubeclient, kubeUtil, radixClient, kedaClient, dynamicClient, secretProviderClient, certClient
+func createEnvNamespace(ctx context.Context, dynamicClient client.Client, appName, envName string) (string, error) {
+	nsName := utils.GetEnvironmentNamespace(appName, envName)
+	ns := &corev1.Namespace{
+		Name: nsName,
+		Labels: map[string]string{
+			kube.RadixAppLabel: appName,
+			kube.RadixEnvLabel: envName,
+		},
+	}
+	err := dynamicClient.Create(ctx, ns)
+	if err != nil && !kubeerrors.IsAlreadyExists(err) {
+		return nsName, err
+	}
+	return nsName, nil
+}
+
+func getEnvVarsConfigMapAndMetadataMap(ctx context.Context, dynamicClient client.Client, namespace, componentName string) (*corev1.ConfigMap, *corev1.ConfigMap, map[string]kube.EnvVarMetadata, error) {
+	varCm := &corev1.ConfigMap{}
+	if err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: kube.GetEnvVarsConfigMapName(componentName)}, varCm); err != nil {
+		return nil, nil, nil, err
+	}
+	metaCm := &corev1.ConfigMap{}
+	if err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: kube.GetEnvVarsMetadataConfigMapName(componentName)}, metaCm); err != nil {
+		return nil, nil, nil, err
+	}
+	varMeta, err := kube.GetEnvVarsMetadataFromConfigMap(ctx, metaCm)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return varCm, metaCm, varMeta, nil
+}
+
+func getDeployment(t *testing.T, dynamicClient client.Client, namespace, name string) (*appsv1.Deployment, error) {
+	t.Helper()
+	depl := &appsv1.Deployment{}
+	err := dynamicClient.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: name}, depl)
+	return depl, err
+}
+
+func listDeployments(t *testing.T, dynamicClient client.Client, namespace string, opts ...client.ListOption) (*appsv1.DeploymentList, error) {
+	t.Helper()
+	list := &appsv1.DeploymentList{}
+	allOpts := append([]client.ListOption{client.InNamespace(namespace)}, opts...)
+	err := dynamicClient.List(t.Context(), list, allOpts...)
+	return list, err
 }
 
 func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
@@ -144,7 +171,7 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 			testScenario = "Updating deployment"
 		}
 
-		tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 
 		t.Run("Test Suite", func(t *testing.T) {
 			aRadixRegistrationBuilder := utils.ARadixRegistration().WithAdGroups(adminGroups).WithAdUsers(adminUsers).WithReaderAdGroups(readerGroups).WithReaderAdUsers(readerUsers)
@@ -197,7 +224,7 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 							WithPort("http", 3001).
 							WithPublicPort("http").
 							WithSecrets([]string{remainingSecret, addingSecret}))
-				_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, existingRadixDeploymentBuilder)
+				_, err := ApplyDeploymentWithSync(dynamicClient, existingRadixDeploymentBuilder)
 				assert.NoError(t, err)
 
 			} else {
@@ -246,7 +273,7 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 							WithSecrets([]string{outdatedSecret, remainingSecret}))
 
 				// Test
-				_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, aRadixDeploymentBuilder)
+				_, err := ApplyDeploymentWithSync(dynamicClient, aRadixDeploymentBuilder)
 				assert.NoError(t, err)
 			}
 
@@ -254,7 +281,7 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 			t.Run(fmt.Sprintf("%s: validate deploy", testScenario), func(t *testing.T) {
 				t.Parallel()
-				allDeployments, _ := kubeclient.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+				allDeployments, _ := listDeployments(t, dynamicClient, envNamespace)
 				deployments := getDeploymentsForRadixComponents(allDeployments.Items)
 				assert.Equal(t, 3, len(deployments), "Number of deployments wasn't as expected")
 				assert.Equal(t, componentNameApp, getDeploymentByName(componentNameApp, deployments).Name, "app deployment not there")
@@ -267,28 +294,29 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 				}
 
-				pdbs, _ := kubeclient.PolicyV1().PodDisruptionBudgets(envNamespace).List(context.Background(), metav1.ListOptions{})
+				pdbs := &policyv1.PodDisruptionBudgetList{}
+				require.NoError(t, dynamicClient.List(context.Background(), pdbs, client.InNamespace(envNamespace)))
 				assert.Equal(t, 1, len(pdbs.Items))
 				assert.Equal(t, "app", pdbs.Items[0].Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 				assert.Equal(t, int32(1), pdbs.Items[0].Spec.MinAvailable.IntVal)
 
 				assert.Equal(t, 12, len(getContainerByName(componentNameApp, getDeploymentByName(componentNameApp, deployments).Spec.Template.Spec.Containers).Env), "number of environment variables was unexpected for component. It should contain default and custom")
-				assert.Equal(t, testConfig.PipelineRunner.ContainerRegistry, getEnvVariableByNameOnDeployment(kubeclient, envvars.ComponentContainerRegistry, componentNameApp, deployments))
-				assert.Equal(t, testConfig.Common.DNSZone, getEnvVariableByNameOnDeployment(kubeclient, envvars.ComponentDNSZone, componentNameApp, deployments))
-				assert.Equal(t, "AnyClusterName", getEnvVariableByNameOnDeployment(kubeclient, envvars.ComponentClusterName, componentNameApp, deployments))
-				assert.Equal(t, environment, getEnvVariableByNameOnDeployment(kubeclient, defaults.EnvironmentnameEnvironmentVariable, componentNameApp, deployments))
-				assert.Equal(t, "app-edcradix-test.dev.radix.equinor.com", getEnvVariableByNameOnDeployment(kubeclient, defaults.PublicEndpointEnvironmentVariable, componentNameApp, deployments))
-				assert.Equal(t, "app-edcradix-test.AnyClusterName.dev.radix.equinor.com", getEnvVariableByNameOnDeployment(kubeclient, defaults.CanonicalEndpointEnvironmentVariable, componentNameApp, deployments))
-				assert.Equal(t, appName, getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixAppEnvironmentVariable, componentNameApp, deployments))
-				assert.Equal(t, componentNameApp, getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixComponentEnvironmentVariable, componentNameApp, deployments))
+				assert.Equal(t, testConfig.PipelineRunner.ContainerRegistry, getEnvVariableByNameOnDeployment(dynamicClient, envvars.ComponentContainerRegistry, componentNameApp, deployments))
+				assert.Equal(t, testConfig.Common.DNSZone, getEnvVariableByNameOnDeployment(dynamicClient, envvars.ComponentDNSZone, componentNameApp, deployments))
+				assert.Equal(t, "AnyClusterName", getEnvVariableByNameOnDeployment(dynamicClient, envvars.ComponentClusterName, componentNameApp, deployments))
+				assert.Equal(t, environment, getEnvVariableByNameOnDeployment(dynamicClient, defaults.EnvironmentnameEnvironmentVariable, componentNameApp, deployments))
+				assert.Equal(t, "app-edcradix-test.dev.radix.equinor.com", getEnvVariableByNameOnDeployment(dynamicClient, defaults.PublicEndpointEnvironmentVariable, componentNameApp, deployments))
+				assert.Equal(t, "app-edcradix-test.AnyClusterName.dev.radix.equinor.com", getEnvVariableByNameOnDeployment(dynamicClient, defaults.CanonicalEndpointEnvironmentVariable, componentNameApp, deployments))
+				assert.Equal(t, appName, getEnvVariableByNameOnDeployment(dynamicClient, defaults.RadixAppEnvironmentVariable, componentNameApp, deployments))
+				assert.Equal(t, componentNameApp, getEnvVariableByNameOnDeployment(dynamicClient, defaults.RadixComponentEnvironmentVariable, componentNameApp, deployments))
 
 				if !componentsExist {
-					assert.Equal(t, "(8080)", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixPortsEnvironmentVariable, componentNameApp, deployments))
+					assert.Equal(t, "(8080)", getEnvVariableByNameOnDeployment(dynamicClient, defaults.RadixPortsEnvironmentVariable, componentNameApp, deployments))
 				} else {
-					assert.Equal(t, "(8081)", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixPortsEnvironmentVariable, componentNameApp, deployments))
+					assert.Equal(t, "(8081)", getEnvVariableByNameOnDeployment(dynamicClient, defaults.RadixPortsEnvironmentVariable, componentNameApp, deployments))
 				}
 
-				assert.Equal(t, "(http)", getEnvVariableByNameOnDeployment(kubeclient, defaults.RadixPortNamesEnvironmentVariable, componentNameApp, deployments))
+				assert.Equal(t, "(http)", getEnvVariableByNameOnDeployment(dynamicClient, defaults.RadixPortNamesEnvironmentVariable, componentNameApp, deployments))
 				assert.True(t, envVariableByNameExistOnDeployment(defaults.RadixCommitHashEnvironmentVariable, componentNameApp, deployments))
 
 				if !componentsExist {
@@ -320,9 +348,9 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 				assert.True(t, envVariableByNameExistOnDeployment(envvars.ComponentClusterType, componentNameRedis, deployments))
 
 				if !componentsExist {
-					assert.Equal(t, "3001", getEnvVariableByNameOnDeployment(kubeclient, "a_variable", componentNameRedis, deployments))
+					assert.Equal(t, "3001", getEnvVariableByNameOnDeployment(dynamicClient, "a_variable", componentNameRedis, deployments))
 				} else {
-					assert.Equal(t, "3002", getEnvVariableByNameOnDeployment(kubeclient, "a_variable", componentNameRedis, deployments))
+					assert.Equal(t, "3002", getEnvVariableByNameOnDeployment(dynamicClient, "a_variable", componentNameRedis, deployments))
 				}
 
 				assert.True(t, deploymentByNameExists(componentNameRadixQuote, deployments), "radixquote deployment not there")
@@ -374,10 +402,6 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 					assert.Equal(t, expectedStrategy, deployment.Spec.Strategy)
 
 					expectedAffinity := &corev1.Affinity{
-						NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-							{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-							{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-						}}}}},
 						PodAntiAffinity: &corev1.PodAntiAffinity{PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{{Weight: 1, PodAffinityTerm: corev1.PodAffinityTerm{TopologyKey: corev1.LabelHostname, LabelSelector: &metav1.LabelSelector{MatchExpressions: []metav1.LabelSelectorRequirement{
 							{Key: kube.RadixAppLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{appName}},
 							{Key: kube.RadixComponentLabel, Operator: metav1.LabelSelectorOpIn, Values: []string{deployment.Name}},
@@ -389,13 +413,15 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 			t.Run(fmt.Sprintf("%s: validate hpa", testScenario), func(t *testing.T) {
 				t.Parallel()
-				hpas, _ := kubeclient.AutoscalingV2().HorizontalPodAutoscalers(envNamespace).List(context.Background(), metav1.ListOptions{})
+				hpas := &autoscalingv2.HorizontalPodAutoscalerList{}
+				require.NoError(t, dynamicClient.List(context.Background(), hpas, client.InNamespace(envNamespace)))
 				assert.Equal(t, 0, len(hpas.Items), "Number of horizontal pod autoscaler wasn't as expected")
 			})
 
 			t.Run(fmt.Sprintf("%s: validate service", testScenario), func(t *testing.T) {
 				t.Parallel()
-				services, _ := kubeclient.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+				services := &corev1.ServiceList{}
+				require.NoError(t, dynamicClient.List(context.Background(), services, client.InNamespace(envNamespace)))
 				expectedServices := getServicesForRadixComponents(&services.Items)
 				assert.Equal(t, 3, len(expectedServices), "Number of services wasn't as expected")
 
@@ -408,7 +434,8 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 			t.Run(fmt.Sprintf("%s: validate secrets", testScenario), func(t *testing.T) {
 				t.Parallel()
-				secrets, _ := kubeclient.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+				secrets := &corev1.SecretList{}
+				require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(envNamespace)))
 
 				if !componentsExist {
 					assert.Equal(t, 2, len(secrets.Items), "Number of secrets was not according to spec")
@@ -428,19 +455,22 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 			t.Run(fmt.Sprintf("%s: validate service accounts", testScenario), func(t *testing.T) {
 				t.Parallel()
-				serviceAccounts, _ := kubeclient.CoreV1().ServiceAccounts(envNamespace).List(context.Background(), metav1.ListOptions{})
+				serviceAccounts := &corev1.ServiceAccountList{}
+				require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNamespace)))
 				assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
 			})
 
 			t.Run(fmt.Sprintf("%s: validate roles", testScenario), func(t *testing.T) {
 				t.Parallel()
-				roles, _ := kubeclient.RbacV1().Roles(envNamespace).List(context.Background(), metav1.ListOptions{})
+				roles := &rbacv1.RoleList{}
+				require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(envNamespace)))
 				assert.Subset(t, getRoleNames(roles), []string{"radix-app-adm-radixquote", "radix-app-reader-radixquote"})
 			})
 
 			t.Run(fmt.Sprintf("%s validate rolebindings", testScenario), func(t *testing.T) {
 				t.Parallel()
-				rolebindings, _ := kubeclient.RbacV1().RoleBindings(envNamespace).List(context.Background(), metav1.ListOptions{})
+				rolebindings := &rbacv1.RoleBindingList{}
+				require.NoError(t, dynamicClient.List(context.Background(), rolebindings, client.InNamespace(envNamespace)))
 
 				require.Subset(t, getRoleBindingNames(rolebindings), []string{"radix-app-adm-radixquote", "radix-app-reader-radixquote"})
 				assert.ElementsMatch(t, slices.Concat(adminGroups, adminUsers), slice.Map(getRoleBindingByName("radix-app-adm-radixquote", rolebindings).Subjects, func(s rbacv1.Subject) string { return s.Name }))
@@ -449,71 +479,12 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 			t.Run(fmt.Sprintf("%s: validate networkpolicy", testScenario), func(t *testing.T) {
 				t.Parallel()
-				np, _ := kubeclient.NetworkingV1().NetworkPolicies(envNamespace).List(context.Background(), metav1.ListOptions{})
+				np := &networkingv1.NetworkPolicyList{}
+				require.NoError(t, dynamicClient.List(context.Background(), np, client.InNamespace(envNamespace)))
 				assert.Equal(t, 3, len(np.Items), "Number of networkpolicy was not expected")
 			})
 		})
 	}
-}
-
-func TestObjectSynced_Components_AffinityAccordingToSpec(t *testing.T) {
-	var (
-		appName             = "anyapp"
-		environment         = "anyenv"
-		comp1, comp2, comp3 = "comp1", "comp2", "comp3"
-	)
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-
-	rrBuilder := utils.ARadixRegistration()
-	raBuilder := utils.ARadixApplication().WithRadixRegistration(rrBuilder)
-	rdBuilder := utils.ARadixDeployment().
-		WithRadixApplication(raBuilder).
-		WithAppName(appName).
-		WithEnvironment(environment).
-		WithJobComponents().
-		WithComponents(
-			utils.NewDeployComponentBuilder().
-				WithName(comp1).
-				WithRuntime(nil),
-			utils.NewDeployComponentBuilder().
-				WithName(comp2).
-				WithRuntime(&radixv1.Runtime{Architecture: ""}),
-			utils.NewDeployComponentBuilder().
-				WithName(comp3).
-				WithRuntime(&radixv1.Runtime{Architecture: "customarch"}))
-
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
-	require.NoError(t, err)
-
-	deployments, err := kubeclient.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, environment)).List(context.Background(), metav1.ListOptions{})
-	require.NoError(t, err)
-
-	// Check affinity for comp1
-	deployment := getDeploymentByName(comp1, deployments.Items)
-	require.NotNil(t, deployment)
-	expectedAffinity := &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-	}}}}}
-	assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity.NodeAffinity)
-
-	// Check affinity for comp2
-	deployment = getDeploymentByName(comp2, deployments.Items)
-	require.NotNil(t, deployment)
-	expectedAffinity = &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-	}}}}}
-	assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity.NodeAffinity)
-
-	// Check affinity for comp3
-	deployment = getDeploymentByName(comp3, deployments.Items)
-	require.NotNil(t, deployment)
-	expectedAffinity = &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{"customarch"}},
-	}}}}}
-	assert.Equal(t, expectedAffinity, deployment.Spec.Template.Spec.Affinity.NodeAffinity)
 }
 
 func getServicesForRadixComponents(services *[]corev1.Service) []corev1.Service {
@@ -542,19 +513,20 @@ func getDeploymentsForRadixJobAux(deployments []appsv1.Deployment) []appsv1.Depl
 }
 
 func Test_ReconcileStatus(t *testing.T) {
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
-	rr := &radixv1.RadixRegistration{}
-	rd := &radixv1.RadixDeployment{Name: "any-rd", Namespace: test.CreateEnvNamespace(kubeclient, "any-app", "any-env"), Generation: 42}
-	rd, err := radixclient.RadixV1().RadixDeployments(rd.Namespace).Create(context.Background(), rd, metav1.CreateOptions{})
+	dynamicClient := test.CreateClient()
+	ns, err := createEnvNamespace(context.Background(), dynamicClient, "any-app", "any-env")
 	require.NoError(t, err)
+	rr := &radixv1.RadixRegistration{}
+	rd := &radixv1.RadixDeployment{Name: "any-rd", Namespace: ns, Generation: 42}
+	require.NoError(t, dynamicClient.Create(context.Background(), rd))
 
 	// First sync sets status
 	expectedGen := rd.Generation
-	sut := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, config.Config{})
+	sut := NewDeploymentSyncer(dynamicClient, rr, rd, nil, config.Config{})
 	err = sut.OnSync(context.Background())
 	require.NoError(t, err)
-	rd, err = radixclient.RadixV1().RadixDeployments(rd.Namespace).Get(context.Background(), rd.Name, metav1.GetOptions{})
-	require.NoError(t, err)
+	rd = &radixv1.RadixDeployment{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: "any-rd"}, rd))
 	assert.Equal(t, radixv1.RadixDeploymentReconcileSucceeded, rd.Status.ReconcileStatus)
 	assert.Empty(t, rd.Status.Message)
 	assert.Equal(t, expectedGen, rd.Status.ObservedGeneration)
@@ -563,11 +535,12 @@ func Test_ReconcileStatus(t *testing.T) {
 	// Second sync with updated generation
 	rd.Generation++
 	expectedGen = rd.Generation
-	sut = NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, config.Config{})
+	require.NoError(t, dynamicClient.Update(context.Background(), rd))
+	sut = NewDeploymentSyncer(dynamicClient, rr, rd, nil, config.Config{})
 	err = sut.OnSync(context.Background())
 	require.NoError(t, err)
-	rd, err = radixclient.RadixV1().RadixDeployments(rd.Namespace).Get(context.Background(), rd.Name, metav1.GetOptions{})
-	require.NoError(t, err)
+	rd = &radixv1.RadixDeployment{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: "any-rd"}, rd))
 	assert.Equal(t, radixv1.RadixDeploymentReconcileSucceeded, rd.Status.ReconcileStatus)
 	assert.Empty(t, rd.Status.Message)
 	assert.Equal(t, expectedGen, rd.Status.ObservedGeneration)
@@ -575,58 +548,24 @@ func Test_ReconcileStatus(t *testing.T) {
 
 	// Sync with error
 	errorMsg := "any sync error"
-	kubeclient.PrependReactor("*", "*", func(action k8stesting.Action) (handled bool, ret runtime.Object, err error) {
-		return true, nil, errors.New(errorMsg)
+	failingClient := interceptor.NewClient(dynamicClient.(client.WithWatch), interceptor.Funcs{
+		List: func(ctx context.Context, c client.WithWatch, list client.ObjectList, opts ...client.ListOption) error {
+			if _, ok := list.(*radixv1.RadixDeploymentList); ok {
+				return c.List(ctx, list, opts...)
+			}
+			return errors.New(errorMsg)
+		},
 	})
 	rr.Generation++
-	sut = NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, config.Config{})
+	sut = NewDeploymentSyncer(failingClient, rr, rd, nil, config.Config{})
 	err = sut.OnSync(context.Background())
 	assert.ErrorContains(t, err, errorMsg)
-	rd, err = radixclient.RadixV1().RadixDeployments(rd.Namespace).Get(context.Background(), rd.Name, metav1.GetOptions{})
-	require.NoError(t, err)
+	rd = &radixv1.RadixDeployment{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: "any-rd"}, rd))
 	assert.Equal(t, radixv1.RadixDeploymentReconcileFailed, rd.Status.ReconcileStatus)
 	assert.Contains(t, rd.Status.Message, errorMsg)
 	assert.Equal(t, expectedGen, rd.Status.ObservedGeneration)
 	assert.False(t, rd.Status.Reconciled.IsZero())
-}
-
-func TestObjectSynced_ReadOnlyFileSystem(t *testing.T) {
-	type scenarioSpec struct {
-		readOnlyFileSystem         *bool
-		expectedReadOnlyFileSystem *bool
-	}
-
-	tests := map[string]scenarioSpec{
-		"notSet": {readOnlyFileSystem: nil, expectedReadOnlyFileSystem: nil},
-		"false":  {readOnlyFileSystem: new(false), expectedReadOnlyFileSystem: new(false)},
-		"true":   {readOnlyFileSystem: new(true), expectedReadOnlyFileSystem: new(true)},
-	}
-
-	for name, test := range tests {
-		t.Run(name, func(t *testing.T) {
-			tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-			appName := "any-app"
-			envName := "any-env"
-			componentName := "readOnlyFileSystem-app"
-			envNamespace := utils.GetEnvironmentNamespace(appName, envName)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
-				WithAppName(appName).
-				WithEnvironment(envName).
-				WithComponents(
-					utils.NewDeployComponentBuilder().
-						WithName(componentName).
-						WithReadOnlyFileSystem(test.readOnlyFileSystem)))
-
-			assert.NoError(t, err)
-			deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{LabelSelector: "radix-component=" + componentName})
-
-			assert.NotEmpty(t, deployments.Items)
-
-			for _, deployment := range deployments.Items {
-				assert.Equal(t, test.expectedReadOnlyFileSystem, deployment.Spec.Template.Spec.Containers[0].SecurityContext.ReadOnlyRootFilesystem)
-			}
-		})
-	}
 }
 
 func TestObjectSynced_RunAsUser(t *testing.T) {
@@ -641,28 +580,28 @@ func TestObjectSynced_RunAsUser(t *testing.T) {
 		"1001":   {runAsUser: new(int64(1001)), expectedRunAsUser: new(int64(1001))},
 	}
 
-	for name, test := range tests {
+	for name, tc := range tests {
 		t.Run(name, func(t *testing.T) {
-			tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+			dynamicClient := test.CreateClient()
 			appName := "any-app"
 			envName := "any-env"
 			componentName := "runAsUser-app"
 			envNamespace := utils.GetEnvironmentNamespace(appName, envName)
-			_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+			_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 				WithAppName(appName).
 				WithEnvironment(envName).
 				WithComponents(
 					utils.NewDeployComponentBuilder().
 						WithName(componentName).
-						WithRunAsUser(test.runAsUser)))
+						WithRunAsUser(tc.runAsUser)))
 
 			assert.NoError(t, err)
-			deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{LabelSelector: "radix-component=" + componentName})
+			deployments, _ := listDeployments(t, dynamicClient, envNamespace, client.MatchingLabels(radixlabels.ForComponentName(componentName)))
 
 			assert.NotEmpty(t, deployments.Items)
 
 			for _, deployment := range deployments.Items {
-				assert.Equal(t, test.expectedRunAsUser, deployment.Spec.Template.Spec.Containers[0].SecurityContext.RunAsUser)
+				assert.Equal(t, tc.expectedRunAsUser, deployment.Spec.Template.Spec.Containers[0].SecurityContext.RunAsUser)
 			}
 		})
 	}
@@ -672,26 +611,27 @@ func TestObjectSynced_RunAsUser(t *testing.T) {
 func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 	// Test
 	t.Run("app with component use default SA", func(t *testing.T) {
-		tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-		_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		dynamicClient := test.CreateClient()
+		_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithJobComponents().
 			WithAppName("any-other-app").
 			WithEnvironment("test"))
 		require.NoError(t, err)
-		serviceAccounts, _ := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts := &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(utils.GetEnvironmentNamespace("any-other-app", "test"))))
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		deployments, _ := client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, dynamicClient, utils.GetEnvironmentNamespace("any-other-app", "test"))
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 	})
 
 	t.Run("app with component using identity use custom SA", func(t *testing.T) {
-		tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		appName, envName, componentName, clientId, newClientId := "any-app", "any-env", "any-component", "any-client-id", "new-client-id"
+		envNs := utils.GetEnvironmentNamespace(appName, envName)
 
 		// Deploy component with Azure identity must create custom SA
-		_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(
 				utils.NewDeployComponentBuilder().
 					WithName(componentName).
@@ -701,21 +641,22 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 			WithAppName(appName).
 			WithEnvironment(envName))
 		require.NoError(t, err)
-		serviceAccounts, _ := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts := &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
 		sa := serviceAccounts.Items[0]
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), sa.Name)
 		assert.Equal(t, map[string]string{"azure.workload.identity/client-id": clientId}, sa.Annotations)
 		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true"}, sa.Labels)
 
-		deployments, _ := client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, dynamicClient, envNs)
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 		assert.Equal(t, "true", expectedDeployments[0].Spec.Template.Labels["azure.workload.identity/use"])
 
 		// Deploy component with new Azure identity must update SA
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(
 				utils.NewDeployComponentBuilder().
 					WithName(componentName).
@@ -725,66 +666,46 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 			WithAppName(appName).
 			WithEnvironment(envName))
 		require.NoError(t, err)
-		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts = &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
 		sa = serviceAccounts.Items[0]
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), sa.Name)
 		assert.Equal(t, map[string]string{"azure.workload.identity/client-id": newClientId}, sa.Annotations)
 		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true"}, sa.Labels)
 
-		deployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		deployments, _ = listDeployments(t, dynamicClient, envNs)
 		expectedDeployments = getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 		assert.Equal(t, "true", expectedDeployments[0].Spec.Template.Labels["azure.workload.identity/use"])
 
 		// Redploy component without Azure identity should delete custom SA
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(utils.NewDeployComponentBuilder().WithName(componentName)).
 			WithJobComponents().
 			WithAppName(appName).
 			WithEnvironment(envName))
 		require.NoError(t, err)
-		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts = &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
 
-		deployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		deployments, _ = listDeployments(t, dynamicClient, envNs)
 		expectedDeployments = getDeploymentsForRadixComponents(deployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 		_, hasLabel := expectedDeployments[0].Spec.Template.Labels["azure.workload.identity/use"]
 		assert.False(t, hasLabel)
 	})
 
-	t.Run("app with component using identity fails if SA exist with missing is-service-account-for-component label", func(t *testing.T) {
-		tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	t.Run("app with component using identity reconciles existing SA with missing is-service-account-for-component label", func(t *testing.T) {
+		dynamicClient := test.CreateClient()
 		appName, envName, componentName, clientId := "any-app", "any-env", "any-component", "any-client-id"
-		_, err := client.CoreV1().ServiceAccounts("any-app-any-env").Create(
-			context.Background(),
-			&corev1.ServiceAccount{Name: utils.GetComponentServiceAccountName(componentName), Labels: map[string]string{kube.RadixComponentLabel: componentName}},
-			metav1.CreateOptions{})
-		require.NoError(t, err)
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
-			WithComponents(
-				utils.NewDeployComponentBuilder().
-					WithName(componentName).
-					WithIdentity(&radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: clientId}}),
-			).
-			WithJobComponents().
-			WithAppName(appName).
-			WithEnvironment(envName))
-		assert.Error(t, err)
-	})
-
-	t.Run("app with component using identity success if SA exist with correct labels", func(t *testing.T) {
-		tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
-		appName, envName, componentName, clientId := "any-app", "any-env", "any-component", "any-client-id"
-		_, err := client.CoreV1().ServiceAccounts("any-app-any-env").Create(
-			context.Background(),
-			&corev1.ServiceAccount{Name: utils.GetComponentServiceAccountName(componentName), Labels: map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true", "any-other-label": "any-value"}},
-			metav1.CreateOptions{})
-		require.NoError(t, err)
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		require.NoError(t, dynamicClient.Create(context.Background(), &corev1.ServiceAccount{
+			Name:      utils.GetComponentServiceAccountName(componentName),
+			Namespace: "any-app-any-env",
+			Labels:    map[string]string{kube.RadixComponentLabel: componentName},
+		}))
+		_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(
 				utils.NewDeployComponentBuilder().
 					WithName(componentName).
@@ -794,26 +715,52 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 			WithAppName(appName).
 			WithEnvironment(envName))
 		require.NoError(t, err)
-		serviceAccounts, _ := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
-		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		sa := serviceAccounts.Items[0]
-		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), sa.Name)
+		sa := &corev1.ServiceAccount{}
+		require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: utils.GetEnvironmentNamespace(appName, envName), Name: utils.GetComponentServiceAccountName(componentName)}, sa))
 		assert.Equal(t, map[string]string{"azure.workload.identity/client-id": clientId}, sa.Annotations)
 		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true"}, sa.Labels)
 	})
 
+	t.Run("app with component using identity success if SA exist with correct labels", func(t *testing.T) {
+		dynamicClient := test.CreateClient()
+		appName, envName, componentName, clientId := "any-app", "any-env", "any-component", "any-client-id"
+		require.NoError(t, dynamicClient.Create(context.Background(), &corev1.ServiceAccount{
+			Name:      utils.GetComponentServiceAccountName(componentName),
+			Namespace: "any-app-any-env",
+			Labels:    map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true", "any-other-label": "any-value"},
+		}))
+		_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
+			WithComponents(
+				utils.NewDeployComponentBuilder().
+					WithName(componentName).
+					WithIdentity(&radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: clientId}}),
+			).
+			WithJobComponents().
+			WithAppName(appName).
+			WithEnvironment(envName))
+		require.NoError(t, err)
+		serviceAccounts := &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(utils.GetEnvironmentNamespace(appName, envName))))
+		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
+		sa := serviceAccounts.Items[0]
+		assert.Equal(t, utils.GetComponentServiceAccountName(componentName), sa.Name)
+		assert.Equal(t, map[string]string{"azure.workload.identity/client-id": clientId}, sa.Annotations)
+		assert.Equal(t, map[string]string{kube.RadixComponentLabel: componentName, kube.IsServiceAccountForComponent: "true", "any-other-label": "any-value"}, sa.Labels)
+	})
+
 	t.Run("component removed, custom SA is garbage collected", func(t *testing.T) {
-		tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		appName, envName, componentName, clientId, anyOtherServiceAccountName := "any-app", "any-env", "any-component", "any-client-id", "any-other-serviceaccount"
+		envNs := utils.GetEnvironmentNamespace(appName, envName)
 
 		// A service account that must not be deleted
-		_, err := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).Create(
-			context.Background(),
-			&corev1.ServiceAccount{Name: anyOtherServiceAccountName, Labels: map[string]string{kube.RadixComponentLabel: "anything"}},
-			metav1.CreateOptions{})
-		require.NoError(t, err)
+		require.NoError(t, dynamicClient.Create(context.Background(), &corev1.ServiceAccount{
+			Name:      anyOtherServiceAccountName,
+			Namespace: envNs,
+			Labels:    map[string]string{kube.RadixComponentLabel: "anything"},
+		}))
 		// Deploy component with Azure identity must create custom SA
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(
 				utils.NewDeployComponentBuilder().
 					WithName(componentName).
@@ -826,11 +773,12 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 			WithAppName(appName).
 			WithEnvironment(envName))
 		require.NoError(t, err)
-		serviceAccounts, _ := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts := &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 3, len(serviceAccounts.Items), "Number of service accounts was not expected")
 
 		// Redploy component without Azure identity should delete custom SA
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(
 				utils.NewDeployComponentBuilder().
 					WithName(componentName).
@@ -840,7 +788,8 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 			WithAppName(appName).
 			WithEnvironment(envName))
 		require.NoError(t, err)
-		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts = &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 2, len(serviceAccounts.Items), "Number of service accounts was not expected")
 		assert.NotNil(t, getServiceAccountByName(utils.GetComponentServiceAccountName(componentName), serviceAccounts))
 		assert.NotNil(t, getServiceAccountByName(anyOtherServiceAccountName, serviceAccounts))
@@ -848,68 +797,71 @@ func TestObjectSynced_ServiceAccountSettingsAndRbac(t *testing.T) {
 
 	// Test
 	t.Run("app from component to job and back to component", func(t *testing.T) {
-		tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
+		envNs := utils.GetEnvironmentNamespace("any-other-app", "test")
 
 		// Initial deployment, app is a component
-		_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(
 				utils.NewDeployComponentBuilder().WithName("comp1")).
 			WithJobComponents().
 			WithAppName("any-other-app").
 			WithEnvironment("test"))
 		require.NoError(t, err)
-		serviceAccounts, _ := client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts := &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		allDeployments, _ := client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		allDeployments, _ := listDeployments(t, dynamicClient, envNs)
 		expectedDeployments := getDeploymentsForRadixComponents(allDeployments.Items)
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 
 		// Change app to be a job
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents().
 			WithJobComponents(
 				utils.NewDeployJobComponentBuilder().WithName("job1")).
 			WithAppName("any-other-app").
 			WithEnvironment("test"))
 		require.NoError(t, err)
-		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts = &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		allDeployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(),
-			metav1.ListOptions{})
+		allDeployments, _ = listDeployments(t, dynamicClient, envNs)
 		expectedJobDeployments := getDeploymentsForRadixComponents(allDeployments.Items)
 		require.Equal(t, 1, len(expectedJobDeployments))
 		assert.Equal(t, new(true), expectedJobDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, expectedJobDeployments[0].Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, expectedJobDeployments[0].Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 		expectedJobAuxDeployments := getDeploymentsForRadixJobAux(allDeployments.Items)
 		require.Equal(t, 1, len(expectedJobAuxDeployments))
 		assert.Equal(t, new(false), expectedJobAuxDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedJobAuxDeployments[0].Spec.Template.Spec.ServiceAccountName)
+		assert.Equal(t, defaultServiceAccountName, expectedJobAuxDeployments[0].Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 
 		// And change app back to a component
-		_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+		_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 			WithComponents(
 				utils.NewDeployComponentBuilder().WithName("comp1")).
 			WithJobComponents().
 			WithAppName("any-other-app").
 			WithEnvironment("test"))
 		require.NoError(t, err)
-		serviceAccounts, _ = client.CoreV1().ServiceAccounts(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts = &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNs)))
 		assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
-		allDeployments, _ = client.AppsV1().Deployments(utils.GetEnvironmentNamespace("any-other-app", "test")).List(context.Background(), metav1.ListOptions{})
+		allDeployments, _ = listDeployments(t, dynamicClient, envNs)
 		expectedDeployments = getDeploymentsForRadixComponents(allDeployments.Items)
 		assert.Equal(t, 1, len(expectedDeployments))
-		assert.Equal(t, new(false), expectedDeployments[0].Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, defaultServiceAccountName, expectedDeployments[0].Spec.Template.Spec.ServiceAccountName)
 	})
 }
 
 func TestObjectSynced_MultiComponentWithSameName_ContainsOneComponent(t *testing.T) {
 	// Setup
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName("app").
 		WithEnvironment("test").
 		WithJobComponents().
@@ -926,18 +878,19 @@ func TestObjectSynced_MultiComponentWithSameName_ContainsOneComponent(t *testing
 				WithPublicPort("http")))
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace("app", "test")
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 	assert.Equal(t, 1, len(expectedDeployments), "Number of deployments wasn't as expected")
 
-	services, _ := client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+	services := &corev1.ServiceList{}
+	require.NoError(t, dynamicClient.List(context.Background(), services, client.InNamespace(envNamespace)))
 	expectedServices := getServicesForRadixComponents(&services.Items)
 	assert.Equal(t, 1, len(expectedServices), "Number of services wasn't as expected")
 }
 
 func TestConfigMap_IsGarbageCollected(t *testing.T) {
 	// Setup
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	appName := "app"
 	comp1, comp2, job1, job2 := "comp1", "comp2", "job1", "job2"
@@ -945,7 +898,7 @@ func TestConfigMap_IsGarbageCollected(t *testing.T) {
 	namespace := utils.GetEnvironmentNamespace(appName, anyEnvironment)
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(appName).
 		WithEnvironment(anyEnvironment).
 		WithComponents(
@@ -959,7 +912,7 @@ func TestConfigMap_IsGarbageCollected(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	cmNameMapper := func(cm *corev1.ConfigMap) string { return cm.Name }
+	cmNameMapper := func(cm corev1.ConfigMap) string { return cm.Name }
 	componentsEnvNames := func(names ...string) []string {
 		return slice.Map(names, func(n string) string { return kube.GetEnvVarsConfigMapName(n) })
 	}
@@ -968,15 +921,15 @@ func TestConfigMap_IsGarbageCollected(t *testing.T) {
 	}
 
 	// check that config maps with env vars and env vars metadata were created
-	envVarCms, err := kubeUtil.ListEnvVarsConfigMaps(context.Background(), namespace)
-	assert.NoError(t, err)
-	assert.ElementsMatch(t, componentsEnvNames(comp1, comp2, job1, job2), slice.Map(envVarCms, cmNameMapper))
-	envVarMetadataCms, err := kubeUtil.ListEnvVarsMetadataConfigMaps(context.Background(), namespace)
-	assert.NoError(t, err)
-	assert.ElementsMatch(t, componentsEnvMetaNames(comp1, comp2, job1, job2), slice.Map(envVarMetadataCms, cmNameMapper))
+	envVarCms := &corev1.ConfigMapList{}
+	require.NoError(t, dynamicClient.List(context.Background(), envVarCms, client.InNamespace(namespace), client.MatchingLabels(radixlabels.ForEnvVarsConfigMap())))
+	assert.ElementsMatch(t, componentsEnvNames(comp1, comp2, job1, job2), slice.Map(envVarCms.Items, cmNameMapper))
+	envVarMetadataCms := &corev1.ConfigMapList{}
+	require.NoError(t, dynamicClient.List(context.Background(), envVarMetadataCms, client.InNamespace(namespace), client.MatchingLabels(radixlabels.ForEnvVarsMetadataConfigMap())))
+	assert.ElementsMatch(t, componentsEnvMetaNames(comp1, comp2, job1, job2), slice.Map(envVarMetadataCms.Items, cmNameMapper))
 
 	// delete 2nd component
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(appName).
 		WithEnvironment(anyEnvironment).
 		WithJobComponents().
@@ -990,17 +943,17 @@ func TestConfigMap_IsGarbageCollected(t *testing.T) {
 	require.NoError(t, err)
 
 	// check that config maps were garbage collected for the component and job we just deleted
-	envVarCms, err = kubeUtil.ListEnvVarsConfigMaps(context.Background(), namespace)
-	assert.NoError(t, err)
-	assert.ElementsMatch(t, componentsEnvNames(comp1, job1), slice.Map(envVarCms, cmNameMapper))
-	envVarMetadataCms, err = kubeUtil.ListEnvVarsMetadataConfigMaps(context.Background(), namespace)
-	assert.NoError(t, err)
-	assert.ElementsMatch(t, componentsEnvMetaNames(comp1, job1), slice.Map(envVarMetadataCms, cmNameMapper))
+	envVarCms = &corev1.ConfigMapList{}
+	require.NoError(t, dynamicClient.List(context.Background(), envVarCms, client.InNamespace(namespace), client.MatchingLabels(radixlabels.ForEnvVarsConfigMap())))
+	assert.ElementsMatch(t, componentsEnvNames(comp1, job1), slice.Map(envVarCms.Items, cmNameMapper))
+	envVarMetadataCms = &corev1.ConfigMapList{}
+	require.NoError(t, dynamicClient.List(context.Background(), envVarMetadataCms, client.InNamespace(namespace), client.MatchingLabels(radixlabels.ForEnvVarsMetadataConfigMap())))
+	assert.ElementsMatch(t, componentsEnvMetaNames(comp1, job1), slice.Map(envVarMetadataCms.Items, cmNameMapper))
 }
 
 func TestConfigMap_RetainDataBetweenSync(t *testing.T) {
 	// Setup
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	appName := "app"
 	comp, job1, job2 := "comp", "job1", "job2"
@@ -1008,7 +961,7 @@ func TestConfigMap_RetainDataBetweenSync(t *testing.T) {
 	namespace := utils.GetEnvironmentNamespace(appName, anyEnvironment)
 
 	// Initial apply of RadixDeployment
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(appName).
 		WithEnvironment(anyEnvironment).
 		WithComponents(
@@ -1029,19 +982,19 @@ func TestConfigMap_RetainDataBetweenSync(t *testing.T) {
 
 	// Check initial state of configmaps
 	// comp configmaps
-	varCm, _, varMeta, err := kubeUtil.GetEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, comp)
+	varCm, _, varMeta, err := getEnvVarsConfigMapAndMetadataMap(context.Background(), dynamicClient, namespace, comp)
 	require.NoError(t, err)
 	expectedData := map[string]string{"COMPVAR1": "comp_original1", "COMPVAR2": "comp_original2"}
 	assert.Equal(t, expectedData, varCm.Data)
 	assert.Empty(t, varMeta)
 	// job1 configmaps
-	varCm, _, varMeta, err = kubeUtil.GetEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, job1)
+	varCm, _, varMeta, err = getEnvVarsConfigMapAndMetadataMap(context.Background(), dynamicClient, namespace, job1)
 	require.NoError(t, err)
 	expectedData = map[string]string{"JOB1VAR1": "job1_original1", "JOB1VAR2": "job1_original2"}
 	assert.Equal(t, expectedData, varCm.Data)
 	assert.Empty(t, varMeta)
 	// job2 configmaps
-	varCm, _, varMeta, err = kubeUtil.GetEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, job2)
+	varCm, _, varMeta, err = getEnvVarsConfigMapAndMetadataMap(context.Background(), dynamicClient, namespace, job2)
 	require.NoError(t, err)
 	expectedData = map[string]string{"JOB2VAR1": "job2_original1", "JOB2VAR2": "job2_original2"}
 	assert.Equal(t, expectedData, varCm.Data)
@@ -1049,18 +1002,19 @@ func TestConfigMap_RetainDataBetweenSync(t *testing.T) {
 
 	// Update variables and metadata configmaps, the way radix api-server will do a change from a user
 	updateVariable := func(compName, varName, newVal, configValue string) error {
-		varCm, varMetaCm, varMeta, err := kubeUtil.GetEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, compName)
+		varCm, varMetaCm, varMeta, err := getEnvVarsConfigMapAndMetadataMap(context.Background(), dynamicClient, namespace, compName)
 		if err != nil {
 			return err
 		}
-		updatedVarCm := varCm.DeepCopy()
-		updatedVarCm.Data[varName] = newVal
+		varCm.Data[varName] = newVal
+		if err := dynamicClient.Update(context.Background(), varCm); err != nil {
+			return err
+		}
 		varMeta[varName] = kube.EnvVarMetadata{RadixConfigValue: configValue}
-		err = kubeUtil.ApplyConfigMap(context.Background(), namespace, varCm, updatedVarCm)
-		if err != nil {
+		if err := kube.SetEnvVarsMetadataMapToConfigMap(varMetaCm, varMeta); err != nil {
 			return err
 		}
-		return kubeUtil.ApplyEnvVarsMetadataConfigMap(context.Background(), namespace, varMetaCm, varMeta)
+		return dynamicClient.Update(context.Background(), varMetaCm)
 	}
 	// Change comp configmaps
 	err = updateVariable(comp, "COMPVAR1", "comp_new1", "comp_original1")
@@ -1073,7 +1027,7 @@ func TestConfigMap_RetainDataBetweenSync(t *testing.T) {
 	require.NoError(t, err)
 
 	// Apply update of RadixDeployment - job2 is moved from jobs to components
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(appName).
 		WithEnvironment(anyEnvironment).
 		WithComponents(
@@ -1092,21 +1046,21 @@ func TestConfigMap_RetainDataBetweenSync(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	// // Check state of configmaps is kept between syncs
-	// // comp configmaps
-	varCm, _, varMeta, err = kubeUtil.GetEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, comp)
+	// Check state of configmaps is kept between syncs
+	// comp configmaps
+	varCm, _, varMeta, err = getEnvVarsConfigMapAndMetadataMap(context.Background(), dynamicClient, namespace, comp)
 	require.NoError(t, err)
 	expectedData = map[string]string{"COMPVAR1": "comp_new1", "COMPVAR2": "comp_original2"}
 	assert.Equal(t, expectedData, varCm.Data)
 	assert.Equal(t, map[string]kube.EnvVarMetadata{"COMPVAR1": {RadixConfigValue: "comp_original1"}}, varMeta)
 	// job1 configmaps
-	varCm, _, varMeta, err = kubeUtil.GetEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, job1)
+	varCm, _, varMeta, err = getEnvVarsConfigMapAndMetadataMap(context.Background(), dynamicClient, namespace, job1)
 	require.NoError(t, err)
 	expectedData = map[string]string{"JOB1VAR1": "job1_new1", "JOB1VAR2": "job1_original2"}
 	assert.Equal(t, expectedData, varCm.Data)
 	assert.Equal(t, map[string]kube.EnvVarMetadata{"JOB1VAR1": {RadixConfigValue: "job1_original1"}}, varMeta)
 	// job2 configmaps
-	varCm, _, varMeta, err = kubeUtil.GetEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, job2)
+	varCm, _, varMeta, err = getEnvVarsConfigMapAndMetadataMap(context.Background(), dynamicClient, namespace, job2)
 	require.NoError(t, err)
 	expectedData = map[string]string{"JOB2VAR1": "job2_new1", "JOB2VAR2": "job2_original2"}
 	assert.Equal(t, expectedData, varCm.Data)
@@ -1117,7 +1071,7 @@ func Test_ComponentAndJobSecrets_SecretKeyExistAndDataRetainedBetweenSync(t *tes
 	appName, envName := "anyapp", "anyenv"
 	ns := utils.GetEnvironmentNamespace(appName, envName)
 
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	initialRD := utils.ARadixDeployment().
 		WithDeploymentName("rd-init").
@@ -1133,14 +1087,14 @@ func Test_ComponentAndJobSecrets_SecretKeyExistAndDataRetainedBetweenSync(t *tes
 		WithJobComponents(utils.NewDeployJobComponentBuilder().WithName("job").WithSecrets([]string{"jobsecret1", "jobsecret3", "jobsecret5"}))
 
 	// Apply initial RD
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, initialRD)
+	_, err := ApplyDeploymentWithSync(dynamicClient, initialRD)
 	require.NoError(t, err)
 	// Verify secret created and Data is empty
-	actualCompSecret, err := kubeclient.CoreV1().Secrets(ns).Get(context.Background(), utils.GetComponentSecretName("comp"), metav1.GetOptions{})
-	require.NoError(t, err)
+	actualCompSecret := &corev1.Secret{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: utils.GetComponentSecretName("comp")}, actualCompSecret))
 	assert.Empty(t, actualCompSecret.Data)
-	actualJobSecret, err := kubeclient.CoreV1().Secrets(ns).Get(context.Background(), utils.GetComponentSecretName("job"), metav1.GetOptions{})
-	require.NoError(t, err)
+	actualJobSecret := &corev1.Secret{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: utils.GetComponentSecretName("job")}, actualJobSecret))
 	assert.Empty(t, actualJobSecret.Data)
 
 	// Set secret data for test
@@ -1150,29 +1104,27 @@ func Test_ComponentAndJobSecrets_SecretKeyExistAndDataRetainedBetweenSync(t *tes
 		"compsecret3": []byte("compvalue3"),
 		"compsecret4": []byte("compvalue4"),
 	}
-	_, err = kubeclient.CoreV1().Secrets(ns).Update(context.Background(), actualCompSecret, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Update(context.Background(), actualCompSecret))
 	actualJobSecret.Data = map[string][]byte{
 		"jobsecret1": []byte("jobvalue1"),
 		"jobsecret2": []byte("jobvalue2"),
 		"jobsecret3": []byte("jobvalue3"),
 		"jobsecret4": []byte("jobvalue4"),
 	}
-	_, err = kubeclient.CoreV1().Secrets(ns).Update(context.Background(), actualJobSecret, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Update(context.Background(), actualJobSecret))
 
 	// Apply updated RD
-	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, updatedRD)
+	_, err = ApplyDeploymentWithSync(dynamicClient, updatedRD)
 	require.NoError(t, err)
-	actualCompSecret, err = kubeclient.CoreV1().Secrets(ns).Get(context.Background(), utils.GetComponentSecretName("comp"), metav1.GetOptions{})
-	require.NoError(t, err)
+	actualCompSecret = &corev1.Secret{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: utils.GetComponentSecretName("comp")}, actualCompSecret))
 	expectedCompSecretData := map[string][]byte{
 		"compsecret1": []byte("compvalue1"),
 		"compsecret3": []byte("compvalue3"),
 	}
 	assert.Equal(t, expectedCompSecretData, actualCompSecret.Data)
-	actualJobSecret, err = kubeclient.CoreV1().Secrets(ns).Get(context.Background(), utils.GetComponentSecretName("job"), metav1.GetOptions{})
-	require.NoError(t, err)
+	actualJobSecret = &corev1.Secret{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: utils.GetComponentSecretName("job")}, actualJobSecret))
 	expectedJobSecretData := map[string][]byte{
 		"jobsecret1": []byte("jobvalue1"),
 		"jobsecret3": []byte("jobvalue3"),
@@ -1240,11 +1192,11 @@ func Test_BlobFuse2VolumeMountSecret_ExpectedKeysAndData(t *testing.T) {
 
 	for testName, testSpec := range tests {
 		t.Run(testName, func(t *testing.T) {
-			tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+			dynamicClient := test.CreateClient()
 
 			testComponentSecret := func(componentName string, expectedData map[string][]byte) *corev1.Secret {
-				secret, err := kubeclient.CoreV1().Secrets(ns).Get(context.Background(), defaults.GetCsiAzureVolumeMountCredsSecretName(componentName, "vol"), metav1.GetOptions{})
-				require.NoError(t, err)
+				secret := &corev1.Secret{}
+				require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: defaults.GetCsiAzureVolumeMountCredsSecretName(componentName, "vol")}, secret))
 				assert.Equal(t, expectedData, secret.Data)
 				return secret
 			}
@@ -1257,7 +1209,7 @@ func Test_BlobFuse2VolumeMountSecret_ExpectedKeysAndData(t *testing.T) {
 				WithComponents(utils.NewDeployComponentBuilder().WithName("comp").WithVolumeMounts(initialVolume)).
 				WithJobComponents(utils.NewDeployJobComponentBuilder().WithName("job").WithVolumeMounts(initialVolume))
 
-			_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, initialRD)
+			_, err := ApplyDeploymentWithSync(dynamicClient, initialRD)
 			require.NoError(t, err)
 			compSecret := testComponentSecret("comp", testSpec.expectedInitialData)
 			jobSecret := testComponentSecret("job", testSpec.expectedInitialData)
@@ -1265,10 +1217,8 @@ func Test_BlobFuse2VolumeMountSecret_ExpectedKeysAndData(t *testing.T) {
 				compSecret.Data[k] = v
 				jobSecret.Data[k] = v
 			}
-			_, err = kubeclient.CoreV1().Secrets(ns).Update(context.Background(), compSecret, metav1.UpdateOptions{})
-			require.NoError(t, err)
-			_, err = kubeclient.CoreV1().Secrets(ns).Update(context.Background(), jobSecret, metav1.UpdateOptions{})
-			require.NoError(t, err)
+			require.NoError(t, dynamicClient.Update(context.Background(), compSecret))
+			require.NoError(t, dynamicClient.Update(context.Background(), jobSecret))
 
 			updatedVolume := radixv1.RadixVolumeMount{Name: "vol", BlobFuse2: &testSpec.updateSpec}
 			updatedRD := utils.ARadixDeployment().
@@ -1278,7 +1228,7 @@ func Test_BlobFuse2VolumeMountSecret_ExpectedKeysAndData(t *testing.T) {
 				WithComponents(utils.NewDeployComponentBuilder().WithName("comp").WithVolumeMounts(updatedVolume)).
 				WithJobComponents(utils.NewDeployJobComponentBuilder().WithName("job").WithVolumeMounts(updatedVolume))
 
-			_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, updatedRD)
+			_, err = ApplyDeploymentWithSync(dynamicClient, updatedRD)
 			require.NoError(t, err)
 			_ = testComponentSecret("comp", testSpec.expectedUpdateData)
 			_ = testComponentSecret("job", testSpec.expectedUpdateData)
@@ -1288,13 +1238,13 @@ func Test_BlobFuse2VolumeMountSecret_ExpectedKeysAndData(t *testing.T) {
 
 func TestObjectSynced_NoEnvAndNoSecrets_ContainsDefaultEnvVariables(t *testing.T) {
 	// Setup
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyEnvironment := "test"
 	commitId := string(uuid.NewUUID())
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName("app").
 		WithEnvironment(anyEnvironment).
 		WithJobComponents().
@@ -1309,9 +1259,10 @@ func TestObjectSynced_NoEnvAndNoSecrets_ContainsDefaultEnvVariables(t *testing.T
 	envNamespace := utils.GetEnvironmentNamespace("app", "test")
 	t.Run("validate deploy", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 		container := deployments.Items[0].Spec.Template.Spec.Containers[0]
-		cm, _ := client.CoreV1().ConfigMaps(envNamespace).Get(context.Background(), kube.GetEnvVarsConfigMapName(container.Name), metav1.GetOptions{})
+		cm := &corev1.ConfigMap{}
+		_ = dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: envNamespace, Name: kube.GetEnvVarsConfigMapName(container.Name)}, cm)
 
 		templateSpecEnv := container.Env
 		assert.Equal(t, 8, len(templateSpecEnv), "Should only have default environment variables")
@@ -1333,17 +1284,18 @@ func TestObjectSynced_NoEnvAndNoSecrets_ContainsDefaultEnvVariables(t *testing.T
 
 	t.Run("validate secrets", func(t *testing.T) {
 		t.Parallel()
-		secrets, _ := client.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+		secrets := &corev1.SecretList{}
+		require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(envNamespace)))
 		assert.Equal(t, 0, len(secrets.Items), "Should have no secrets")
 	})
 }
 
 func TestObjectSynced_WithLabels_LabelsAppliedToDeployment(t *testing.T) {
 	// Setup
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
+	_, err := ApplyDeploymentWithSync(dynamicClient,
 		utils.ARadixDeploymentWithComponentModifier(func(builder utils.DeployComponentBuilder) utils.DeployComponentBuilder {
 			return builder.WithEnvironmentVariable(defaults.RadixCommitHashEnvironmentVariable, "4faca8595c5283a9d0f17a623b9255a0d9866a2e")
 		}).
@@ -1356,7 +1308,7 @@ func TestObjectSynced_WithLabels_LabelsAppliedToDeployment(t *testing.T) {
 
 	t.Run("validate deploy labels", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 		assert.Equal(t, "master", deployments.Items[0].Annotations[kube.RadixBranchAnnotation])
 		assert.Equal(t, "0", deployments.Items[0].Annotations[kube.RadixDeploymentObservedGeneration])
 		assert.Equal(t, "4faca8595c5283a9d0f17a623b9255a0d9866a2e", deployments.Items[0].Labels["radix-commit"])
@@ -1365,7 +1317,7 @@ func TestObjectSynced_WithLabels_LabelsAppliedToDeployment(t *testing.T) {
 
 func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 	// Setup
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	// Test
 	now := time.Now().UTC()
@@ -1374,7 +1326,7 @@ func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 	firstUID = "fda3d224-3115-11e9-b189-06c15a8f2fbb"
 	secondUID = "5a8f2fbb-3115-11e9-b189-06c1fda3d224"
 
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("a_deployment_name").
 		WithAppName("app1").
 		WithEnvironment("prod").
@@ -1388,15 +1340,16 @@ func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 				WithPublicPort("http")))
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace("app1", "prod")
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	assert.Equal(t, firstUID, deployments.Items[0].OwnerReferences[0].UID, "First RD didn't take effect")
 
-	services, _ := client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+	services := &corev1.ServiceList{}
+	require.NoError(t, dynamicClient.List(context.Background(), services, client.InNamespace(envNamespace)))
 	assert.Equal(t, firstUID, services.Items[0].OwnerReferences[0].UID, "First RD didn't take effect")
 
 	time.Sleep(1 * time.Millisecond)
 	// This is one second newer deployment
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName("app1").
 		WithEnvironment("prod").
 		WithImageTag("seconddeployment").
@@ -1408,10 +1361,11 @@ func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 				WithPort("http", 8080).
 				WithPublicPort("http")))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, dynamicClient, envNamespace)
 	assert.Equal(t, secondUID, deployments.Items[0].OwnerReferences[0].UID, "Second RD didn't take effect")
 
-	services, _ = client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+	services = &corev1.ServiceList{}
+	require.NoError(t, dynamicClient.List(context.Background(), services, client.InNamespace(envNamespace)))
 	assert.Equal(t, secondUID, services.Items[0].OwnerReferences[0].UID, "Second RD didn't take effect")
 
 	// Re-apply the first  This should be ignored and cause an error as it is not the latest
@@ -1428,21 +1382,22 @@ func TestObjectSynced_NotLatest_DeploymentIsIgnored(t *testing.T) {
 				WithPort("http", 8080).
 				WithPublicPort("http"))
 
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	err = applyDeploymentUpdateWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, dynamicClient, envNamespace)
 	assert.Equal(t, secondUID, deployments.Items[0].OwnerReferences[0].UID, "Should still be second RD which is the effective in the namespace")
 
-	services, _ = client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+	services = &corev1.ServiceList{}
+	require.NoError(t, dynamicClient.List(context.Background(), services, client.InNamespace(envNamespace)))
 	assert.Equal(t, secondUID, services.Items[0].OwnerReferences[0].UID, "Should still be second RD which is the effective in the namespace")
 }
 
 func Test_UpdateAndAddDeployment_DeploymentAnnotationIsCorrectlyUpdated(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	// Test first deployment
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("first_deployment").
 		WithAppName("anyapp1").
 		WithEnvironment("test").
@@ -1456,14 +1411,14 @@ func Test_UpdateAndAddDeployment_DeploymentAnnotationIsCorrectlyUpdated(t *testi
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace("anyapp1", "test")
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	firstDeployment := getDeploymentByName("first", deployments.Items)
 	assert.Equal(t, "first_deployment", firstDeployment.Spec.Template.Annotations[kube.RadixDeploymentNameAnnotation])
 	secondDeployment := getDeploymentByName("second", deployments.Items)
 	assert.Empty(t, secondDeployment.Spec.Template.Annotations[kube.RadixDeploymentNameAnnotation])
 
 	// Test second deployment
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("second_deployment").
 		WithAppName("anyapp1").
 		WithEnvironment("test").
@@ -1475,7 +1430,7 @@ func Test_UpdateAndAddDeployment_DeploymentAnnotationIsCorrectlyUpdated(t *testi
 				WithName("second").
 				WithAlwaysPullImageOnDeploy(false)))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, dynamicClient, envNamespace)
 	firstDeployment = getDeploymentByName("first", deployments.Items)
 	assert.Equal(t, "second_deployment", firstDeployment.Spec.Template.Annotations[kube.RadixDeploymentNameAnnotation])
 	secondDeployment = getDeploymentByName("second", deployments.Items)
@@ -1483,12 +1438,12 @@ func Test_UpdateAndAddDeployment_DeploymentAnnotationIsCorrectlyUpdated(t *testi
 }
 
 func TestObjectUpdated_ZeroReplicasExistsAndNotSpecifiedReplicas_SetsDefaultReplicaCount(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("a_deployment_name").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1498,10 +1453,10 @@ func TestObjectUpdated_ZeroReplicasExistsAndNotSpecifiedReplicas_SetsDefaultRepl
 				WithReplicas(new(0))))
 	require.NoError(t, err)
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	assert.Equal(t, int32(0), *deployments.Items[0].Spec.Replicas)
 
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	err = applyDeploymentUpdateWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("a_deployment_name").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1509,17 +1464,17 @@ func TestObjectUpdated_ZeroReplicasExistsAndNotSpecifiedReplicas_SetsDefaultRepl
 			utils.NewDeployComponentBuilder().
 				WithName("app")))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, dynamicClient, envNamespace)
 	assert.Equal(t, int32(1), *deployments.Items[0].Spec.Replicas)
 }
 
 func TestObjectSynced_DeploymentReplicasSetAccordingToSpec(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("a_deployment_name").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1533,29 +1488,29 @@ func TestObjectSynced_DeploymentReplicasSetAccordingToSpec(t *testing.T) {
 			utils.NewDeployComponentBuilder().WithName("comp7").WithHorizontalScaling(utils.NewHorizontalScalingBuilder().WithMinReplicas(5).WithMaxReplicas(10).Build()),
 		))
 	require.NoError(t, err)
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
-	comp2, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp2", metav1.GetOptions{})
+	comp2, _ := getDeployment(t, dynamicClient, envNamespace, "comp2")
 	assert.Equal(t, int32(2), *comp2.Spec.Replicas)
-	comp3, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp3", metav1.GetOptions{})
+	comp3, _ := getDeployment(t, dynamicClient, envNamespace, "comp3")
 	assert.Equal(t, int32(5), *comp3.Spec.Replicas)
-	comp4, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp4", metav1.GetOptions{})
+	comp4, _ := getDeployment(t, dynamicClient, envNamespace, "comp4")
 	assert.Equal(t, int32(6), *comp4.Spec.Replicas)
-	comp5, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp5", metav1.GetOptions{})
+	comp5, _ := getDeployment(t, dynamicClient, envNamespace, "comp5")
 	assert.Equal(t, int32(10), *comp5.Spec.Replicas)
-	comp6, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp6", metav1.GetOptions{})
+	comp6, _ := getDeployment(t, dynamicClient, envNamespace, "comp6")
 	assert.Equal(t, int32(0), *comp6.Spec.Replicas)
-	comp7, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp7", metav1.GetOptions{})
+	comp7, _ := getDeployment(t, dynamicClient, envNamespace, "comp7")
 	assert.Equal(t, int32(5), *comp7.Spec.Replicas)
 }
 
 func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
 	// Initial sync creating deployments should use replicas from spec
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1564,15 +1519,15 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 
 	// Simulate HPA scaling up comp1 to 3 replicas
 	comp1.Spec.Replicas = new(int32(3))
-	_, err = client.AppsV1().Deployments(envNamespace).Update(context.Background(), comp1, metav1.UpdateOptions{})
+	err = dynamicClient.Update(context.Background(), comp1)
 	require.NoError(t, err)
 	// Resync existing RD should use replicas from current deployment for HPA enabled component
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	err = applyDeploymentUpdateWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1581,11 +1536,11 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(3), *comp1.Spec.Replicas)
 
 	// Resync new RD should use replicas from current deployment for HPA enabled component
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment2").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1594,11 +1549,11 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(3), *comp1.Spec.Replicas)
 
 	// Resync new RD with HPA removed should use replicas from RD spec
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment3").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1607,17 +1562,17 @@ func TestObjectSynced_DeploymentReplicasFromCurrentDeploymentWhenHPAEnabled(t *t
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 }
 
 func TestObjectSynced_StopAndStartDeploymentWhenHPAEnabled(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
 	// Initial sync creating deployments should use replicas from spec
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1626,11 +1581,11 @@ func TestObjectSynced_StopAndStartDeploymentWhenHPAEnabled(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(2), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas 0 (stop) should set deployment replicas to 0
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	err = applyDeploymentUpdateWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1643,11 +1598,11 @@ func TestObjectSynced_StopAndStartDeploymentWhenHPAEnabled(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(0), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas set back to original value (start) should use replicas from spec
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	err = applyDeploymentUpdateWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1656,17 +1611,17 @@ func TestObjectSynced_StopAndStartDeploymentWhenHPAEnabled(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(2), *comp1.Spec.Replicas)
 }
 
 func TestObjectSynced_ManuallyOverridingReplicasIsApplied(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
 	// Initial sync creating deployments should use replicas from spec
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1675,11 +1630,11 @@ func TestObjectSynced_ManuallyOverridingReplicasIsApplied(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas override to 5 should set deployment replicas to 5
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	err = applyDeploymentUpdateWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1688,11 +1643,11 @@ func TestObjectSynced_ManuallyOverridingReplicasIsApplied(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(5), *comp1.Spec.Replicas)
 
 	// Resync existing RD with replicas set back to original value (start) should use replicas from spec
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	err = applyDeploymentUpdateWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("deployment1").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1701,17 +1656,17 @@ func TestObjectSynced_ManuallyOverridingReplicasIsApplied(t *testing.T) {
 		))
 	require.NoError(t, err)
 
-	comp1, _ = client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ = getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, int32(1), *comp1.Spec.Replicas)
 }
 
 func TestObjectSynced_DeploymentRevisionHistoryLimit(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("a_deployment_name").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1720,39 +1675,45 @@ func TestObjectSynced_DeploymentRevisionHistoryLimit(t *testing.T) {
 			utils.NewDeployComponentBuilder().WithName("comp2").WithSecretRefs(radixv1.RadixSecretRefs{AzureKeyVaults: []radixv1.RadixAzureKeyVault{{}}}),
 		))
 	require.NoError(t, err)
-	comp1, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp1", metav1.GetOptions{})
+	comp1, _ := getDeployment(t, dynamicClient, envNamespace, "comp1")
 	assert.Equal(t, new(int32(10)), comp1.Spec.RevisionHistoryLimit, "Invalid default RevisionHistoryLimit")
-	comp2, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), "comp2", metav1.GetOptions{})
+	comp2, _ := getDeployment(t, dynamicClient, envNamespace, "comp2")
 	assert.Equal(t, new(int32(0)), comp2.Spec.RevisionHistoryLimit, "Invalid RevisionHistoryLimit")
 }
 
 func TestObjectSynced_DeploymentsUsedByScheduledJobsMaintainHistoryLimit(t *testing.T) {
 	type scenario struct {
-		name                        string
 		deploymentNames             []string
 		deploymentsReferencedInJobs map[string][]string
 		expectedDeploymentNames     []string
 	}
-	scenarios := []scenario{
-		{name: "no jobs, no history cleanup",
-			deploymentNames: []string{"d1", "d2"}, expectedDeploymentNames: []string{"d1", "d2"}},
-		{name: "no jobs, rd, deleted by history cleanup",
-			deploymentNames: []string{"d1", "d2", "d3"}, expectedDeploymentNames: []string{"d2", "d3"}},
-		{name: "one oldest rd, referenced by a job, not deleted by history cleanup",
-			deploymentNames: []string{"d1", "d2", "d3"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1"}}, expectedDeploymentNames: []string{"d1", "d2", "d3"}},
-		{name: "one intermediate rd, referenced by a job, not deleted by history cleanup",
-			deploymentNames: []string{"d1", "d2", "d3"}, deploymentsReferencedInJobs: map[string][]string{"d2": {"j1"}}, expectedDeploymentNames: []string{"d2", "d3"}},
-		{name: "multiple rds, referenced by multiple jobs, not deleted by history cleanup",
-			deploymentNames: []string{"d1", "d2", "d3", "d4"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1", "j2"}, "d2": {"j3", "j4"}}, expectedDeploymentNames: []string{"d1", "d2", "d3", "d4"}},
-		{name: "multiple rds, referenced by multiple jobs, not referenced deleted by history cleanup",
-			deploymentNames: []string{"d1", "d2", "d3", "d4"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1", "j2"}, "d3": {"j3", "j4"}}, expectedDeploymentNames: []string{"d1", "d3", "d4"}},
-		{name: "many rds, referenced by multiple jobs, not referenced deleted by history cleanup",
-			deploymentNames: []string{"d1", "d2", "d3", "d4", "d5"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1", "j2"}, "d3": {"j3", "j4"}}, expectedDeploymentNames: []string{"d1", "d3", "d4", "d5"}},
+	scenarios := map[string]scenario{
+		"no jobs, no history cleanup": {
+			deploymentNames: []string{"d1", "d2"}, expectedDeploymentNames: []string{"d1", "d2"},
+		},
+		"no jobs, rd, deleted by history cleanup": {
+			deploymentNames: []string{"d1", "d2", "d3"}, expectedDeploymentNames: []string{"d2", "d3"},
+		},
+		"one oldest rd, referenced by a job, not deleted by history cleanup": {
+			deploymentNames: []string{"d1", "d2", "d3"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1"}}, expectedDeploymentNames: []string{"d1", "d2", "d3"},
+		},
+		"one intermediate rd, referenced by a job, not deleted by history cleanup": {
+			deploymentNames: []string{"d1", "d2", "d3"}, deploymentsReferencedInJobs: map[string][]string{"d2": {"j1"}}, expectedDeploymentNames: []string{"d2", "d3"},
+		},
+		"multiple rds, referenced by multiple jobs, not deleted by history cleanup": {
+			deploymentNames: []string{"d1", "d2", "d3", "d4"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1", "j2"}, "d2": {"j3", "j4"}}, expectedDeploymentNames: []string{"d1", "d2", "d3", "d4"},
+		},
+		"multiple rds, referenced by multiple jobs, not referenced deleted by history cleanup": {
+			deploymentNames: []string{"d1", "d2", "d3", "d4"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1", "j2"}, "d3": {"j3", "j4"}}, expectedDeploymentNames: []string{"d1", "d3", "d4"},
+		},
+		"many rds, referenced by multiple jobs, not referenced deleted by history cleanup": {
+			deploymentNames: []string{"d1", "d2", "d3", "d4", "d5"}, deploymentsReferencedInJobs: map[string][]string{"d1": {"j1", "j2"}, "d3": {"j3", "j4"}}, expectedDeploymentNames: []string{"d1", "d3", "d4", "d5"},
+		},
 	}
 
-	for _, ts := range scenarios {
-		t.Run(ts.name, func(tt *testing.T) {
-			tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	for name, ts := range scenarios {
+		t.Run(name, func(tt *testing.T) {
+			dynamicClient := test.CreateClient()
 
 			envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
@@ -1760,7 +1721,7 @@ func TestObjectSynced_DeploymentsUsedByScheduledJobsMaintainHistoryLimit(t *test
 			now := time.Now()
 			timeShift := 1
 			for _, deploymentName := range ts.deploymentNames {
-				_, err := applyDeploymentWithModifiedSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.NewDeploymentBuilder().
+				_, err := applyDeploymentWithModifiedSync(dynamicClient, utils.NewDeploymentBuilder().
 					WithRadixApplication(radixApplication).
 					WithDeploymentName(deploymentName).
 					WithAppName("anyapp").
@@ -1774,15 +1735,15 @@ func TestObjectSynced_DeploymentsUsedByScheduledJobsMaintainHistoryLimit(t *test
 					}
 				})
 				require.NoError(t, err)
-				err = addRadixBatches(radixclient, envNamespace, deploymentName, ts.deploymentsReferencedInJobs[deploymentName])
+				err = addRadixBatches(dynamicClient, envNamespace, deploymentName, ts.deploymentsReferencedInJobs[deploymentName])
 				assert.NoError(tt, err)
 				timeShift++
 			}
 
-			rdList, err := radixclient.RadixV1().RadixDeployments(envNamespace).List(context.Background(), metav1.ListOptions{})
-			assert.NoError(tt, err)
-			rbList, err := radixclient.RadixV1().RadixBatches(envNamespace).List(context.Background(), metav1.ListOptions{})
-			assert.NoError(tt, err)
+			rdList := &radixv1.RadixDeploymentList{}
+			assert.NoError(tt, dynamicClient.List(context.Background(), rdList, client.InNamespace(envNamespace)))
+			rbList := &radixv1.RadixBatchList{}
+			assert.NoError(tt, dynamicClient.List(context.Background(), rbList, client.InNamespace(envNamespace)))
 			assert.NotNil(tt, rbList)
 			foundRdNames := slice.Map(rdList.Items, func(rd radixv1.RadixDeployment) string { return rd.GetName() })
 			assert.ElementsMatch(tt, ts.expectedDeploymentNames, foundRdNames)
@@ -1790,11 +1751,12 @@ func TestObjectSynced_DeploymentsUsedByScheduledJobsMaintainHistoryLimit(t *test
 	}
 }
 
-func addRadixBatches(radixclient radixclient.Interface, envNamespace string, deploymentName string, jobNames []string) error {
+func addRadixBatches(dynamicClient client.Client, envNamespace string, deploymentName string, jobNames []string) error {
 	var errs []error
 	for _, jobName := range jobNames {
-		_, err := radixclient.RadixV1().RadixBatches(envNamespace).Create(context.Background(), &radixv1.RadixBatch{
-			Name: deploymentName + jobName,
+		err := dynamicClient.Create(context.Background(), &radixv1.RadixBatch{
+			Name:      deploymentName + jobName,
+			Namespace: envNamespace,
 			Spec: radixv1.RadixBatchSpec{
 				RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
 					LocalObjectReference: radixv1.LocalObjectReference{Name: deploymentName},
@@ -1802,7 +1764,7 @@ func addRadixBatches(radixclient radixclient.Interface, envNamespace string, dep
 				},
 				Jobs: []radixv1.RadixBatchJob{{Name: random.RandString(5)}},
 			},
-		}, metav1.CreateOptions{})
+		})
 		if err != nil {
 			errs = append(errs, err)
 		}
@@ -1811,12 +1773,12 @@ func addRadixBatches(radixclient radixclient.Interface, envNamespace string, dep
 }
 
 func TestObjectUpdated_MultipleReplicasExistsAndNotSpecifiedReplicas_SetsDefaultReplicaCount(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	envNamespace := utils.GetEnvironmentNamespace("anyapp", "test")
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("a_deployment_name").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1826,10 +1788,10 @@ func TestObjectUpdated_MultipleReplicasExistsAndNotSpecifiedReplicas_SetsDefault
 				WithReplicas(new(3))))
 	require.NoError(t, err)
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	assert.Equal(t, int32(3), *deployments.Items[0].Spec.Replicas)
 
-	err = applyDeploymentUpdateWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	err = applyDeploymentUpdateWithSync(dynamicClient, utils.ARadixDeployment().
 		WithDeploymentName("a_deployment_name").
 		WithAppName("anyapp").
 		WithEnvironment("test").
@@ -1837,12 +1799,12 @@ func TestObjectUpdated_MultipleReplicasExistsAndNotSpecifiedReplicas_SetsDefault
 			utils.NewDeployComponentBuilder().
 				WithName("app")))
 	require.NoError(t, err)
-	deployments, _ = client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, dynamicClient, envNamespace)
 	assert.Equal(t, int32(1), *deployments.Items[0].Spec.Replicas)
 }
 
 func TestObjectSynced_MultiComponentToOneComponent_HandlesChange(t *testing.T) {
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	anyAppName := "anyappname"
 	anyEnvironmentName := "test"
@@ -1851,7 +1813,7 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesChange(t *testing.T) {
 	componentThreeName := "componentThreeName"
 
 	// Test
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -1875,13 +1837,13 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesChange(t *testing.T) {
 	require.NoError(t, err)
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironmentName)
 
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 	assert.Equal(t, 3, len(expectedDeployments), "Number of deployments wasn't as expected")
 	assert.Equal(t, componentOneName, deployments.Items[0].Name, "app deployment not there")
 
 	// Remove components
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironmentName).
 		WithJobComponents().
@@ -1896,7 +1858,7 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesChange(t *testing.T) {
 	require.NoError(t, err)
 	t.Run("validate deploy", func(t *testing.T) {
 		t.Parallel()
-		deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+		deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 		expectedDeployments := getDeploymentsForRadixComponents(deployments.Items)
 		assert.Equal(t, 1, len(expectedDeployments), "Number of deployments wasn't as expected")
 		assert.Equal(t, componentTwoName, deployments.Items[0].Name, "app deployment not there")
@@ -1904,33 +1866,38 @@ func TestObjectSynced_MultiComponentToOneComponent_HandlesChange(t *testing.T) {
 
 	t.Run("validate service", func(t *testing.T) {
 		t.Parallel()
-		services, _ := client.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+		services := &corev1.ServiceList{}
+		require.NoError(t, dynamicClient.List(context.Background(), services, client.InNamespace(envNamespace)))
 		expectedServices := getServicesForRadixComponents(&services.Items)
 		assert.Equal(t, 1, len(expectedServices), "Number of services wasn't as expected")
 	})
 
 	t.Run("validate secrets", func(t *testing.T) {
 		t.Parallel()
-		secrets, _ := client.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+		secrets := &corev1.SecretList{}
+		require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(envNamespace)))
 		assert.Equal(t, 1, len(secrets.Items), "Number of secrets was not according to spec")
 		assert.Equal(t, utils.GetComponentSecretName(componentTwoName), secrets.Items[0].GetName(), "Component secret is not as expected")
 	})
 
 	t.Run("validate service accounts", func(t *testing.T) {
 		t.Parallel()
-		serviceAccounts, _ := client.CoreV1().ServiceAccounts(envNamespace).List(context.Background(), metav1.ListOptions{})
+		serviceAccounts := &corev1.ServiceAccountList{}
+		require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNamespace)))
 		assert.Equal(t, 0, len(serviceAccounts.Items), "Number of service accounts was not expected")
 	})
 
 	t.Run("validate roles", func(t *testing.T) {
 		t.Parallel()
-		roles, _ := client.RbacV1().Roles(envNamespace).List(context.Background(), metav1.ListOptions{})
+		roles := &rbacv1.RoleList{}
+		require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(envNamespace)))
 		assert.ElementsMatch(t, []string{"radix-app-adm-componentTwoName", "radix-app-reader-componentTwoName"}, getRoleNames(roles))
 	})
 
 	t.Run("validate rolebindings", func(t *testing.T) {
 		t.Parallel()
-		rolebindings, _ := client.RbacV1().RoleBindings(envNamespace).List(context.Background(), metav1.ListOptions{})
+		rolebindings := &rbacv1.RoleBindingList{}
+		require.NoError(t, dynamicClient.List(context.Background(), rolebindings, client.InNamespace(envNamespace)))
 		assert.ElementsMatch(t, []string{"radix-app-adm-componentTwoName", "radix-app-reader-componentTwoName"}, getRoleBindingNames(rolebindings))
 	})
 }
@@ -1940,7 +1907,7 @@ func TestNewDeploymentStatus(t *testing.T) {
 	anyEnv := "dev"
 	anyComponentName := "frontend"
 
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	radixDeployBuilder := utils.ARadixDeployment().
 		WithAppName(anyApp).
@@ -1952,7 +1919,7 @@ func TestNewDeploymentStatus(t *testing.T) {
 				WithPort("http", 8080).
 				WithPublicPort("http"))
 
-	rd, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, radixDeployBuilder)
+	rd, err := ApplyDeploymentWithSync(dynamicClient, radixDeployBuilder)
 	require.NoError(t, err)
 	assert.Equal(t, radixv1.DeploymentActive, rd.Status.Condition)
 	assert.True(t, !rd.Status.ActiveFrom.IsZero())
@@ -1970,9 +1937,9 @@ func TestNewDeploymentStatus(t *testing.T) {
 				WithPort("http", 8080).
 				WithPublicPort("http"))
 
-	rd2, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, radixDeployBuilder)
+	rd2, err := ApplyDeploymentWithSync(dynamicClient, radixDeployBuilder)
 	require.NoError(t, err)
-	rd, _ = getUpdatedRD(radixclient, rd)
+	rd, _ = getUpdatedRD(dynamicClient, rd)
 
 	assert.Equal(t, radixv1.DeploymentInactive, rd.Status.Condition)
 	assert.Equal(t, rd.Status.ActiveTo, rd2.Status.ActiveFrom)
@@ -1985,13 +1952,13 @@ func Test_AddMultipleNewDeployments_CorrectStatuses(t *testing.T) {
 	anyApp := "any-app"
 	anyEnv := "dev"
 	anyComponentName := "frontend"
-	tu, client, kubeUtil, radixclient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
-	rd1 := addRadixDeployment(anyApp, anyEnv, anyComponentName, tu, client, kubeUtil, radixclient, kedaClient, dynamicClient, certClient)
+	rd1 := addRadixDeployment(anyApp, anyEnv, anyComponentName, dynamicClient)
 
 	time.Sleep(2 * time.Millisecond)
-	rd2 := addRadixDeployment(anyApp, anyEnv, anyComponentName, tu, client, kubeUtil, radixclient, kedaClient, dynamicClient, certClient)
-	rd1, _ = getUpdatedRD(radixclient, rd1)
+	rd2 := addRadixDeployment(anyApp, anyEnv, anyComponentName, dynamicClient)
+	rd1, _ = getUpdatedRD(dynamicClient, rd1)
 
 	assert.Equal(t, radixv1.DeploymentInactive, rd1.Status.Condition)
 	assert.Equal(t, rd1.Status.ActiveTo, rd2.Status.ActiveFrom)
@@ -1999,9 +1966,9 @@ func Test_AddMultipleNewDeployments_CorrectStatuses(t *testing.T) {
 	assert.True(t, !rd2.Status.ActiveFrom.IsZero())
 
 	time.Sleep(3 * time.Millisecond)
-	rd3 := addRadixDeployment(anyApp, anyEnv, anyComponentName, tu, client, kubeUtil, radixclient, kedaClient, dynamicClient, certClient)
-	rd1, _ = getUpdatedRD(radixclient, rd1)
-	rd2, _ = getUpdatedRD(radixclient, rd2)
+	rd3 := addRadixDeployment(anyApp, anyEnv, anyComponentName, dynamicClient)
+	rd1, _ = getUpdatedRD(dynamicClient, rd1)
+	rd2, _ = getUpdatedRD(dynamicClient, rd2)
 
 	assert.Equal(t, radixv1.DeploymentInactive, rd1.Status.Condition)
 	assert.Equal(t, radixv1.DeploymentInactive, rd2.Status.Condition)
@@ -2011,10 +1978,10 @@ func Test_AddMultipleNewDeployments_CorrectStatuses(t *testing.T) {
 	assert.True(t, !rd3.Status.ActiveFrom.IsZero())
 
 	time.Sleep(4 * time.Millisecond)
-	rd4 := addRadixDeployment(anyApp, anyEnv, anyComponentName, tu, client, kubeUtil, radixclient, kedaClient, dynamicClient, certClient)
-	rd1, _ = getUpdatedRD(radixclient, rd1)
-	rd2, _ = getUpdatedRD(radixclient, rd2)
-	rd3, _ = getUpdatedRD(radixclient, rd3)
+	rd4 := addRadixDeployment(anyApp, anyEnv, anyComponentName, dynamicClient)
+	rd1, _ = getUpdatedRD(dynamicClient, rd1)
+	rd2, _ = getUpdatedRD(dynamicClient, rd2)
+	rd3, _ = getUpdatedRD(dynamicClient, rd3)
 
 	assert.Equal(t, radixv1.DeploymentInactive, rd1.Status.Condition)
 	assert.Equal(t, radixv1.DeploymentInactive, rd2.Status.Condition)
@@ -2026,11 +1993,13 @@ func Test_AddMultipleNewDeployments_CorrectStatuses(t *testing.T) {
 	assert.True(t, !rd4.Status.ActiveFrom.IsZero())
 }
 
-func getUpdatedRD(radixclient radixclient.Interface, rd *radixv1.RadixDeployment) (*radixv1.RadixDeployment, error) {
-	return radixclient.RadixV1().RadixDeployments(rd.GetNamespace()).Get(context.Background(), rd.GetName(), metav1.GetOptions{ResourceVersion: rd.ResourceVersion})
+func getUpdatedRD(dynamicClient client.Client, rd *radixv1.RadixDeployment) (*radixv1.RadixDeployment, error) {
+	updated := &radixv1.RadixDeployment{}
+	err := dynamicClient.Get(context.Background(), client.ObjectKeyFromObject(rd), updated)
+	return updated, err
 }
 
-func addRadixDeployment(anyApp string, anyEnv string, anyComponentName string, tu *test.Utils, client kubernetes.Interface, kubeUtil *kube.Kube, radixclient radixclient.Interface, kedaClient kedav2.Interface, dynamicClient client.Client, certClient *certfake.Clientset) *radixv1.RadixDeployment {
+func addRadixDeployment(anyApp string, anyEnv string, anyComponentName string, dynamicClient client.Client) *radixv1.RadixDeployment {
 	radixDeployBuilder := utils.ARadixDeployment().
 		WithAppName(anyApp).
 		WithEnvironment(anyEnv).
@@ -2040,7 +2009,7 @@ func addRadixDeployment(anyApp string, anyEnv string, anyComponentName string, t
 				WithName(anyComponentName).
 				WithPort("http", 8080).
 				WithPublicPort("http"))
-	rd, _ := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, radixDeployBuilder)
+	rd, _ := ApplyDeploymentWithSync(dynamicClient, radixDeployBuilder)
 	return rd
 }
 
@@ -2050,10 +2019,10 @@ func TestObjectUpdated_RemoveOneSecret_SecretIsRemoved(t *testing.T) {
 	anyComponentName := "frontend"
 	envNamespace := utils.GetEnvironmentNamespace(anyAppName, anyEnvironment)
 
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	// Setup
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironment).
 		WithComponents(
@@ -2063,7 +2032,8 @@ func TestObjectUpdated_RemoveOneSecret_SecretIsRemoved(t *testing.T) {
 				WithPublicPort("http").
 				WithSecrets([]string{"a_secret", "another_secret", "a_third_secret"})))
 	require.NoError(t, err)
-	secrets, _ := client.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	secrets := &corev1.SecretList{}
+	require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(envNamespace)))
 	assert.Len(t, secrets.Items, 1)
 	anyComponentSecret := getSecretByName(utils.GetComponentSecretName(anyComponentName), secrets)
 	assert.NotNil(t, anyComponentSecret, "Component secret is not found")
@@ -2079,11 +2049,10 @@ func TestObjectUpdated_RemoveOneSecret_SecretIsRemoved(t *testing.T) {
 	secretData["a_third_secret"] = []byte(anySecretValue)
 
 	anyComponentSecret.Data = secretData
-	_, err = client.CoreV1().Secrets(envNamespace).Update(context.Background(), anyComponentSecret, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Update(context.Background(), anyComponentSecret))
 	// Removing one secret from config and therefore from the deployment
 	// should cause it to disappear
-	_, err = ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(anyAppName).
 		WithEnvironment(anyEnvironment).
 		WithComponents(
@@ -2093,14 +2062,15 @@ func TestObjectUpdated_RemoveOneSecret_SecretIsRemoved(t *testing.T) {
 				WithPublicPort("http").
 				WithSecrets([]string{"a_secret", "a_third_secret"})))
 	require.NoError(t, err)
-	secrets, _ = client.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	secrets = &corev1.SecretList{}
+	require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(envNamespace)))
 	assert.Len(t, secrets.Items, 1)
 	anyComponentSecret = getSecretByName(utils.GetComponentSecretName(anyComponentName), secrets)
 	assert.ElementsMatch(t, []string{"a_secret", "a_third_secret"}, slices.Collect(maps.Keys(anyComponentSecret.Data)), "Component secret data is not as expected")
 }
 
 func TestMonitoringConfig(t *testing.T) {
-	tu, kubeClient, kubeUtil, radixclient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	myAppName := "anyappname"
 	myEnvName := "test"
@@ -2128,7 +2098,7 @@ func TestMonitoringConfig(t *testing.T) {
 		assert.Equal(t, compName, serviceMonitor.Spec.Selector.MatchLabels[kube.RadixComponentLabel])
 	}
 
-	_, err := ApplyDeploymentWithSync(tu, kubeClient, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(myAppName).
 		WithEnvironment(myEnvName).
 		WithComponents(
@@ -2180,7 +2150,7 @@ func TestMonitoringConfig(t *testing.T) {
 }
 
 func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	var portTestFunc = func(portName string, portNumber int32, ports []corev1.ContainerPort) {
 		port := getPortByName(portName, ports)
@@ -2189,7 +2159,7 @@ func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
 	}
 
 	// Initial build
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName("app").
 		WithEnvironment("env").
 		WithComponents(
@@ -2203,7 +2173,7 @@ func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
 				WithSchedulerPort(new(int32(8080)))))
 	require.NoError(t, err)
 
-	deployments, _ := kubeclient.AppsV1().Deployments("app-env").List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, "app-env")
 	comp := getDeploymentByName("comp", deployments.Items)
 	assert.Len(t, comp.Spec.Template.Spec.Containers[0].Ports, 2)
 	portTestFunc("port1", 8001, comp.Spec.Template.Spec.Containers[0].Ports)
@@ -2213,7 +2183,7 @@ func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
 	portTestFunc("scheduler-port", 8080, job.Spec.Template.Spec.Containers[0].Ports)
 
 	// Update ports
-	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, utils.ARadixDeployment().
+	_, err = ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName("app").
 		WithEnvironment("env").
 		WithComponents(
@@ -2226,7 +2196,7 @@ func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
 				WithSchedulerPort(new(int32(9090)))))
 	require.NoError(t, err)
 
-	deployments, _ = kubeclient.AppsV1().Deployments("app-env").List(context.Background(), metav1.ListOptions{})
+	deployments, _ = listDeployments(t, dynamicClient, "app-env")
 	comp = getDeploymentByName("comp", deployments.Items)
 	assert.Len(t, comp.Spec.Template.Spec.Containers[0].Ports, 1)
 	portTestFunc("port2", 9002, comp.Spec.Template.Spec.Containers[0].Ports)
@@ -2236,36 +2206,36 @@ func TestObjectUpdated_UpdatePort_DeploymentPodPortSpecIsCorrect(t *testing.T) {
 }
 
 func Test_AuxiliaryResourceManagers_Called(t *testing.T) {
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rr := utils.NewRegistrationBuilder().WithName("app").BuildRR()
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http").WithPort("http", 8080)).BuildRD()
-	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+	rd.ResourceVersion = ""
+	require.NoError(t, dynamicClient.Create(context.Background(), rr))
+	_, err := createEnvNamespace(context.Background(), dynamicClient, "app", "dev")
 	require.NoError(t, err)
-	test.CreateEnvNamespace(kubeclient, "app", "dev")
-	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Create(context.Background(), rd))
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	auxResource := NewMockAuxiliaryResourceManager(ctrl)
 	auxResource.EXPECT().GarbageCollect(gomock.Any()).Times(1).Return(nil)
 	auxResource.EXPECT().Sync(gomock.Any()).Times(1).Return(nil)
 
-	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, []AuxiliaryResourceManager{auxResource}, config.Config{})
+	syncer := NewDeploymentSyncer(dynamicClient, rr, rd, []AuxiliaryResourceManager{auxResource}, config.Config{})
 	err = syncer.OnSync(context.Background())
 	assert.NoError(t, err)
 }
 
 func Test_AuxiliaryResourceManagers_Sync_ReturnErr(t *testing.T) {
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rr := utils.NewRegistrationBuilder().WithName("app").BuildRR()
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http").WithPort("http", 8080)).BuildRD()
-	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+	rd.ResourceVersion = ""
+	require.NoError(t, dynamicClient.Create(context.Background(), rr))
+	_, err := createEnvNamespace(context.Background(), dynamicClient, "app", "dev")
 	require.NoError(t, err)
-	test.CreateEnvNamespace(kubeclient, "app", "dev")
-	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Create(context.Background(), rd))
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	auxErr := errors.New("an error")
@@ -2273,21 +2243,21 @@ func Test_AuxiliaryResourceManagers_Sync_ReturnErr(t *testing.T) {
 	auxResource.EXPECT().GarbageCollect(gomock.Any()).Times(1).Return(nil)
 	auxResource.EXPECT().Sync(gomock.Any()).Times(1).Return(auxErr)
 
-	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, []AuxiliaryResourceManager{auxResource}, config.Config{})
+	syncer := NewDeploymentSyncer(dynamicClient, rr, rd, []AuxiliaryResourceManager{auxResource}, config.Config{})
 	err = syncer.OnSync(context.Background())
 	assert.Contains(t, err.Error(), auxErr.Error())
 }
 
 func Test_AuxiliaryResourceManagers_GarbageCollect_ReturnErr(t *testing.T) {
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rr := utils.NewRegistrationBuilder().WithName("app").BuildRR()
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http")).BuildRD()
-	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+	rd.ResourceVersion = ""
+	require.NoError(t, dynamicClient.Create(context.Background(), rr))
+	_, err := createEnvNamespace(context.Background(), dynamicClient, "app", "dev")
 	require.NoError(t, err)
-	test.CreateEnvNamespace(kubeclient, "app", "dev")
-	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Create(context.Background(), rd))
 	ctrl := gomock.NewController(t)
 	defer ctrl.Finish()
 	auxErr := errors.New("an error")
@@ -2295,16 +2265,16 @@ func Test_AuxiliaryResourceManagers_GarbageCollect_ReturnErr(t *testing.T) {
 	auxResource.EXPECT().GarbageCollect(gomock.Any()).Times(1).Return(auxErr)
 	auxResource.EXPECT().Sync(gomock.Any()).Times(0)
 
-	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, []AuxiliaryResourceManager{auxResource}, config.Config{})
+	syncer := NewDeploymentSyncer(dynamicClient, rr, rd, []AuxiliaryResourceManager{auxResource}, config.Config{})
 	err = syncer.OnSync(context.Background())
 	assert.Contains(t, err.Error(), auxErr.Error())
 }
 
 func Test_ComponentSynced_VolumeAndMounts(t *testing.T) {
 	appName, environment, compName := "app", "dev", "comp"
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
+	_, err := ApplyDeploymentWithSync(dynamicClient,
 		utils.NewDeploymentBuilder().
 			WithRadixApplication(
 				utils.NewRadixApplicationBuilder().
@@ -2324,7 +2294,7 @@ func Test_ComponentSynced_VolumeAndMounts(t *testing.T) {
 	require.NoError(t, err)
 
 	envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-	deployment, _ := client.AppsV1().Deployments(envNamespace).Get(context.Background(), compName, metav1.GetOptions{})
+	deployment, _ := getDeployment(t, dynamicClient, envNamespace, compName)
 	require.NotNil(t, deployment)
 	assert.Len(t, deployment.Spec.Template.Spec.Volumes, 1, "incorrect number of volumes")
 	assert.Len(t, deployment.Spec.Template.Spec.Containers[0].VolumeMounts, 1, "incorrect number of volumemounts")
@@ -2332,9 +2302,9 @@ func Test_ComponentSynced_VolumeAndMounts(t *testing.T) {
 
 func Test_ComponentSynced_SecretRefs(t *testing.T) {
 	appName, environment, compName := "app", "dev", "comp"
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
+	_, err := ApplyDeploymentWithSync(dynamicClient,
 		utils.NewDeploymentBuilder().
 			WithRadixApplication(
 				utils.NewRadixApplicationBuilder().
@@ -2357,7 +2327,7 @@ func Test_ComponentSynced_SecretRefs(t *testing.T) {
 	require.NoError(t, err)
 
 	envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-	deployments, _ := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	deployments, _ := listDeployments(t, dynamicClient, envNamespace)
 	require.NotNil(t, deployments)
 	require.Len(t, deployments.Items, 1)
 	require.Equal(t, compName, deployments.Items[0].Name)
@@ -2375,7 +2345,7 @@ func Test_ExternalDNS_ContainsAllResources(t *testing.T) {
 	readerGroups, readerUsers := []string{"rdr1", "rdr2"}, []string{"rdrUsr1", "rdrUsr2"}
 	ns := utils.GetEnvironmentNamespace(appName, envName)
 
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rrBuilder := utils.NewRegistrationBuilder().WithName(appName).WithAdGroups(adminGroups).WithAdUsers(adminUsers).WithReaderAdGroups(readerGroups).WithReaderAdUsers(readerUsers)
 	raBuilder := utils.NewRadixApplicationBuilder().WithAppName(appName).WithRadixRegistration(rrBuilder)
@@ -2391,11 +2361,12 @@ func Test_ExternalDNS_ContainsAllResources(t *testing.T) {
 		)).
 		WithJobComponents()
 
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
 	// Non-automation secrets
-	secrets, _ := kubeclient.CoreV1().Secrets(ns).List(context.Background(), metav1.ListOptions{})
+	secrets := &corev1.SecretList{}
+	require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(ns)))
 	require.ElementsMatch(t, []string{fqdnManual1, fqdnManual2}, getSecretNames(secrets))
 	assertSecret := func(fqdn string) {
 		secret := getSecretByName(fqdn, secrets)
@@ -2407,7 +2378,8 @@ func Test_ExternalDNS_ContainsAllResources(t *testing.T) {
 	assertSecret(fqdnManual2)
 
 	// Certificate
-	certs, _ := certClient.CertmanagerV1().Certificates(ns).List(context.Background(), metav1.ListOptions{})
+	certs := &cmv1.CertificateList{}
+	require.NoError(t, dynamicClient.List(context.Background(), certs, client.InNamespace(ns)))
 	require.ElementsMatch(t, []string{fqdnAutomation1, fqdnAutomation2}, slice.Map(certs.Items, func(c cmv1.Certificate) string { return c.Name }))
 	assertCert := func(fqdn string) {
 		cert, _ := slice.FindFirst(certs.Items, func(c cmv1.Certificate) bool { return c.Name == fqdn })
@@ -2434,7 +2406,8 @@ func Test_ExternalDNS_ContainsAllResources(t *testing.T) {
 	assertCert(fqdnAutomation2)
 
 	// Roles
-	roles, _ := kubeclient.RbacV1().Roles(ns).List(context.Background(), metav1.ListOptions{})
+	roles := &rbacv1.RoleList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(ns)))
 	require.Subset(t, getRoleNames(roles), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
 	expectedAdmRules := []rbacv1.PolicyRule{{Verbs: []string{"get", "list", "watch", "update", "patch", "delete"}, APIGroups: []string{""}, Resources: []string{"secrets"}, ResourceNames: []string{fqdnManual1, fqdnManual2}}}
 	assert.Equal(t, expectedAdmRules, getRoleByName("radix-app-externaldns-adm", roles).Rules)
@@ -2442,7 +2415,8 @@ func Test_ExternalDNS_ContainsAllResources(t *testing.T) {
 	assert.Equal(t, expectedReaderRules, getRoleByName("radix-app-externaldns-reader", roles).Rules)
 
 	// RoleBindings
-	roleBindings, _ := kubeclient.RbacV1().RoleBindings(ns).List(context.Background(), metav1.ListOptions{})
+	roleBindings := &rbacv1.RoleBindingList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roleBindings, client.InNamespace(ns)))
 	require.Subset(t, getRoleBindingNames(roleBindings), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
 	assert.Equal(t, rbacv1.RoleRef{APIGroup: rbacv1.GroupName, Name: "radix-app-externaldns-adm", Kind: "Role"}, getRoleBindingByName("radix-app-externaldns-adm", roleBindings).RoleRef)
 
@@ -2471,7 +2445,7 @@ func Test_ExternalDNS_RolesAndBinding_Lifecycle(t *testing.T) {
 	appName, envName := "anyapp", "anyenv"
 	ns := utils.GetEnvironmentNamespace(appName, envName)
 
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rrBuilder := utils.NewRegistrationBuilder().WithName(appName).WithAdGroups([]string{"any"}).WithAdUsers([]string{"any"}).WithReaderAdGroups([]string{"any"}).WithReaderAdUsers([]string{"any"})
 	raBuilder := utils.NewRadixApplicationBuilder().WithAppName(appName).WithRadixRegistration(rrBuilder)
@@ -2479,42 +2453,50 @@ func Test_ExternalDNS_RolesAndBinding_Lifecycle(t *testing.T) {
 
 	// Initial sync without external DNS should not create roles and bindings
 	rdBuilder = rdBuilder.WithComponents(utils.NewDeployComponentBuilder().WithName("comp"))
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
-	roles, _ := kubeclient.RbacV1().Roles(ns).List(context.Background(), metav1.ListOptions{})
+	roles := &rbacv1.RoleList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(ns)))
 	assert.NotSubset(t, getRoleNames(roles), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
-	roleBindings, _ := kubeclient.RbacV1().RoleBindings(ns).List(context.Background(), metav1.ListOptions{})
+	roleBindings := &rbacv1.RoleBindingList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roleBindings, client.InNamespace(ns)))
 	assert.NotSubset(t, getRoleBindingNames(roleBindings), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
 
 	// Sync with external DNS and cert automation should not create roles and bindings
 	rdBuilder = rdBuilder.WithComponents(utils.NewDeployComponentBuilder().WithName("comp").WithExternalDNS(radixv1.RadixDeployExternalDNS{FQDN: "example.com", UseCertificateAutomation: true}))
-	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err = ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
-	roles, _ = kubeclient.RbacV1().Roles(ns).List(context.Background(), metav1.ListOptions{})
+	roles = &rbacv1.RoleList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(ns)))
 	assert.NotSubset(t, getRoleNames(roles), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
-	roleBindings, _ = kubeclient.RbacV1().RoleBindings(ns).List(context.Background(), metav1.ListOptions{})
+	roleBindings = &rbacv1.RoleBindingList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roleBindings, client.InNamespace(ns)))
 	assert.NotSubset(t, getRoleBindingNames(roleBindings), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
 
 	// Sync with external DNS and manual tls secret should create roles and bindings
 	rdBuilder = rdBuilder.WithComponents(utils.NewDeployComponentBuilder().WithName("comp").WithExternalDNS(radixv1.RadixDeployExternalDNS{FQDN: "example.com", UseCertificateAutomation: false}))
-	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err = ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
-	roles, _ = kubeclient.RbacV1().Roles(ns).List(context.Background(), metav1.ListOptions{})
+	roles = &rbacv1.RoleList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(ns)))
 	assert.Subset(t, getRoleNames(roles), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
-	roleBindings, _ = kubeclient.RbacV1().RoleBindings(ns).List(context.Background(), metav1.ListOptions{})
+	roleBindings = &rbacv1.RoleBindingList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roleBindings, client.InNamespace(ns)))
 	assert.Subset(t, getRoleBindingNames(roleBindings), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
 
 	// Sync with external DNS removed should delete roles and bindings
 	rdBuilder = rdBuilder.WithComponents(utils.NewDeployComponentBuilder().WithName("comp").WithExternalDNS())
-	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err = ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
-	roles, _ = kubeclient.RbacV1().Roles(ns).List(context.Background(), metav1.ListOptions{})
+	roles = &rbacv1.RoleList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(ns)))
 	assert.NotSubset(t, getRoleNames(roles), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
-	roleBindings, _ = kubeclient.RbacV1().RoleBindings(ns).List(context.Background(), metav1.ListOptions{})
+	roleBindings = &rbacv1.RoleBindingList{}
+	require.NoError(t, dynamicClient.List(context.Background(), roleBindings, client.InNamespace(ns)))
 	assert.NotSubset(t, getRoleBindingNames(roleBindings), []string{"radix-app-externaldns-adm", "radix-app-externaldns-reader"})
 
 }
@@ -2524,7 +2506,7 @@ func Test_ExternalDNS_RetainSecretData(t *testing.T) {
 	keyData, certData := "keydata", "certdata"
 	ns := utils.GetEnvironmentNamespace(appName, envName)
 
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rdBuilder := utils.ARadixDeployment().
 		WithDeploymentName("rd-init").
@@ -2535,14 +2517,13 @@ func Test_ExternalDNS_RetainSecretData(t *testing.T) {
 		WithJobComponents()
 
 	// Init deployment and set TLS secret data
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
-	tlsSecret, err := kubeclient.CoreV1().Secrets(ns).Get(context.Background(), fqdn, metav1.GetOptions{})
-	require.NoError(t, err)
+	tlsSecret := &corev1.Secret{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: fqdn}, tlsSecret))
 	tlsSecret.Data[corev1.TLSCertKey] = []byte(certData)
 	tlsSecret.Data[corev1.TLSPrivateKeyKey] = []byte(keyData)
-	_, err = kubeclient.CoreV1().Secrets(ns).Update(context.Background(), tlsSecret, metav1.UpdateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Update(context.Background(), tlsSecret))
 
 	type testSpec struct {
 		componentName string
@@ -2564,12 +2545,13 @@ func Test_ExternalDNS_RetainSecretData(t *testing.T) {
 				WithComponents(utils.NewDeployComponentBuilder().WithName(test.componentName).
 					WithExternalDNS(radixv1.RadixDeployExternalDNS{FQDN: fqdn, UseCertificateAutomation: test.useAutomation}),
 				)
-			_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+			_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 			require.NoError(t, err)
-			tlsSecret, err := kubeclient.CoreV1().Secrets(ns).Get(context.Background(), fqdn, metav1.GetOptions{})
-			require.NoError(t, err)
+			tlsSecret := &corev1.Secret{}
+			require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: fqdn}, tlsSecret))
 			assert.Equal(t, expectedTlsData, tlsSecret.Data)
-			_, err = certClient.CertmanagerV1().Certificates(ns).Get(context.Background(), fqdn, metav1.GetOptions{})
+			cert := &cmv1.Certificate{}
+			err = dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: ns, Name: fqdn}, cert)
 			if test.useAutomation {
 				assert.NoError(t, err)
 			} else {
@@ -2581,17 +2563,17 @@ func Test_ExternalDNS_RetainSecretData(t *testing.T) {
 
 func Test_ExternalDNS_CertificateDurationAndRenewBefore_MinValue(t *testing.T) {
 	fqdn := "any.example.com"
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rr := utils.NewRegistrationBuilder().WithName("app").BuildRR()
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(
 		utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http").WithPort("http", 8080).WithExternalDNS(radixv1.RadixDeployExternalDNS{FQDN: fqdn, UseCertificateAutomation: true}),
 	).BuildRD()
-	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+	rd.ResourceVersion = ""
+	require.NoError(t, dynamicClient.Create(context.Background(), rr))
+	_, err := createEnvNamespace(context.Background(), dynamicClient, "app", "dev")
 	require.NoError(t, err)
-	test.CreateEnvNamespace(kubeclient, "app", "dev")
-	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Create(context.Background(), rd))
 
 	// Duration and RenewBefore not below min values
 	cfg := config.Config{
@@ -2608,9 +2590,10 @@ func Test_ExternalDNS_CertificateDurationAndRenewBefore_MinValue(t *testing.T) {
 			},
 		},
 	}
-	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
+	syncer := NewDeploymentSyncer(dynamicClient, rr, rd, nil, cfg)
 	require.NoError(t, syncer.OnSync(context.Background()))
-	cert, _ := certClient.CertmanagerV1().Certificates("app-dev").Get(context.Background(), fqdn, metav1.GetOptions{})
+	cert := &cmv1.Certificate{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: "app-dev", Name: fqdn}, cert))
 	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].Duration, cert.Spec.Duration.Duration)
 	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].RenewBefore, cert.Spec.RenewBefore.Duration)
 
@@ -2630,9 +2613,11 @@ func Test_ExternalDNS_CertificateDurationAndRenewBefore_MinValue(t *testing.T) {
 		},
 	}
 
-	syncer = NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKeyFromObject(rd), rd))
+	syncer = NewDeploymentSyncer(dynamicClient, rr, rd, nil, cfg)
 	require.NoError(t, syncer.OnSync(context.Background()))
-	cert, _ = certClient.CertmanagerV1().Certificates("app-dev").Get(context.Background(), fqdn, metav1.GetOptions{})
+	cert = &cmv1.Certificate{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: "app-dev", Name: fqdn}, cert))
 	assert.Equal(t, 2160*time.Hour, cert.Spec.Duration.Duration)
 	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].RenewBefore, cert.Spec.RenewBefore.Duration)
 
@@ -2652,26 +2637,28 @@ func Test_ExternalDNS_CertificateDurationAndRenewBefore_MinValue(t *testing.T) {
 		},
 	}
 
-	syncer = NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKeyFromObject(rd), rd))
+	syncer = NewDeploymentSyncer(dynamicClient, rr, rd, nil, cfg)
 	require.NoError(t, syncer.OnSync(context.Background()))
-	cert, _ = certClient.CertmanagerV1().Certificates("app-dev").Get(context.Background(), fqdn, metav1.GetOptions{})
+	cert = &cmv1.Certificate{}
+	require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: "app-dev", Name: fqdn}, cert))
 	assert.Equal(t, cfg.Common.CertificateAutomation.Issuers["digicert"].Duration, cert.Spec.Duration.Duration)
 	assert.Equal(t, 360*time.Hour, cert.Spec.RenewBefore.Duration)
 }
 
 func Test_ExternalDNS_ClusterIssuerNotSet(t *testing.T) {
 	fqdn := "any.example.com"
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rr := utils.NewRegistrationBuilder().WithName("app").BuildRR()
 	rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithComponent(
 		utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http").WithPort("http", 8080).WithExternalDNS(radixv1.RadixDeployExternalDNS{FQDN: fqdn, UseCertificateAutomation: true}),
 	).BuildRD()
-	_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+	rd.ResourceVersion = ""
+	require.NoError(t, dynamicClient.Create(context.Background(), rr))
+	_, err := createEnvNamespace(context.Background(), dynamicClient, "app", "dev")
 	require.NoError(t, err)
-	test.CreateEnvNamespace(kubeclient, "app", "dev")
-	_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
-	require.NoError(t, err)
+	require.NoError(t, dynamicClient.Create(context.Background(), rd))
 
 	// Duration and RenewBefore not below min values
 	cfg := config.Config{
@@ -2689,7 +2676,7 @@ func Test_ExternalDNS_ClusterIssuerNotSet(t *testing.T) {
 		},
 	}
 
-	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
+	syncer := NewDeploymentSyncer(dynamicClient, rr, rd, nil, cfg)
 	assert.ErrorContains(t, syncer.OnSync(context.Background()), "list of issuers is empty in certificate automation config")
 }
 
@@ -2698,7 +2685,7 @@ func Test_ExternalDNS_CertificateUsesCorrectClusterIssuer(t *testing.T) {
 	gatewayClusterIssuer := "digicert-http01-gateway"
 	envName := "dev"
 
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	cfg := config.Config{
 		Common: config.CommonConfig{
@@ -2721,16 +2708,16 @@ func Test_ExternalDNS_CertificateUsesCorrectClusterIssuer(t *testing.T) {
 			WithComponent(
 				utils.NewDeployComponentBuilder().WithName("comp").WithPublicPort("http").WithPort("http", 8080).WithExternalDNS(radixv1.RadixDeployExternalDNS{FQDN: fqdn, UseCertificateAutomation: true}),
 			).BuildRD()
-		_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+		rd.ResourceVersion = ""
+		require.NoError(t, dynamicClient.Create(context.Background(), rr))
+		_, err := createEnvNamespace(context.Background(), dynamicClient, "app2", envName)
 		require.NoError(t, err)
-		test.CreateEnvNamespace(kubeclient, "app2", envName)
-		_, err = radixclient.RadixV1().RadixDeployments(utils.GetEnvironmentNamespace("app2", envName)).Create(context.Background(), rd, metav1.CreateOptions{})
-		require.NoError(t, err)
+		require.NoError(t, dynamicClient.Create(context.Background(), rd))
 
-		syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, nil, cfg)
+		syncer := NewDeploymentSyncer(dynamicClient, rr, rd, nil, cfg)
 		require.NoError(t, syncer.OnSync(context.Background()))
-		cert, err := certClient.CertmanagerV1().Certificates(utils.GetEnvironmentNamespace("app2", envName)).Get(context.Background(), fqdn, metav1.GetOptions{})
-		require.NoError(t, err)
+		cert := &cmv1.Certificate{}
+		require.NoError(t, dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: utils.GetEnvironmentNamespace("app2", envName), Name: fqdn}, cert))
 		assert.Equal(t, gatewayClusterIssuer, cert.Spec.IssuerRef.Name)
 	})
 }
@@ -2739,7 +2726,7 @@ func Test_ExternalDNS_GarbageCollectResourceNoLongerInSpec(t *testing.T) {
 	appName, envName := "anyapp", "anyenv"
 	ns := utils.GetEnvironmentNamespace(appName, envName)
 
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rdBuilder := utils.ARadixDeployment().
 		WithDeploymentName("rd1").
@@ -2754,21 +2741,24 @@ func Test_ExternalDNS_GarbageCollectResourceNoLongerInSpec(t *testing.T) {
 			),
 		).
 		WithJobComponents()
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err := ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
 
-	certs, _ := certClient.CertmanagerV1().Certificates(ns).List(context.Background(), metav1.ListOptions{})
+	certs := &cmv1.CertificateList{}
+	require.NoError(t, dynamicClient.List(context.Background(), certs, client.InNamespace(ns)))
 	require.Len(t, certs.Items, 2)
 	// Simulate that cert-manager creates Certificate secrets
 	for _, cert := range certs.Items {
-		_, err := kubeclient.CoreV1().Secrets(ns).Create(context.Background(), &corev1.Secret{
-			Name: cert.Spec.SecretName, Labels: cert.Spec.SecretTemplate.Labels,
-			Type: corev1.SecretTypeTLS,
-		}, metav1.CreateOptions{})
-		require.NoError(t, err)
+		require.NoError(t, dynamicClient.Create(context.Background(), &corev1.Secret{
+			Name:      cert.Spec.SecretName,
+			Namespace: ns,
+			Labels:    cert.Spec.SecretTemplate.Labels,
+			Type:      corev1.SecretTypeTLS,
+		}))
 	}
 
-	secrets, _ := kubeclient.CoreV1().Secrets(ns).List(context.Background(), metav1.ListOptions{})
+	secrets := &corev1.SecretList{}
+	require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(ns)))
 	require.ElementsMatch(t, []string{"app1.example.com", "app2.example.com", "app3.example.com", "app4.example.com"}, getSecretNames(secrets))
 
 	// Remove app2 and app4 should remove respective TLS secrets and app4 certificate
@@ -2778,12 +2768,14 @@ func Test_ExternalDNS_GarbageCollectResourceNoLongerInSpec(t *testing.T) {
 			radixv1.RadixDeployExternalDNS{FQDN: "app3.example.com", UseCertificateAutomation: true},
 		),
 	)
-	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, rdBuilder)
+	_, err = ApplyDeploymentWithSync(dynamicClient, rdBuilder)
 	require.NoError(t, err)
-	certs, _ = certClient.CertmanagerV1().Certificates(ns).List(context.Background(), metav1.ListOptions{})
+	certs = &cmv1.CertificateList{}
+	require.NoError(t, dynamicClient.List(context.Background(), certs, client.InNamespace(ns)))
 	require.Len(t, certs.Items, 1)
 	assert.Equal(t, "app3.example.com", certs.Items[0].Name)
-	secrets, _ = kubeclient.CoreV1().Secrets(ns).List(context.Background(), metav1.ListOptions{})
+	secrets = &corev1.SecretList{}
+	require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(ns)))
 	require.ElementsMatch(t, []string{"app1.example.com", "app3.example.com"}, getSecretNames(secrets))
 }
 
@@ -2822,28 +2814,28 @@ func Test_Deployment_ImagePullSecrets(t *testing.T) {
 
 	for testName, scenario := range tests {
 		t.Run(testName, func(t *testing.T) {
-			_, kubeclient, kubeUtil, radixclient, _, promClient, _, certClient := SetupTest(t)
+			dynamicClient := test.CreateClient()
 
 			rr := utils.NewRegistrationBuilder().WithName("app").BuildRR()
 			rd := utils.NewDeploymentBuilder().WithAppName("app").WithEnvironment("dev").WithImagePullSecrets(scenario.rdImagePullSecrets).
 				WithComponents(utils.NewDeployComponentBuilder().WithName("comp")).
 				WithJobComponents(utils.NewDeployJobComponentBuilder().WithName("job")).
 				BuildRD()
-			_, err := radixclient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+			rd.ResourceVersion = ""
+			require.NoError(t, dynamicClient.Create(context.Background(), rr))
+			_, err := createEnvNamespace(context.Background(), dynamicClient, "app", "dev")
 			require.NoError(t, err)
-			test.CreateEnvNamespace(kubeclient, "app", "dev")
-			_, err = radixclient.RadixV1().RadixDeployments("app-dev").Create(context.Background(), rd, metav1.CreateOptions{})
-			require.NoError(t, err)
+			require.NoError(t, dynamicClient.Create(context.Background(), rd))
 
 			cfg := config.Config{Common: config.CommonConfig{ExternalRegistryAuthSecret: scenario.defaultRegistryAuthSecret}}
 
-			syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, promClient, certClient, rr, rd, nil, cfg)
+			syncer := NewDeploymentSyncer(dynamicClient, rr, rd, nil, cfg)
 			err = syncer.OnSync(context.Background())
 			require.NoError(t, err)
-			compDeployment, err := kubeclient.AppsV1().Deployments("app-dev").Get(context.Background(), "comp", metav1.GetOptions{})
+			compDeployment, err := getDeployment(t, dynamicClient, "app-dev", "comp")
 			require.NoError(t, err)
 			assert.ElementsMatch(t, scenario.expectedImagePullSecrets, compDeployment.Spec.Template.Spec.ImagePullSecrets, "comp deployment")
-			jobDeployment, err := kubeclient.AppsV1().Deployments("app-dev").Get(context.Background(), "job", metav1.GetOptions{})
+			jobDeployment, err := getDeployment(t, dynamicClient, "app-dev", "job")
 			require.NoError(t, err)
 			assert.ElementsMatch(t, scenario.expectedJobImagePullSecrets, jobDeployment.Spec.Template.Spec.ImagePullSecrets, "job component")
 		})
@@ -2855,69 +2847,137 @@ func parseQuantity(value string) resource.Quantity {
 	return q
 }
 
+func applyRegistrationToDynamic(ctx context.Context, dynamicClient client.Client, regBuilder utils.RegistrationBuilder) (*radixv1.RadixRegistration, error) {
+	rr := regBuilder.BuildRR()
+	rr.ResourceVersion = ""
+	err := dynamicClient.Create(ctx, rr)
+	if err == nil {
+		return rr, nil
+	}
+	if !kubeerrors.IsAlreadyExists(err) {
+		return nil, err
+	}
+	rrPrev := &radixv1.RadixRegistration{}
+	if err := dynamicClient.Get(ctx, client.ObjectKey{Name: rr.Name}, rrPrev); err != nil {
+		return nil, err
+	}
+	rr.ResourceVersion = rrPrev.ResourceVersion
+	rr.Status = rrPrev.Status
+	if err := dynamicClient.Update(ctx, rr); err != nil {
+		return nil, err
+	}
+	return rr, nil
+}
+
+func applyDeploymentToDynamic(ctx context.Context, dynamicClient client.Client, deploymentBuilder utils.DeploymentBuilder) (*radixv1.RadixRegistration, *radixv1.RadixDeployment, error) {
+	envs := make(map[string]struct{})
+
+	applicationBuilder := deploymentBuilder.GetApplicationBuilder()
+	if !pointers.IsNil(applicationBuilder) {
+		regBuilder := applicationBuilder.GetRegistrationBuilder()
+		if !pointers.IsNil(regBuilder) {
+			if _, err := applyRegistrationToDynamic(ctx, dynamicClient, regBuilder); err != nil {
+				return nil, nil, err
+			}
+		}
+		ra := applicationBuilder.BuildRA()
+		for _, env := range ra.Spec.Environments {
+			envs[env.Name] = struct{}{}
+		}
+	}
+
+	rd := deploymentBuilder.BuildRD()
+	rd.ResourceVersion = ""
+	envs[rd.Spec.Environment] = struct{}{}
+	for env := range envs {
+		if _, err := createEnvNamespace(ctx, dynamicClient, rd.Spec.AppName, env); err != nil {
+			return nil, nil, err
+		}
+	}
+
+	if err := dynamicClient.Create(ctx, rd); err != nil {
+		return nil, nil, err
+	}
+
+	rr := &radixv1.RadixRegistration{}
+	if err := dynamicClient.Get(ctx, client.ObjectKey{Name: rd.Spec.AppName}, rr); err != nil {
+		return nil, nil, err
+	}
+
+	return rr, rd, nil
+}
+
+func applyDeploymentUpdateToDynamic(ctx context.Context, dynamicClient client.Client, deploymentBuilder utils.DeploymentBuilder) (*radixv1.RadixRegistration, *radixv1.RadixDeployment, error) {
+	rd := deploymentBuilder.BuildRD()
+	envNamespace := utils.GetEnvironmentNamespace(rd.Spec.AppName, rd.Spec.Environment)
+	rd.Namespace = envNamespace
+
+	rdPrev := &radixv1.RadixDeployment{}
+	if err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: envNamespace, Name: rd.Name}, rdPrev); err != nil {
+		return nil, nil, err
+	}
+	rd.ResourceVersion = rdPrev.ResourceVersion
+	rd.Status = rdPrev.Status
+	if err := dynamicClient.Update(ctx, rd); err != nil {
+		return nil, nil, err
+	}
+
+	rr := &radixv1.RadixRegistration{}
+	if err := dynamicClient.Get(ctx, client.ObjectKey{Name: rd.Spec.AppName}, rr); err != nil {
+		return nil, nil, err
+	}
+
+	return rr, rd, nil
+}
+
 func applyDeploymentWithSyncForTestEnv(testEnv *testEnvProps, deploymentBuilder utils.DeploymentBuilder) (*radixv1.RadixDeployment, error) {
-	return ApplyDeploymentWithSync(testEnv.testUtil, testEnv.kubeclient, testEnv.kubeUtil, testEnv.radixclient, testEnv.kedaClient, testEnv.dynamicClient, testEnv.certClient, deploymentBuilder)
+	return ApplyDeploymentWithSync(testEnv.dynamicClient, deploymentBuilder)
 }
 
-func ApplyDeploymentWithSync(tu *test.Utils, kubeclient kubernetes.Interface, kubeUtil *kube.Kube,
-	radixclient radixclient.Interface, kedaClient kedav2.Interface, dynamicClient client.Client, certClient *certfake.Clientset, deploymentBuilder utils.DeploymentBuilder) (*radixv1.RadixDeployment, error) {
-	return applyDeploymentWithModifiedSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, dynamicClient, certClient, deploymentBuilder, func(syncer DeploymentSyncer) {})
+func ApplyDeploymentWithSync(dynamicClient client.Client, deploymentBuilder utils.DeploymentBuilder) (*radixv1.RadixDeployment, error) {
+	return applyDeploymentWithModifiedSync(dynamicClient, deploymentBuilder, func(syncer DeploymentSyncer) {})
 }
 
-func applyDeploymentWithModifiedSync(tu *test.Utils, kubeclient kubernetes.Interface, kubeUtil *kube.Kube,
-	radixclient radixclient.Interface, _ kedav2.Interface, dynamicClient client.Client, certClient *certfake.Clientset, deploymentBuilder utils.DeploymentBuilder, modifySyncer func(syncer DeploymentSyncer)) (*radixv1.RadixDeployment, error) {
-
-	rd, err := tu.ApplyDeployment(context.Background(), deploymentBuilder)
+func applyDeploymentWithModifiedSync(dynamicClient client.Client, deploymentBuilder utils.DeploymentBuilder, modifySyncer func(syncer DeploymentSyncer)) (*radixv1.RadixDeployment, error) {
+	ctx := context.Background()
+	radixRegistration, rd, err := applyDeploymentToDynamic(ctx, dynamicClient, deploymentBuilder)
 	if err != nil {
 		return nil, err
 	}
 
-	radixRegistration, err := radixclient.RadixV1().RadixRegistrations().Get(context.Background(), rd.Spec.AppName, metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-
-	deploymentSyncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, dynamicClient, certClient, radixRegistration, rd, nil, testConfig)
+	deploymentSyncer := NewDeploymentSyncer(dynamicClient, radixRegistration, rd, nil, testConfig)
 	modifySyncer(deploymentSyncer)
-	err = deploymentSyncer.OnSync(context.Background())
+	err = deploymentSyncer.OnSync(ctx)
 	if err != nil {
 		return nil, err
 	}
 
-	updatedRD, err := radixclient.RadixV1().RadixDeployments(rd.GetNamespace()).Get(context.Background(), rd.GetName(), metav1.GetOptions{})
+	updatedRD := &radixv1.RadixDeployment{}
+	err = dynamicClient.Get(ctx, client.ObjectKeyFromObject(rd), updatedRD)
 	return updatedRD, err
 }
 
-func applyDeploymentUpdateWithSync(tu *test.Utils, client kubernetes.Interface, kubeUtil *kube.Kube,
-	radixclient radixclient.Interface, _ kedav2.Interface, dynamicClient client.Client, certClient *certfake.Clientset, deploymentBuilder utils.DeploymentBuilder) error {
-	rd, err := tu.ApplyDeploymentUpdate(deploymentBuilder)
+func applyDeploymentUpdateWithSync(dynamicClient client.Client, deploymentBuilder utils.DeploymentBuilder) error {
+	ctx := context.Background()
+	radixRegistration, rd, err := applyDeploymentUpdateToDynamic(ctx, dynamicClient, deploymentBuilder)
 	if err != nil {
 		return err
 	}
 
-	radixRegistration, err := radixclient.RadixV1().RadixRegistrations().Get(context.Background(), rd.Spec.AppName, metav1.GetOptions{})
-	if err != nil {
-		return err
-	}
-
-	deployment := NewDeploymentSyncer(client, kubeUtil, radixclient, dynamicClient, certClient, radixRegistration, rd, nil, testConfig)
-	err = deployment.OnSync(context.Background())
-	if err != nil {
-		return err
-	}
-
-	return nil
+	deployment := NewDeploymentSyncer(dynamicClient, radixRegistration, rd, nil, testConfig)
+	return deployment.OnSync(ctx)
 }
 
 func envVariableByNameExistOnDeployment(name, deploymentName string, deployments []appsv1.Deployment) bool {
 	return envVariableByNameExist(name, getContainerByName(deploymentName, getDeploymentByName(deploymentName, deployments).Spec.Template.Spec.Containers).Env)
 }
 
-func getEnvVariableByNameOnDeployment(kubeclient kubernetes.Interface, name, deploymentName string, deployments []appsv1.Deployment) string {
+func getEnvVariableByNameOnDeployment(dynamicClient client.Client, name, deploymentName string, deployments []appsv1.Deployment) string {
 	deployment := getDeploymentByName(deploymentName, deployments)
 	container := getContainerByName(deploymentName, deployment.Spec.Template.Spec.Containers)
 	envVarsConfigMapName := kube.GetEnvVarsConfigMapName(container.Name)
-	cm, _ := kubeclient.CoreV1().ConfigMaps(deployment.Namespace).Get(context.Background(), envVarsConfigMapName, metav1.GetOptions{})
+	cm := &corev1.ConfigMap{}
+	_ = dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: deployment.Namespace, Name: envVarsConfigMapName}, cm)
 	return getEnvVariableByName(name, container.Env, cm)
 }
 

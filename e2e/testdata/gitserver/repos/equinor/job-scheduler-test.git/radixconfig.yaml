@@ -11,5 +11,3 @@ spec:
       schedulerPort: 8000
       payload:
         path: /compute/payload
-      runtime:
-        architecture: "{{ARCH}}"

@@ -3,6 +3,7 @@ kind: RadixRegistration
 metadata:
   name: testapp
 spec:
+  appID: 01JZATE0C4S08NN83882S41ZTG
   cloneURL: "git@github.com:equinor/testapp.git"
   sharedSecret: "NotSoSecret"
   adGroups:

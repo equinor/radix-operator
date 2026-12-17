@@ -68,6 +68,15 @@ cd e2e
 go test -v -race -timeout 30m ./...
 ```
 
+### Kubernetes version
+
+Set `E2E_KIND_NODE_VERSION` to choose the Kubernetes version of the Kind node image (`kindest/node:<version>`). `make test-e2e` sets it to `v1.36.4`. When it is unset, Kind uses the default node image of the installed Kind version. The node image must be supported by your Kind release, see the [Kind releases](https://github.com/kubernetes-sigs/kind/releases).
+
+```bash
+cd e2e
+E2E_KIND_NODE_VERSION=v1.36.4 go test -v -timeout 30m ./...
+```
+
 ## Test Structure
 
 The e2e test suite consists of several components:
@@ -225,7 +234,7 @@ go test -v -timeout 60m ./...
 
 ### Kind cluster already exists
 
-Delete the existing cluster manually:
+The suite reuses an existing `radix-operator-e2e` cluster, so `E2E_KIND_NODE_VERSION` only takes effect when the cluster is created. To recreate it, for example after changing the Kubernetes version, delete the existing cluster manually:
 ```bash
 kind delete cluster --name radix-operator-e2e
 ```

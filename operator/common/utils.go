@@ -4,7 +4,6 @@ import (
 	"context"
 	"sync"
 
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/workqueue"
 )
@@ -44,7 +43,7 @@ func NamePartitionKey(obj cache.ObjectName) (lockKey string) {
 }
 
 // GetOwner Function pointer to pass to retrieve owner
-type GetOwner func(context.Context, radixclient.Interface, string, string) (any, error)
+type GetOwner func(ctx context.Context, namespace, name string) (any, error)
 
 func NewRateLimitedWorkQueue(ctx context.Context, name string) workqueue.TypedRateLimitingInterface[cache.ObjectName] {
 	queue := workqueue.NewTypedRateLimitingQueueWithConfig(workqueue.DefaultTypedControllerRateLimiter[cache.ObjectName](), workqueue.TypedRateLimitingQueueConfig[cache.ObjectName]{Name: name})

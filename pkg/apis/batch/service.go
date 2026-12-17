@@ -10,7 +10,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 )
 
-func (s *syncer) reconcileService(ctx context.Context, batchJob *radixv1.RadixBatchJob, rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, existingServices []*corev1.Service) error {
+func (s *syncer) reconcileService(ctx context.Context, batchJob *radixv1.RadixBatchJob, rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, existingServices []corev1.Service) error {
 	if len(jobComponent.GetPorts()) == 0 {
 		return nil
 	}
@@ -19,12 +19,12 @@ func (s *syncer) reconcileService(ctx context.Context, batchJob *radixv1.RadixBa
 		return nil
 	}
 
-	if slice.Any(existingServices, func(service *corev1.Service) bool { return isResourceLabeledWithBatchJobName(batchJob.Name, service) }) {
+	if slice.Any(existingServices, func(service corev1.Service) bool { return isResourceLabeledWithBatchJobName(batchJob.Name, &service) }) {
 		return nil
 	}
 
 	service := s.buildService(batchJob.Name, rd.Spec.AppName, jobComponent.GetPorts()) //nolint:staticcheck
-	return s.kubeUtil.ApplyService(ctx, s.radixBatch.GetNamespace(), service)
+	return s.dynamicClient.Create(ctx, service)
 }
 
 func (s *syncer) buildService(batchJobName, appName string, componentPorts []radixv1.ComponentPort) *corev1.Service {
@@ -33,6 +33,7 @@ func (s *syncer) buildService(batchJobName, appName string, componentPorts []rad
 	selector := s.batchJobIdentifierLabel(batchJobName, appName)
 	service := &corev1.Service{
 		Name:            serviceName,
+		Namespace:       s.radixBatch.GetNamespace(),
 		Labels:          labels,
 		OwnerReferences: ownerReference(s.radixBatch),
 		Spec: corev1.ServiceSpec{

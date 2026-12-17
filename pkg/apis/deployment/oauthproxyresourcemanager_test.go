@@ -12,37 +12,28 @@ import (
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	"github.com/equinor/radix-operator/pkg/apis/utils/annotations"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	oauthutil "github.com/equinor/radix-operator/pkg/apis/utils/oauth"
 	"github.com/equinor/radix-operator/pkg/apis/utils/random"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
-	kedav2 "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned"
-	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	"github.com/rs/zerolog"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
-	"k8s.io/client-go/kubernetes"
-	kubefake "k8s.io/client-go/kubernetes/fake"
-	secretProviderClient "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned"
-	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type OAuthProxyResourceManagerTestSuite struct {
 	suite.Suite
-	kubeClient           kubernetes.Interface
-	radixClient          radixclient.Interface
-	kedaClient           kedav2.Interface
-	secretProviderClient secretProviderClient.Interface
-	kubeUtil             *kube.Kube
-	ctrl                 *gomock.Controller
-	dnsZone              string
-	appAliasDnsZone      string
-	cfg                  config.Config
+	dynamicClient   client.Client
+	ctrl            *gomock.Controller
+	dnsZone         string
+	appAliasDnsZone string
+	cfg             config.Config
 }
 
 func TestOAuthProxyResourceManagerTestSuite(t *testing.T) {
@@ -106,16 +97,38 @@ func (s *OAuthProxyResourceManagerTestSuite) SetupSubTest() {
 }
 
 func (s *OAuthProxyResourceManagerTestSuite) setupTest() {
-	s.kubeClient = kubefake.NewSimpleClientset()
-	s.radixClient = radixfake.NewSimpleClientset() // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-	s.kedaClient = kedafake.NewSimpleClientset()
-	s.secretProviderClient = secretproviderfake.NewSimpleClientset()
-	s.kubeUtil, _ = kube.New(s.kubeClient, s.radixClient, s.kedaClient, s.secretProviderClient)
+	s.dynamicClient = test.CreateClient()
 	s.ctrl = gomock.NewController(s.T())
-	handlerTestUtils := test.NewTestUtils(s.kubeClient, s.radixClient, s.kedaClient, s.secretProviderClient)
-	if err := handlerTestUtils.CreateClusterPrerequisites(); err != nil {
-		panic(fmt.Errorf("failed to setup test: %w", err))
-	}
+}
+
+func (s *OAuthProxyResourceManagerTestSuite) listDeployments(namespace string) (*appsv1.DeploymentList, error) {
+	deploys := &appsv1.DeploymentList{}
+	err := s.dynamicClient.List(context.Background(), deploys, client.InNamespace(namespace))
+	return deploys, err
+}
+
+func (s *OAuthProxyResourceManagerTestSuite) listServices(namespace string) (*corev1.ServiceList, error) {
+	list := &corev1.ServiceList{}
+	err := s.dynamicClient.List(context.Background(), list, client.InNamespace(namespace))
+	return list, err
+}
+
+func (s *OAuthProxyResourceManagerTestSuite) listSecrets(namespace string) (*corev1.SecretList, error) {
+	list := &corev1.SecretList{}
+	err := s.dynamicClient.List(context.Background(), list, client.InNamespace(namespace))
+	return list, err
+}
+
+func (s *OAuthProxyResourceManagerTestSuite) listRoles(namespace string) (*rbacv1.RoleList, error) {
+	list := &rbacv1.RoleList{}
+	err := s.dynamicClient.List(context.Background(), list, client.InNamespace(namespace))
+	return list, err
+}
+
+func (s *OAuthProxyResourceManagerTestSuite) listRoleBindings(namespace string) (*rbacv1.RoleBindingList, error) {
+	list := &rbacv1.RoleBindingList{}
+	err := s.dynamicClient.List(context.Background(), list, client.InNamespace(namespace))
+	return list, err
 }
 
 func (s *OAuthProxyResourceManagerTestSuite) TearDownTest() {
@@ -128,12 +141,12 @@ func (s *OAuthProxyResourceManagerTestSuite) TestNewOAuthProxyResourceManager() 
 	rd := utils.NewDeploymentBuilder().BuildRD()
 	rr := utils.NewRegistrationBuilder().BuildRR()
 
-	oauthManager := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	oauthManager := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	sut, ok := oauthManager.(*oauthProxyResourceManager)
 	s.True(ok)
 	s.Equal(rd, sut.rd)
 	s.Equal(rr, sut.rr)
-	s.Equal(s.kubeUtil, sut.kubeutil)
+	s.Equal(s.dynamicClient, sut.dynamicClient)
 }
 
 func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_ComponentRestartEnvVar() {
@@ -166,10 +179,10 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_ComponentRestartEnvVar() 
 	}
 	for name, test := range tests {
 		s.Run(name, func() {
-			sut := NewOAuthProxyResourceManager(test.rd, rr, s.kubeUtil, s.cfg)
+			sut := NewOAuthProxyResourceManager(test.rd, rr, s.dynamicClient, s.cfg)
 			s.Require().NoError(sut.Sync(context.Background()))
 
-			deploys, _ := s.kubeClient.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+			deploys, _ := s.listDeployments(utils.GetEnvironmentNamespace(appName, envName))
 			envVarExist := slice.Any(deploys.Items[0].Spec.Template.Spec.Containers[0].Env, func(ev corev1.EnvVar) bool { return ev.Name == defaults.RadixRestartEnvironmentVariable })
 			s.Equal(test.expectRestartEnvVar, envVarExist)
 		})
@@ -214,49 +227,49 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_Uninstall() {
 				WithDNSAppAlias(true).
 				WithExternalDNS(radixv1.RadixDeployExternalDNS{FQDN: "foo1"}, radixv1.RadixDeployExternalDNS{FQDN: "foo2"})
 			rd := utils.NewDeploymentBuilder().WithAppName(appName).WithEnvironment(envName).WithComponents(component)
-			sut := NewOAuthProxyResourceManager(rd.BuildRD(), rr, s.kubeUtil, s.cfg)
+			sut := NewOAuthProxyResourceManager(rd.BuildRD(), rr, s.dynamicClient, s.cfg)
 			s.Require().NoError(sut.Sync(context.Background()))
-			deploys, _ := s.kubeClient.AppsV1().Deployments(namespace).List(context.Background(), metav1.ListOptions{})
+			deploys, _ := s.listDeployments(namespace)
 			s.Require().Len(deploys.Items, 1)
-			services, _ := s.kubeClient.CoreV1().Services(namespace).List(context.Background(), metav1.ListOptions{})
+			services, _ := s.listServices(namespace)
 			s.Require().Len(services.Items, 1)
-			secrets, _ := s.kubeClient.CoreV1().Secrets(namespace).List(context.Background(), metav1.ListOptions{})
+			secrets, _ := s.listSecrets(namespace)
 			s.Require().Len(secrets.Items, 1)
-			roles, _ := s.kubeClient.RbacV1().Roles(namespace).List(context.Background(), metav1.ListOptions{})
+			roles, _ := s.listRoles(namespace)
 			s.Require().Len(roles.Items, 2)
-			rolebindings, _ := s.kubeClient.RbacV1().RoleBindings(namespace).List(context.Background(), metav1.ListOptions{})
+			rolebindings, _ := s.listRoleBindings(namespace)
 			s.Require().Len(rolebindings.Items, 2)
 
 			// Test
 			component = test.testComponentModifier(component)
 			rd = rd.WithComponents(component)
-			sut = NewOAuthProxyResourceManager(rd.BuildRD(), rr, s.kubeUtil, s.cfg)
+			sut = NewOAuthProxyResourceManager(rd.BuildRD(), rr, s.dynamicClient, s.cfg)
 			s.Require().NoError(sut.Sync(context.Background()))
-			deploys, _ = s.kubeClient.AppsV1().Deployments(namespace).List(context.Background(), metav1.ListOptions{})
+			deploys, _ = s.listDeployments(namespace)
 			if test.expectUninstall {
 				s.Empty(deploys.Items)
 			} else {
 				s.Len(deploys.Items, 1)
 			}
-			services, _ = s.kubeClient.CoreV1().Services(namespace).List(context.Background(), metav1.ListOptions{})
+			services, _ = s.listServices(namespace)
 			if test.expectUninstall {
 				s.Empty(services.Items)
 			} else {
 				s.Len(services.Items, 1)
 			}
-			secrets, _ = s.kubeClient.CoreV1().Secrets(namespace).List(context.Background(), metav1.ListOptions{})
+			secrets, _ = s.listSecrets(namespace)
 			if test.expectUninstall {
 				s.Empty(secrets.Items)
 			} else {
 				s.Len(secrets.Items, 1)
 			}
-			roles, _ = s.kubeClient.RbacV1().Roles(namespace).List(context.Background(), metav1.ListOptions{})
+			roles, _ = s.listRoles(namespace)
 			if test.expectUninstall {
 				s.Empty(roles.Items)
 			} else {
 				s.Len(roles.Items, 2)
 			}
-			rolebindings, _ = s.kubeClient.RbacV1().RoleBindings(namespace).List(context.Background(), metav1.ListOptions{})
+			rolebindings, _ = s.listRoleBindings(namespace)
 			if test.expectUninstall {
 				s.Empty(rolebindings.Items)
 			} else {
@@ -277,7 +290,12 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_UseClientSecretOrIdentity
 		envName                    = "qa"
 	)
 	identity := &radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: componentAzureClientId}}
-	auxOAuthServiceAccount := buildServiceAccount(utils.GetEnvironmentNamespace(appName, envName), expectedServiceAccountName, radixlabels.ForOAuthProxyComponentServiceAccount(&radixv1.RadixDeployComponent{Name: componentName1}), oauth2ClientId)
+	auxOAuthServiceAccount := &corev1.ServiceAccount{
+		Name:        expectedServiceAccountName,
+		Namespace:   utils.GetEnvironmentNamespace(appName, envName),
+		Labels:      radixlabels.ForOAuthProxyComponentServiceAccount(&radixv1.RadixDeployComponent{Name: componentName1}),
+		Annotations: annotations.AzureWorkloadIdentityAnnotation(oauth2ClientId),
+	}
 
 	scenarios := map[string]struct {
 		rd                          *radixv1.RadixDeployment
@@ -340,24 +358,26 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_UseClientSecretOrIdentity
 
 	for name, scenario := range scenarios {
 		s.Run(name, func() {
-			sut := &oauthProxyResourceManager{scenario.rd, rr, s.kubeUtil, s.cfg, zerolog.Nop()}
+			sut := &oauthProxyResourceManager{scenario.rd, rr, s.dynamicClient, s.cfg, zerolog.Nop()}
 			if scenario.existingSa != nil {
-				_, err := s.kubeClient.CoreV1().ServiceAccounts(scenario.existingSa.Namespace).Create(context.Background(), scenario.existingSa, metav1.CreateOptions{})
-				s.NoError(err, "Failed to create service account")
+				s.NoError(s.dynamicClient.Create(context.Background(), scenario.existingSa.DeepCopy()), "Failed to create service account")
 			}
 			auxOAuthSecret, err := sut.buildOAuthProxySecret(appName, &scenario.rd.Spec.Components[0])
 			auxOAuthSecret.SetNamespace(scenario.rd.Namespace)
 			s.NoError(err, "Failed to build secret")
 			auxOAuthSecret.Data[defaults.OAuthClientSecretKeyName] = []byte("some-client-secret")
-			_, err = s.kubeUtil.KubeClient().CoreV1().Secrets(scenario.rd.Namespace).Create(context.Background(), auxOAuthSecret, metav1.CreateOptions{})
-			s.NoError(err, "Failed to create secret")
+			s.NoError(s.dynamicClient.Create(context.Background(), auxOAuthSecret), "Failed to create secret")
 
 			s.Require().NoError(sut.Sync(context.Background()))
 
-			deploys, err := s.kubeClient.AppsV1().Deployments(scenario.rd.Namespace).List(context.Background(), metav1.ListOptions{})
+			deploys, err := s.listDeployments(scenario.rd.Namespace)
 			s.NoError(err, "Failed to list deployments")
 			s.Len(deploys.Items, scenario.expectedAuxOauthDeployCount, "Expected aux oauth deployment count")
-			saList, err := s.kubeClient.CoreV1().ServiceAccounts(scenario.rd.Namespace).List(context.Background(), metav1.ListOptions{LabelSelector: radixlabels.ForOAuthProxyComponentServiceAccount(&radixv1.RadixDeployComponent{Name: componentName1}).String()})
+			saList := &corev1.ServiceAccountList{}
+			err = s.dynamicClient.List(context.Background(), saList,
+				client.InNamespace(scenario.rd.Namespace),
+				client.MatchingLabels(radixlabels.ForOAuthProxyComponentServiceAccount(&radixv1.RadixDeployComponent{Name: componentName1})),
+			)
 			s.NoError(err, "Failed to list service accounts")
 			existsClientSecretEnvVar := false
 			existsOAuthProxyDeployment := len(deploys.Items) > 0
@@ -370,7 +390,8 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_UseClientSecretOrIdentity
 						ev.ValueFrom.SecretKeyRef.Key == defaults.OAuthClientSecretKeyName &&
 						ev.ValueFrom.SecretKeyRef.LocalObjectReference.Name == secretName
 				})
-				actualSecret, err := s.kubeClient.CoreV1().Secrets(scenario.rd.Namespace).Get(context.Background(), auxOAuthSecret.GetName(), metav1.GetOptions{})
+				actualSecret := &corev1.Secret{}
+				err := s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: scenario.rd.Namespace, Name: auxOAuthSecret.GetName()}, actualSecret)
 				s.NoError(err, "Failed to get aux OAuth secret")
 				_, existsOAuthClientSecret := actualSecret.Data[defaults.OAuthClientSecretKeyName]
 				azureWorkloadIdentityUse, existsAzureWorkloadIdentityUse := auxOAuthDeployment.Spec.Template.GetLabels()["azure.workload.identity/use"]
@@ -384,7 +405,9 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_UseClientSecretOrIdentity
 			}
 			if scenario.expectedSa != nil {
 				s.Len(saList.Items, 1, fmt.Sprintf("Expected service account %s", scenario.expectedSa.GetName()))
-				s.Equal(scenario.expectedSa, &saList.Items[0], fmt.Sprintf("Expected service account %s", scenario.expectedSa.GetName()))
+				actualSa := saList.Items[0]
+				actualSa.ResourceVersion = ""
+				s.Equal(scenario.expectedSa, &actualSa, fmt.Sprintf("Expected service account %s", scenario.expectedSa.GetName()))
 				if existsOAuthProxyDeployment {
 					s.False(existsClientSecretEnvVar, "Unexpected client secret env var")
 				}
@@ -472,10 +495,10 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_Oauth_DeploymentReplicas(
 
 	for name, test := range tests {
 		s.Run(name, func() {
-			sut := NewOAuthProxyResourceManager(test.rd, rr, s.kubeUtil, s.cfg)
+			sut := NewOAuthProxyResourceManager(test.rd, rr, s.dynamicClient, s.cfg)
 			s.Require().NoError(sut.Sync(context.Background()))
 
-			deploys, _ := s.kubeClient.AppsV1().Deployments(test.rd.Namespace).List(context.Background(), metav1.ListOptions{})
+			deploys, _ := s.listDeployments(test.rd.Namespace)
 			s.Equal(test.expectedReplicas, *deploys.Items[0].Spec.Replicas)
 		})
 	}
@@ -516,10 +539,10 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_PassUserHeader
 					}})).
 				BuildRD()
 
-			sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+			sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 			s.Require().NoError(sut.Sync(context.Background()))
 
-			deploys, _ := s.kubeClient.AppsV1().Deployments(envNs).List(context.Background(), metav1.ListOptions{})
+			deploys, _ := s.listDeployments(envNs)
 			s.Require().Len(deploys.Items, 1)
 			env := deploys.Items[0].Spec.Template.Spec.Containers[0].Env
 			s.Equal(test.expected, s.getEnvVarValueByName("OAUTH2_PROXY_PASS_USER_HEADERS", env))
@@ -579,15 +602,17 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_DeploymentCrea
 			})).
 		BuildRD()
 
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	s.Require().NoError(sut.Sync(context.Background()))
 
-	actualDeploys, _ := s.kubeClient.AppsV1().Deployments(envNs).List(context.Background(), metav1.ListOptions{})
+	actualDeploys, _ := s.listDeployments(envNs)
 	s.Len(actualDeploys.Items, 1)
 
 	actualDeploy := actualDeploys.Items[0]
 	s.Equal(utils.GetAuxiliaryComponentDeploymentName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix), actualDeploy.Name)
-	s.ElementsMatch([]metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, actualDeploy.OwnerReferences)
+	expectedOwnerRef := getOwnerReferenceOfDeployment(rd)
+	expectedOwnerRef.BlockOwnerDeletion = new(true)
+	s.ElementsMatch([]metav1.OwnerReference{expectedOwnerRef}, actualDeploy.OwnerReferences)
 
 	expectedDeployLabels := map[string]string{
 		kube.RadixAppLabel:                    appName,
@@ -603,6 +628,7 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_DeploymentCrea
 	s.Equal(expectedDeployLabels, actualDeploy.Labels)
 	s.Len(actualDeploy.Spec.Template.Spec.Containers, 1)
 	s.Equal(expectedPodLabels, actualDeploy.Spec.Template.Labels)
+	s.Equal(actualDeploy.Spec.Template.Spec.ServiceAccountName, actualDeploy.Spec.Template.Spec.DeprecatedServiceAccount) //nolint:staticcheck
 
 	defaultContainer := actualDeploy.Spec.Template.Spec.Containers[0]
 	s.Equal("quay.io/oauth2-proxy/oauth2-proxy:v7.6.2", defaultContainer.Image)
@@ -654,7 +680,7 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_DeploymentCrea
 	returnOAuth.SessionStoreType = "cookie"
 	s.Require().NoError(sut.Sync(context.Background()))
 
-	actualDeploys, _ = s.kubeClient.AppsV1().Deployments(envNs).List(context.Background(), metav1.ListOptions{})
+	actualDeploys, _ = s.listDeployments(envNs)
 	s.Len(actualDeploys.Items[0].Spec.Template.Spec.Containers[0].Env, 35, "Unexpected amount of env-vars")
 	s.False(s.getEnvVarExist(oauth2ProxyRedisPasswordEnvironmentVariable, actualDeploys.Items[0].Spec.Template.Spec.Containers[0].Env), "Env var OAUTH2_PROXY_REDIS_PASSWORD should not be present when SessionStoreType is cookie")
 	s.False(s.getEnvVarExist("OAUTH2_PROXY_REDIS_CONNECTION_URL", actualDeploys.Items[0].Spec.Template.Spec.Containers[0].Env), "Env var OAUTH2_PROXY_REDIS_CONNECTION_URL should not be present when SessionStoreType is cookie")
@@ -663,7 +689,7 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_DeploymentCrea
 	returnOAuth.SessionStoreType = radixv1.SessionStoreSystemManaged
 	s.Require().NoError(sut.Sync(context.Background()))
 
-	actualDeploys, _ = s.kubeClient.AppsV1().Deployments(envNs).List(context.Background(), metav1.ListOptions{})
+	actualDeploys, _ = s.listDeployments(envNs)
 	s.Len(actualDeploys.Items[0].Spec.Template.Spec.Containers[0].Env, 37, "Unexpected amount of env-vars")
 	s.True(s.getEnvVarExist(oauth2ProxyRedisPasswordEnvironmentVariable, actualDeploys.Items[0].Spec.Template.Spec.Containers[0].Env), "Env var OAUTH2_PROXY_REDIS_PASSWORD should not be present when SessionStoreType is cookie")
 	redisConnectUrlEnvVar, redisConnectUrlExists := slice.FindFirst(actualDeploys.Items[0].Spec.Template.Spec.Containers[0].Env, func(ev corev1.EnvVar) bool {
@@ -705,10 +731,10 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_PodTemplateFro
 		WithComponent(utils.NewDeployComponentBuilder().WithName(componentName).WithPublicPort("http").WithPort("http", 8080).WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{ClientID: "1234"}})).
 		BuildRD()
 
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, cfg)
 	s.Require().NoError(sut.Sync(context.Background()))
 
-	deploys, err := s.kubeClient.AppsV1().Deployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+	deploys, err := s.listDeployments(utils.GetEnvironmentNamespace(appName, envName))
 	s.Require().NoError(err)
 	s.Require().Len(deploys.Items, 1)
 
@@ -739,7 +765,7 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_DeploymentFail
 			})).
 		BuildRD()
 
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	err := sut.Sync(context.Background())
 	s.Require().ErrorContains(err, fmt.Sprintf("public port not found in list of ports for component '%s'", componentName))
 }
@@ -756,7 +782,7 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_DeploymentFail
 			WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{}})).
 		BuildRD()
 
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	err := sut.Sync(context.Background())
 	s.Require().ErrorContains(err, fmt.Sprintf("no ports defined for component '%s'", componentName))
 }
@@ -772,12 +798,12 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_SecretCreated(
 		WithEnvironment(envName).
 		WithComponent(utils.NewDeployComponentBuilder().WithName(componentName).WithPublicPort("http").WithPort("http", 8080).WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{}})).
 		BuildRD()
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	s.Require().NoError(sut.Sync(context.Background()))
 
 	expectedLabels := map[string]string{kube.RadixAppLabel: appName, kube.RadixAuxiliaryComponentLabel: componentName, kube.RadixAuxiliaryComponentTypeLabel: radixv1.OAuthProxyAuxiliaryComponentType}
 	expectedSecretName := utils.GetAuxiliaryComponentSecretName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)
-	actualSecrets, _ := s.kubeClient.CoreV1().Secrets(envNs).List(context.Background(), metav1.ListOptions{})
+	actualSecrets, _ := s.listSecrets(envNs)
 	s.Len(actualSecrets.Items, 1)
 	s.Equal(expectedSecretName, actualSecrets.Items[0].Name)
 	s.Equal(expectedLabels, actualSecrets.Items[0].Labels)
@@ -796,14 +822,14 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_RbacCreated() 
 		WithEnvironment(envName).
 		WithComponent(utils.NewDeployComponentBuilder().WithName(componentName).WithPublicPort("http").WithPort("http", 8080).WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{}})).
 		BuildRD()
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	s.Require().NoError(sut.Sync(context.Background()))
 
 	expectedRoles := []string{fmt.Sprintf("radix-app-adm-%s", utils.GetAuxiliaryComponentDeploymentName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)), fmt.Sprintf("radix-app-reader-%s", utils.GetAuxiliaryComponentDeploymentName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix))}
 	expectedLabels := map[string]string{kube.RadixAppLabel: appName, kube.RadixAuxiliaryComponentLabel: componentName, kube.RadixAuxiliaryComponentTypeLabel: radixv1.OAuthProxyAuxiliaryComponentType}
 	expectedSecretName := utils.GetAuxiliaryComponentSecretName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)
 
-	actualRoles, _ := s.kubeClient.RbacV1().Roles(envNs).List(context.Background(), metav1.ListOptions{})
+	actualRoles, _ := s.listRoles(envNs)
 	s.ElementsMatch(expectedRoles, getRoleNames(actualRoles))
 
 	admRole := getRoleByName(fmt.Sprintf("radix-app-adm-%s", utils.GetAuxiliaryComponentDeploymentName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)), actualRoles)
@@ -822,7 +848,7 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_RbacCreated() 
 	s.ElementsMatch([]string{expectedSecretName}, readerRole.Rules[0].ResourceNames)
 	s.ElementsMatch([]string{"get", "list", "watch"}, readerRole.Rules[0].Verbs)
 
-	actualRoleBindings, _ := s.kubeClient.RbacV1().RoleBindings(envNs).List(context.Background(), metav1.ListOptions{})
+	actualRoleBindings, _ := s.listRoleBindings(envNs)
 	s.ElementsMatch(expectedRoles, getRoleBindingNames(actualRoleBindings))
 
 	admRoleBinding := getRoleBindingByName(fmt.Sprintf("radix-app-adm-%s", utils.GetAuxiliaryComponentDeploymentName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)), actualRoleBindings)
@@ -853,17 +879,17 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxySecret_SecretKe
 	envNs := utils.GetEnvironmentNamespace(appName, envName)
 
 	secretName := utils.GetAuxiliaryComponentSecretName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)
-	_, err := s.kubeClient.CoreV1().Secrets(envNs).Create(
+	err := s.dynamicClient.Create(
 		context.Background(),
 		&corev1.Secret{
-			Name: secretName,
+			Name:      secretName,
+			Namespace: envNs,
 			Data: map[string][]byte{
 				defaults.OAuthRedisPasswordKeyName: []byte("redispassword"),
 				defaults.OAuthCookieSecretKeyName:  []byte("cookiesecret"),
 				defaults.OAuthClientSecretKeyName:  []byte("clientsecret"),
 			},
-		},
-		metav1.CreateOptions{})
+		})
 	s.Require().NoError(err)
 
 	rr := utils.NewRegistrationBuilder().WithName(appName).BuildRR()
@@ -872,11 +898,12 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxySecret_SecretKe
 		WithEnvironment(envName).
 		WithComponent(utils.NewDeployComponentBuilder().WithName(componentName).WithPublicPort("http").WithPort("http", 8080).WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{SessionStoreType: radixv1.SessionStoreRedis}})).
 		BuildRD()
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	s.Require().NoError(sut.Sync(context.Background()))
 
 	// Keep redispassword if sessionstoretype is redis
-	actualSecret, _ := s.kubeClient.CoreV1().Secrets(envNs).Get(context.Background(), secretName, metav1.GetOptions{})
+	actualSecret := &corev1.Secret{}
+	s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: envNs, Name: secretName}, actualSecret))
 	s.Equal(
 		map[string][]byte{
 			defaults.OAuthRedisPasswordKeyName: []byte("redispassword"),
@@ -888,7 +915,8 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxySecret_SecretKe
 	rd.Spec.Components[0].Authentication.OAuth2.SessionStoreType = radixv1.SessionStoreCookie
 	err = sut.Sync(context.Background())
 	s.Require().NoError(err)
-	actualSecret, _ = s.kubeClient.CoreV1().Secrets(envNs).Get(context.Background(), secretName, metav1.GetOptions{})
+	actualSecret = &corev1.Secret{}
+	s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: envNs, Name: secretName}, actualSecret))
 	s.Equal(
 		map[string][]byte{
 			defaults.OAuthCookieSecretKeyName: []byte("cookiesecret"),
@@ -906,16 +934,18 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_ServiceCreated
 		WithEnvironment(envName).
 		WithComponent(utils.NewDeployComponentBuilder().WithName(componentName).WithPublicPort("http").WithPort("http", 8080).WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{}})).
 		BuildRD()
-	sut := NewOAuthProxyResourceManager(rd, rr, s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
 	s.Require().NoError(sut.Sync(context.Background()))
 
 	expectedLabels := map[string]string{kube.RadixAppLabel: appName, kube.RadixAuxiliaryComponentLabel: componentName, kube.RadixAuxiliaryComponentTypeLabel: radixv1.OAuthProxyAuxiliaryComponentType}
 	expectedServiceName := utils.GetAuxOAuthProxyComponentServiceName(componentName)
-	actualServices, _ := s.kubeClient.CoreV1().Services(envNs).List(context.Background(), metav1.ListOptions{})
+	actualServices, _ := s.listServices(envNs)
 	s.Len(actualServices.Items, 1)
 	s.Equal(expectedServiceName, actualServices.Items[0].Name)
 	s.Equal(expectedLabels, actualServices.Items[0].Labels)
-	s.ElementsMatch([]metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, actualServices.Items[0].OwnerReferences)
+	expectedOwnerRef := getOwnerReferenceOfDeployment(rd)
+	expectedOwnerRef.BlockOwnerDeletion = new(true)
+	s.ElementsMatch([]metav1.OwnerReference{expectedOwnerRef}, actualServices.Items[0].OwnerReferences)
 	s.Equal(corev1.ServiceTypeClusterIP, actualServices.Items[0].Spec.Type)
 	s.Len(actualServices.Items[0].Spec.Ports, 1)
 	s.Equal(corev1.ServicePort{Port: defaults.OAuthProxyPortNumber, TargetPort: intstr.FromInt32(defaults.OAuthProxyPortNumber), Protocol: corev1.ProtocolTCP}, actualServices.Items[0].Spec.Ports[0])
@@ -935,32 +965,32 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_GarbageCollect_ComponentRemove
 	comp1 := utils.NewDeployComponentBuilder().WithName("c1").WithPort("http", 8000).WithPublicPort("http").WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{}})
 	comp2 := utils.NewDeployComponentBuilder().WithName("c2").WithPort("http", 8000).WithPublicPort("http").WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{}})
 	rd := utils.NewDeploymentBuilder().WithAppName(appName).WithEnvironment(envName).WithComponents(comp1, comp2)
-	sut := NewOAuthProxyResourceManager(rd.BuildRD(), rr.BuildRR(), s.kubeUtil, s.cfg)
+	sut := NewOAuthProxyResourceManager(rd.BuildRD(), rr.BuildRR(), s.dynamicClient, s.cfg)
 	s.Require().NoError(sut.Sync(context.Background()))
-	actualDeployments, _ := s.kubeClient.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualDeployments, _ := s.listDeployments(envNamespace)
 	s.Require().Len(actualDeployments.Items, 2)
-	actualSecrets, _ := s.kubeClient.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualSecrets, _ := s.listSecrets(envNamespace)
 	s.Require().Len(actualSecrets.Items, 2)
-	actualServices, _ := s.kubeClient.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualServices, _ := s.listServices(envNamespace)
 	s.Require().Len(actualServices.Items, 2)
-	actualRoles, _ := s.kubeClient.RbacV1().Roles(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualRoles, _ := s.listRoles(envNamespace)
 	s.Require().Len(actualRoles.Items, 4)
-	actualRoleBindings, _ := s.kubeClient.RbacV1().RoleBindings(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualRoleBindings, _ := s.listRoleBindings(envNamespace)
 	s.Require().Len(actualRoleBindings.Items, 4)
 
 	// Test garbage collect
 	rd = utils.NewDeploymentBuilder().WithAppName(appName).WithEnvironment(envName).WithComponents(comp1)
-	sut = NewOAuthProxyResourceManager(rd.BuildRD(), rr.BuildRR(), s.kubeUtil, s.cfg)
+	sut = NewOAuthProxyResourceManager(rd.BuildRD(), rr.BuildRR(), s.dynamicClient, s.cfg)
 	s.Require().NoError(sut.GarbageCollect(context.Background()))
-	actualDeployments, _ = s.kubeClient.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualDeployments, _ = s.listDeployments(envNamespace)
 	s.Len(actualDeployments.Items, 1)
-	actualSecrets, _ = s.kubeClient.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualSecrets, _ = s.listSecrets(envNamespace)
 	s.Len(actualSecrets.Items, 1)
-	actualServices, _ = s.kubeClient.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualServices, _ = s.listServices(envNamespace)
 	s.Len(actualServices.Items, 1)
-	actualRoles, _ = s.kubeClient.RbacV1().Roles(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualRoles, _ = s.listRoles(envNamespace)
 	s.Len(actualRoles.Items, 2)
-	actualRoleBindings, _ = s.kubeClient.RbacV1().RoleBindings(envNamespace).List(context.Background(), metav1.ListOptions{})
+	actualRoleBindings, _ = s.listRoleBindings(envNamespace)
 	s.Len(actualRoleBindings.Items, 2)
 }
 

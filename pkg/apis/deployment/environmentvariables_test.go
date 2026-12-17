@@ -5,7 +5,6 @@ import (
 	"strings"
 	"testing"
 
-	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/envvars"
@@ -13,26 +12,15 @@ import (
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	kedav2 "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
-	secretProviderClient "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned"
 )
 
 type testEnvProps struct {
-	kubeclient           kubernetes.Interface
-	radixclient          radixclient.Interface
-	secretproviderclient secretProviderClient.Interface
-	dynamicClient        client.Client
-	certClient           *certfake.Clientset
-	kubeUtil             *kube.Kube
-	testUtil             *test.Utils
-	kedaClient           kedav2.Interface
-	cfg                  config.Config
+	dynamicClient client.Client
+	cfg           config.Config
 }
 
 func Test_order_of_env_variables(t *testing.T) {
@@ -75,7 +63,7 @@ func Test_getEnvironmentVariablesForRadixOperator(t *testing.T) {
 			})
 		})
 
-		envVars, err := GetEnvironmentVariablesForRadixOperator(context.Background(), testEnv.kubeUtil, testEnv.cfg, appName, rd, &rd.Spec.Components[0])
+		envVars, err := GetEnvironmentVariablesForRadixOperator(context.Background(), testEnv.dynamicClient, testEnv.cfg, appName, rd, &rd.Spec.Components[0])
 		require.NoError(t, err)
 
 		resultEnvVarsMap := map[string]corev1.EnvVar{}
@@ -103,7 +91,7 @@ func Test_getEnvironmentVariablesForRadixOperator(t *testing.T) {
 			})
 		})
 
-		envVars, err := GetEnvironmentVariablesForRadixOperator(context.Background(), testEnv.kubeUtil, testEnv.cfg, appName, rd, &rd.Spec.Components[0])
+		envVars, err := GetEnvironmentVariablesForRadixOperator(context.Background(), testEnv.dynamicClient, testEnv.cfg, appName, rd, &rd.Spec.Components[0])
 		require.NoError(t, err)
 
 		resultEnvVarsMap := map[string]corev1.EnvVar{}
@@ -129,7 +117,7 @@ func Test_getEnvironmentVariablesForRadixOperator(t *testing.T) {
 				WithSecrets([]string{"SECRET1", "SECRET2"})
 		})
 
-		envVars, err := GetEnvironmentVariablesForRadixOperator(context.Background(), testEnv.kubeUtil, testEnv.cfg, appName, rd, &rd.Spec.Components[0])
+		envVars, err := GetEnvironmentVariablesForRadixOperator(context.Background(), testEnv.dynamicClient, testEnv.cfg, appName, rd, &rd.Spec.Components[0])
 		require.NoError(t, err)
 
 		resultEnvVarsMap := map[string]corev1.EnvVar{}
@@ -165,15 +153,17 @@ func Test_RemoveFromConfigMapEnvVarsNotExistingInRadixDeployment(t *testing.T) {
 	testEnv := setupTestEnv(t)
 
 	t.Run("Remove obsolete env-vars from config-maps", func(t *testing.T) {
-		//goland:noinspection GoUnhandledErrorResult
-		_, err := testEnv.kubeUtil.CreateConfigMap(context.Background(), namespace, &corev1.ConfigMap{Name: kube.GetEnvVarsConfigMapName(componentName), Data: map[string]string{
-			"VAR1":          "val1",
-			"OUTDATED_VAR1": "val1z",
-		}})
+		err := testEnv.dynamicClient.Create(context.Background(), &corev1.ConfigMap{
+			Name:      kube.GetEnvVarsConfigMapName(componentName),
+			Namespace: namespace,
+			Data: map[string]string{
+				"VAR1":          "val1",
+				"OUTDATED_VAR1": "val1z",
+			},
+		})
 		require.NoError(t, err)
 
-		existingEnvVarsMetadataConfigMap := corev1.ConfigMap{Name: kube.GetEnvVarsMetadataConfigMapName(componentName)}
-		//goland:noinspection GoUnhandledErrorResult
+		existingEnvVarsMetadataConfigMap := corev1.ConfigMap{Name: kube.GetEnvVarsMetadataConfigMapName(componentName), Namespace: namespace}
 		err = kube.SetEnvVarsMetadataMapToConfigMap(&existingEnvVarsMetadataConfigMap,
 			map[string]kube.EnvVarMetadata{
 				"VAR1":          {RadixConfigValue: "orig-val1"},
@@ -182,8 +172,7 @@ func Test_RemoveFromConfigMapEnvVarsNotExistingInRadixDeployment(t *testing.T) {
 			})
 		require.NoError(t, err)
 
-		//goland:noinspection GoUnhandledErrorResult
-		_, err = testEnv.kubeUtil.CreateConfigMap(context.Background(), namespace, &existingEnvVarsMetadataConfigMap)
+		err = testEnv.dynamicClient.Create(context.Background(), &existingEnvVarsMetadataConfigMap)
 		require.NoError(t, err)
 
 		testEnv.applyRdComponent(t, appName, envName, componentName, func(componentBuilder utils.DeployComponentBuilder) {
@@ -193,7 +182,7 @@ func Test_RemoveFromConfigMapEnvVarsNotExistingInRadixDeployment(t *testing.T) {
 				"VAR3": "val3",
 			})
 		})
-		envVarsConfigMap, envVarsMetadataConfigMap, err := testEnv.kubeUtil.GetOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), utils.GetEnvironmentNamespace(appName, envName), appName, componentName)
+		envVarsConfigMap, envVarsMetadataConfigMap, err := getOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), testEnv.dynamicClient, utils.GetEnvironmentNamespace(appName, envName), appName, componentName)
 		assert.NoError(t, err)
 		assert.NotNil(t, envVarsConfigMap)
 		assert.NotNil(t, envVarsConfigMap.Data)
@@ -310,7 +299,7 @@ func Test_GetRadixSecretRefsAsEnvironmentVariables(t *testing.T) {
 			})
 
 			resultEnvVarMap := make(map[string]corev1.EnvVar)
-			envVarsConfigMap, envVarsConfigMapMetadata, err := testEnv.kubeUtil.GetOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), utils.GetEnvironmentNamespace(appName, envName), appName, componentName)
+			envVarsConfigMap, envVarsConfigMapMetadata, err := getOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), testEnv.dynamicClient, utils.GetEnvironmentNamespace(appName, envName), appName, componentName)
 			assert.NoError(t, err)
 			assert.NotNil(t, envVarsConfigMap)
 			assert.NotNil(t, envVarsConfigMapMetadata)
@@ -353,7 +342,7 @@ func Test_GetRadixSecretRefsAsEnvironmentVariables(t *testing.T) {
 
 			resultEnvVarMap := make(map[string]corev1.EnvVar)
 
-			envVarsConfigMap, envVarsConfigMapMetadata, err := testEnv.kubeUtil.GetOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), utils.GetEnvironmentNamespace(appName, envName), appName, jobName)
+			envVarsConfigMap, envVarsConfigMapMetadata, err := getOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), testEnv.dynamicClient, utils.GetEnvironmentNamespace(appName, envName), appName, jobName)
 			assert.NoError(t, err)
 			assert.NotNil(t, envVarsConfigMap)
 			assert.NotNil(t, envVarsConfigMapMetadata)
@@ -396,7 +385,7 @@ func (testEnv *testEnvProps) applyRdComponent(t *testing.T, appName string, envN
 		WithEmptyStatus().
 		WithComponents(componentBuilder)
 
-	rd, err := ApplyDeploymentWithSync(testEnv.testUtil, testEnv.kubeclient, testEnv.kubeUtil, testEnv.radixclient, testEnv.kedaClient, testEnv.dynamicClient, testEnv.certClient, radixDeployBuilder)
+	rd, err := ApplyDeploymentWithSync(testEnv.dynamicClient, radixDeployBuilder)
 	assert.NoError(t, err)
 	return rd
 }
@@ -411,23 +400,24 @@ func (testEnv *testEnvProps) applyRdJobComponent(t *testing.T, appName string, e
 		WithEmptyStatus().
 		WithJobComponents(jobBuilder)
 
-	rd, err := ApplyDeploymentWithSync(testEnv.testUtil, testEnv.kubeclient, testEnv.kubeUtil, testEnv.radixclient, testEnv.kedaClient, testEnv.dynamicClient, testEnv.certClient, radixDeployBuilder)
+	rd, err := ApplyDeploymentWithSync(testEnv.dynamicClient, radixDeployBuilder)
 	assert.NoError(t, err)
 	return rd
 }
 
 func setupTestEnv(t *testing.T) *testEnvProps {
-	testEnv := testEnvProps{}
-	testEnv.testUtil, testEnv.kubeclient, testEnv.kubeUtil, testEnv.radixclient, testEnv.kedaClient, testEnv.dynamicClient, testEnv.secretproviderclient, testEnv.certClient = SetupTest(t)
-	testEnv.cfg = config.Config{
-		Common: config.CommonConfig{
-			DNSZone:     "test.radix.equinor.com",
-			ClusterName: testClusterName,
-			ClusterType: "development",
-		},
-		PipelineRunner: config.PipelineRunnerConfig{
-			ContainerRegistry: "testcr.azurecr.io",
+	t.Helper()
+	return &testEnvProps{
+		dynamicClient: test.CreateClient(),
+		cfg: config.Config{
+			Common: config.CommonConfig{
+				DNSZone:     "test.radix.equinor.com",
+				ClusterName: testClusterName,
+				ClusterType: "development",
+			},
+			PipelineRunner: config.PipelineRunnerConfig{
+				ContainerRegistry: "testcr.azurecr.io",
+			},
 		},
 	}
-	return &testEnv
 }
