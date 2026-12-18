@@ -179,7 +179,6 @@ func TestPromote_PromoteToOtherEnvironment_NewStateIsExpected(t *testing.T) {
 	anyDNSAlias1 := "a-dns-alias1"
 	anyDNSAlias2 := "a-dns-alias2"
 	anyExternalDNSAlias := "an-external-dns-alias"
-	prodNode := v1.RadixNode{Gpu: "prod-gpu", GpuCount: "2"}
 
 	// Setup
 	kubeclient, radixclient, commonTestUtils := setupTest(t)
@@ -203,9 +202,7 @@ func TestPromote_PromoteToOtherEnvironment_NewStateIsExpected(t *testing.T) {
 			WithComponent(
 				utils.NewDeployComponentBuilder().
 					WithName("app").
-					WithSecrets([]string{"DEPLOYAPPSECRET"}).
-					WithNodeGpu("dev-gpu").
-					WithNodeGpuCount("1"),
+					WithSecrets([]string{"DEPLOYAPPSECRET"}),
 			).
 			WithJobComponent(
 				utils.NewDeployJobComponentBuilder().
@@ -255,8 +252,7 @@ func TestPromote_PromoteToOtherEnvironment_NewStateIsExpected(t *testing.T) {
 									WithReplicas(new(4)).
 									WithEnvironmentVariable("DB_HOST", "db-prod").
 									WithEnvironmentVariable("DB_PORT", "5678").
-									WithEnvironmentVariable("DB_NAME", "my-db-prod").
-									WithNode(prodNode))).
+									WithEnvironmentVariable("DB_NAME", "my-db-prod"))).
 					WithJobComponents(
 						utils.AnApplicationJobComponent().
 							WithName("job").
@@ -345,7 +341,6 @@ func TestPromote_PromoteToOtherEnvironment_NewStateIsExpected(t *testing.T) {
 	assert.Equal(t, "Key2", rds.Items[0].Spec.Components[0].SecretRefs.AzureKeyVaults[0].Items[1].Name)
 	assert.Equal(t, "KEY_2", rds.Items[0].Spec.Components[0].SecretRefs.AzureKeyVaults[0].Items[1].EnvVar)
 	assert.Equal(t, "key", string(*rds.Items[0].Spec.Components[0].SecretRefs.AzureKeyVaults[0].Items[1].Type))
-	assert.Equal(t, prodNode, rds.Items[0].Spec.Components[0].Node)
 
 	assert.Equal(t, 1, len(rds.Items[0].Spec.Jobs))
 	assert.Equal(t, 3, len(rds.Items[0].Spec.Jobs[0].EnvironmentVariables))

@@ -15,7 +15,6 @@ type RadixJobComponentEnvironmentConfigBuilder interface {
 	WithVolumeMounts([]v1.RadixVolumeMount) RadixJobComponentEnvironmentConfigBuilder
 	WithMonitoring(monitoring *bool) RadixJobComponentEnvironmentConfigBuilder
 	WithImageTagName(string) RadixJobComponentEnvironmentConfigBuilder
-	WithNode(v1.RadixNode) RadixJobComponentEnvironmentConfigBuilder
 	WithRunAsNonRoot(bool) RadixJobComponentEnvironmentConfigBuilder
 	WithTimeLimitSeconds(*int64) RadixJobComponentEnvironmentConfigBuilder
 	WithBackoffLimit(*int32) RadixJobComponentEnvironmentConfigBuilder
@@ -44,7 +43,6 @@ type radixJobComponentEnvironmentConfigBuilder struct {
 	volumeMounts       []v1.RadixVolumeMount
 	imageTagName       string
 	monitoring         *bool
-	node               v1.RadixNode
 	runAsNonRoot       bool
 	secretRefs         v1.RadixSecretRefs
 	timeLimitSeconds   *int64
@@ -120,11 +118,6 @@ func (ceb *radixJobComponentEnvironmentConfigBuilder) WithMonitoring(monitoring 
 
 func (ceb *radixJobComponentEnvironmentConfigBuilder) WithImageTagName(imageTagName string) RadixJobComponentEnvironmentConfigBuilder {
 	ceb.imageTagName = imageTagName
-	return ceb
-}
-
-func (ceb *radixJobComponentEnvironmentConfigBuilder) WithNode(node v1.RadixNode) RadixJobComponentEnvironmentConfigBuilder {
-	ceb.node = node
 	return ceb
 }
 
@@ -204,7 +197,6 @@ func (ceb *radixJobComponentEnvironmentConfigBuilder) BuildEnvironmentConfig() v
 		VolumeMounts:       ceb.volumeMounts,
 		Monitoring:         ceb.monitoring,
 		ImageTagName:       ceb.imageTagName,
-		Node:               ceb.node, //nolint:staticcheck
 		SecretRefs:         ceb.secretRefs,
 		TimeLimitSeconds:   ceb.timeLimitSeconds,
 		BackoffLimit:       ceb.backoffLimit,

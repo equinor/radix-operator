@@ -523,14 +523,6 @@ type HorizontalScalingSummaryTrigger struct {
 	Error string `json:"error,omitempty"`
 }
 
-// Node Defines node attributes, where pod should be scheduled
-type Node struct {
-	// Gpu Holds lists of node GPU types, with dashed types to exclude
-	Gpu string `json:"gpu,omitempty"`
-	// GpuCount Holds minimum count of GPU on node
-	GpuCount string `json:"gpuCount,omitempty"`
-}
-
 // Resources Required for pods
 type Resources struct {
 	CPU    string `json:"cpu,omitempty"`

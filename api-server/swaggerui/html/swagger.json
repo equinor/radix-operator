@@ -7629,23 +7629,6 @@
       },
       "x-go-package": "github.com/equinor/radix-operator/api-server/api/jobs/models"
     },
-    "Node": {
-      "description": "Node Defines node attributes, where pod should be scheduled",
-      "type": "object",
-      "properties": {
-        "gpu": {
-          "description": "Gpu Holds lists of node GPU types, with dashed types to exclude",
-          "type": "string",
-          "x-go-name": "Gpu"
-        },
-        "gpuCount": {
-          "description": "GpuCount Holds minimum count of GPU on node",
-          "type": "string",
-          "x-go-name": "GpuCount"
-        }
-      },
-      "x-go-package": "github.com/equinor/radix-operator/api-server/api/deployments/models"
-    },
     "Notifications": {
       "description": "Notifications is the spec for notification about internal events or changes",
       "type": "object",
@@ -8385,9 +8368,6 @@
           "type": "string",
           "x-go-name": "Name",
           "example": "job-component-20181029135644-algpv-6hznh"
-        },
-        "node": {
-          "$ref": "#/definitions/Node"
         },
         "replicaList": {
           "description": "Array of ReplicaSummary",

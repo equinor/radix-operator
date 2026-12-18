@@ -63,8 +63,6 @@ const (
 	RadixAliasLabel                     = "radix-alias"
 	RadixMountTypeLabel                 = "mount-type"
 	RadixVolumeMountNameLabel           = "radix-volume-mount-name"
-	RadixGpuLabel                       = "radix-node-gpu"
-	RadixGpuCountLabel                  = "radix-node-gpu-count"
 	RadixJobNodeLabel                   = "nodepooltasks"
 	RadixNamespace                      = "radix-namespace"
 	RadixConfigMapTypeLabel             = "radix-config-map-type"
@@ -85,10 +83,7 @@ const (
 	RadixPipelineTypeLabels             = "radix-pipeline"
 	RadixTriggerLabel                   = "radix-keda-trigger"
 
-	// NodeTaintGpuCountKey defines the taint key on GPU nodes.
-	// Pods required to run on nodes with this taint must add a toleration with effect NoSchedule
-	NodeTaintGpuCountKey = "radix-node-gpu-count"
-	NodeTaintJobsKey     = "nodepooltasks"
+	NodeTaintJobsKey = "nodepooltasks"
 )
 
 // RadixBatchType defines value for use with label RadixBatchTypeLabel
@@ -140,7 +135,6 @@ type Kube struct {
 	RoleLister               rbacListers.RoleLister
 	ClusterRoleLister        rbacListers.ClusterRoleLister
 	ServiceAccountLister     coreListers.ServiceAccountLister
-	LimitRangeLister         coreListers.LimitRangeLister
 	JobLister                batchListers.JobLister
 	ScaledObjectLister       kedav1listers.ScaledObjectLister
 	TriggerAuthLister        kedav1listers.TriggerAuthenticationLister
@@ -184,7 +178,6 @@ func NewWithListers(client kubernetes.Interface,
 		ClusterRoleBindingLister: kubeInformerFactory.Rbac().V1().ClusterRoleBindings().Lister(),
 		RoleLister:               kubeInformerFactory.Rbac().V1().Roles().Lister(),
 		ClusterRoleLister:        kubeInformerFactory.Rbac().V1().ClusterRoles().Lister(),
-		LimitRangeLister:         kubeInformerFactory.Core().V1().LimitRanges().Lister(),
 		JobLister:                kubeInformerFactory.Batch().V1().Jobs().Lister(),
 	}
 

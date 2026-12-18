@@ -636,65 +636,6 @@ func TestGetRadixComponentsForEnv_CommonResources(t *testing.T) {
 	assert.Equal(t, "128Mi", deployComponentDev[0].Resources.Limits["memory"])
 }
 
-func Test_GetRadixComponents_NodeName(t *testing.T) {
-	anyImagePath := "imagepath"
-	componentImages := make(pipeline.DeployComponentImages)
-	componentImages["app"] = pipeline.DeployComponentImage{ImagePath: anyImagePath}
-	envVarsMap := make(radixv1.EnvVarsMap)
-	envVarsMap[defaults.RadixCommitHashEnvironmentVariable] = "anycommit"
-	envVarsMap[defaults.RadixGitTagsEnvironmentVariable] = "anytag"
-	compGpu := "comp gpu"
-	compGpuCount := "10"
-	envGpu1 := "env1 gpu"
-	envGpuCount1 := "20"
-	envGpuCount2 := "30"
-	envGpu3 := "env3 gpu"
-	ra := utils.ARadixApplication().
-		WithComponents(
-			utils.AnApplicationComponent().
-				WithName("comp").
-				WithNode(radixv1.RadixNode{Gpu: compGpu, GpuCount: compGpuCount}).
-				WithEnvironmentConfigs(
-					utils.AnEnvironmentConfig().
-						WithEnvironment("env1").
-						WithNode(radixv1.RadixNode{Gpu: envGpu1, GpuCount: envGpuCount1}),
-					utils.AnEnvironmentConfig().
-						WithEnvironment("env2").
-						WithNode(radixv1.RadixNode{GpuCount: envGpuCount2}),
-					utils.AnEnvironmentConfig().
-						WithEnvironment("env3").
-						WithNode(radixv1.RadixNode{Gpu: envGpu3}),
-					utils.AnEnvironmentConfig().
-						WithEnvironment("env4"),
-				),
-		).BuildRA()
-
-	t.Run("override job gpu and gpu-count with environment gpu and gpu-count", func(t *testing.T) {
-		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env1", componentImages, envVarsMap, nil, "digicert")
-		assert.Equal(t, envGpu1, deployComponent[0].Node.Gpu)
-		assert.Equal(t, envGpuCount1, deployComponent[0].Node.GpuCount)
-	})
-	t.Run("override job gpu-count with environment gpu-count", func(t *testing.T) {
-		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env2", componentImages, envVarsMap, nil, "digicert")
-		assert.Equal(t, compGpu, deployComponent[0].Node.Gpu)
-		assert.Equal(t, envGpuCount2, deployComponent[0].Node.GpuCount)
-	})
-	t.Run("override job gpu with environment gpu", func(t *testing.T) {
-		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env3", componentImages, envVarsMap, nil, "digicert")
-		assert.Equal(t, envGpu3, deployComponent[0].Node.Gpu)
-		assert.Equal(t, compGpuCount, deployComponent[0].Node.GpuCount)
-	})
-	t.Run("do not override job gpu or gpu-count with environment gpu or gpu-count", func(t *testing.T) {
-		t.Parallel()
-		deployComponent, _ := GetRadixComponentsForEnv(context.Background(), ra, nil, "env4", componentImages, envVarsMap, nil, "digicert")
-		assert.Equal(t, compGpu, deployComponent[0].Node.Gpu)
-		assert.Equal(t, compGpuCount, deployComponent[0].Node.GpuCount)
-	})
-}
-
 func TestGetRadixComponentsForEnv_ReturnsOnlyNotDisabledComponents(t *testing.T) {
 	anyImagePath := "imagepath"
 	componentImages := make(pipeline.DeployComponentImages)

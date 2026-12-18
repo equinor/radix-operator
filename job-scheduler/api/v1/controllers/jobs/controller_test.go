@@ -235,10 +235,6 @@ func TestCreateJob(t *testing.T) {
 					"memory": "128M",
 				},
 			},
-			Node: &models.Node{ //nolint:staticcheck
-				Gpu:      "nvidia",
-				GpuCount: "6",
-			},
 		}
 		createdJob := modelsV1.JobStatus{
 			Name:    "newjob",
