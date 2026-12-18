@@ -3,6 +3,7 @@ package radixregistration
 import (
 	"context"
 	"errors"
+	"strings"
 
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -33,6 +34,7 @@ func CreateOnlineValidator(client client.Client, cfg config.Config) *Validator {
 			createRequireGroupsValidator(cfg.Webhook.RequireGroups),
 			CreateRequireConfigurationItemValidator(cfg.Webhook.RequireConfigurationItem),
 			createNamespaceUsableValidator(client),
+			createAllowedCloneURLsValidator(cfg.Webhook.AllowedCloneURLs),
 		},
 	}
 }
@@ -130,4 +132,32 @@ func createNamespaceUsableValidator(kubeClient client.Client) validatorFunc {
 		}
 		return "", nil
 	}
+}
+
+func createAllowedCloneURLsValidator(allowedCloneURLs []string) validatorFunc {
+	return func(ctx context.Context, rr *radixv1.RadixRegistration) (string, error) {
+		if len(allowedCloneURLs) == 0 {
+			return "", nil // no allowlist configured, check is disabled
+		}
+
+		if !isCloneURLAllowed(rr.Spec.CloneURL, allowedCloneURLs) {
+			return "", ErrCloneUrlNotAllowed
+		}
+
+		return "", nil
+	}
+}
+
+func isCloneURLAllowed(cloneURL string, allowedCloneURLs []string) bool {
+	cloneURL = strings.ToLower(cloneURL)
+	for _, allowed := range allowedCloneURLs {
+		allowed = strings.ToLower(allowed)
+		if strings.HasSuffix(allowed, "/") && strings.HasPrefix(cloneURL, allowed) {
+			return true
+		}
+		if cloneURL == allowed {
+			return true
+		}
+	}
+	return false
 }

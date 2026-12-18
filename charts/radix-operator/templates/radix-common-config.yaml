@@ -17,6 +17,15 @@
 {{- end }}
 {{- end }}
 
+{{- range .Values.config.webhook.allowedCloneURLs }}
+{{- $isGitHubSSH := hasPrefix "git@github.com:" . }}
+{{- $isOwnerOrRepo := or (hasSuffix "/" .) (hasSuffix ".git" .) }}
+{{- $hasOneSlash := eq (len (splitList "/" .)) 2 }}
+{{- if not (and $isGitHubSSH $isOwnerOrRepo $hasOneSlash) }}
+{{- fail (printf "config.webhook.allowedCloneURLs: invalid entry %q, expected git@github.com:<owner>/ or git@github.com:<owner>/<repo>.git" .) }}
+{{- end }}
+{{- end }}
+
 apiVersion: v1
 kind: ConfigMap
 metadata:
