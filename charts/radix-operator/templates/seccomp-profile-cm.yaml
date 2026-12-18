@@ -4,7 +4,7 @@ metadata:
   name: {{ .Values.seccompProfile.installer.configMapName }}
   namespace: kube-system
   annotations:
-    description: "configmap with seccomp profile suitable for running buildah. It's a copy of the moby container runtime's default seccomp profile, but with the addition of two syscalls: clone3 and unshare, and with setsockopt(SOL_TCP, TCP_ULP) blocked to prevent attaching kTLS, and io_uring disabled since it can bypass the setsockopt filter. https://github.com/moby/moby/blob/b335e3d305be86bd28089a057d8be6a346445549/profiles/seccomp/default.json"
+    description: "configmap with seccomp profile suitable for running buildah. It's a copy of the moby container runtime's default seccomp profile, but with the addition of two syscalls: clone3 and unshare, and with setsockopt(SOL_TCP, TCP_ULP) blocked to prevent attaching kTLS, and io_uring disabled since it can bypass the setsockopt filter. The 32-bit x86 and x32 ABIs are disabled on x86_64, because libseccomp copies the setsockopt rules to socketcall on 32-bit x86, where the optname check reads a caller-controlled register instead of the real optname. https://github.com/moby/moby/blob/b335e3d305be86bd28089a057d8be6a346445549/profiles/seccomp/default.json"
 data:
   {{ .Values.seccompProfile.fileNameOnNode }}: |
     {
@@ -13,10 +13,7 @@ data:
       "archMap": [
         {
           "architecture": "SCMP_ARCH_X86_64",
-          "subArchitectures": [
-            "SCMP_ARCH_X86",
-            "SCMP_ARCH_X32"
-          ]
+          "subArchitectures": []
         },
         {
           "architecture": "SCMP_ARCH_AARCH64",
