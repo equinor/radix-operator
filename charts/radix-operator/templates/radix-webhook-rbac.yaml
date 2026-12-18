@@ -14,7 +14,7 @@ metadata:
     {{- include "radix-webhook.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["radix.equinor.com"]
-    resources: ["radixregistrations", "radixdnsaliases"]
+    resources: ["radixregistrations", "radixdnsaliases", "radixenvironments"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["validatingwebhookconfigurations"]
