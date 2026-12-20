@@ -74,14 +74,12 @@ func Test_ParseRadixApplication_LimitMemoryIsTakenFromRequestsMemory(t *testing.
 }
 
 func Test_ComponentJobNameValidator(t *testing.T) {
-	tests := []struct {
-		name        string
+	tests := map[string]struct {
 		ra          *radixv1.RadixApplication
 		expectError bool
 		errorMsg    string
 	}{
-		{
-			name: "valid - no jobs, only components",
+		"valid - no jobs, only components": {
 			ra: &radixv1.RadixApplication{
 				Spec: radixv1.RadixApplicationSpec{
 					Components: []radixv1.RadixComponent{
@@ -92,8 +90,7 @@ func Test_ComponentJobNameValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "valid - no components, only jobs",
+		"valid - no components, only jobs": {
 			ra: &radixv1.RadixApplication{
 				Spec: radixv1.RadixApplicationSpec{
 					Jobs: []radixv1.RadixJobComponent{
@@ -104,8 +101,7 @@ func Test_ComponentJobNameValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "valid - different component and job names",
+		"valid - different component and job names": {
 			ra: &radixv1.RadixApplication{
 				Spec: radixv1.RadixApplicationSpec{
 					Components: []radixv1.RadixComponent{
@@ -120,8 +116,7 @@ func Test_ComponentJobNameValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "invalid - duplicate name between component and job",
+		"invalid - duplicate name between component and job": {
 			ra: &radixv1.RadixApplication{
 				Spec: radixv1.RadixApplicationSpec{
 					Components: []radixv1.RadixComponent{
@@ -137,8 +132,7 @@ func Test_ComponentJobNameValidator(t *testing.T) {
 			expectError: true,
 			errorMsg:    "duplicate-name",
 		},
-		{
-			name: "invalid - multiple components with same name as job",
+		"invalid - multiple components with same name as job": {
 			ra: &radixv1.RadixApplication{
 				Spec: radixv1.RadixApplicationSpec{
 					Components: []radixv1.RadixComponent{
@@ -155,8 +149,8 @@ func Test_ComponentJobNameValidator(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			validator := radixapplication.CreateOfflineValidator()
 			_, err := validator.Validate(context.Background(), tt.ra)
 
@@ -260,16 +254,15 @@ func Test_invalid_ra(t *testing.T) {
 	conflictingVariableName := "some-variable"
 	name50charsLong := "a123456789a123456789a123456789a123456789a123456789"
 
-	var testScenarios = []struct {
-		name          string
+	var testScenarios = map[string]struct {
 		expectedError error
 		updateRA      updateRAFunc
 	}{
-		{"no error", nil, func(ra *radixv1.RadixApplication) {}},
-		{"no related rr", radixapplication.ErrNoRadixApplication, func(ra *radixv1.RadixApplication) {
+		"no error": {nil, func(ra *radixv1.RadixApplication) {}},
+		"no related rr": {radixapplication.ErrNoRadixApplication, func(ra *radixv1.RadixApplication) {
 			ra.Name = noReleatedRRAppName
 		}},
-		{"duplicate component and job name", radixapplication.ErrComponentJobNamesMustBeUnique, func(ra *radixv1.RadixApplication) {
+		"duplicate component and job name": {radixapplication.ErrComponentJobNamesMustBeUnique, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components = []radixv1.RadixComponent{
 				{Name: "duplicate-name"},
 			}
@@ -277,66 +270,66 @@ func Test_invalid_ra(t *testing.T) {
 				{Name: "duplicate-name"},
 			}
 		}},
-		{"non existing env for component", radixapplication.ErrEnvironmentReferencedByComponentDoesNotExist, func(ra *radixv1.RadixApplication) {
+		"non existing env for component": {radixapplication.ErrEnvironmentReferencedByComponentDoesNotExist, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig = []radixv1.RadixEnvironmentConfig{
 				{
 					Environment: noExistingEnvironment,
 				},
 			}
 		}},
-		{"component name with oauth auxiliary name suffix", radixapplication.ErrComponentNameReservedSuffix, func(ra *radixv1.RadixApplication) {
+		"component name with oauth auxiliary name suffix": {radixapplication.ErrComponentNameReservedSuffix, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Name = oauthAuxSuffixComponentName
 		}},
-		{"invalid environment variable name", radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
+		"invalid environment variable name": {radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[1].EnvironmentConfig[0].Variables[invalidVariableName] = "Any value"
 		}},
-		{"too long environment variable name", radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
+		"too long environment variable name": {radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[1].EnvironmentConfig[0].Variables[wayTooLongName] = "Any value"
 		}},
-		{"conflicting variable and secret name", radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
+		"conflicting variable and secret name": {radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[1].EnvironmentConfig[0].Variables[conflictingVariableName] = "Any value"
 			ra.Spec.Components[1].Secrets[0] = conflictingVariableName
 		}},
-		{"invalid common environment variable name", radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
+		"invalid common environment variable name": {radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[1].Variables[invalidVariableName] = "Any value"
 		}},
-		{"too long common environment variable name", radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
+		"too long common environment variable name": {radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[1].Variables[wayTooLongName] = "Any value"
 		}},
-		{"conflicting common variable and secret name", radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
+		"conflicting common variable and secret name": {radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[1].Variables[conflictingVariableName] = "Any value"
 			ra.Spec.Components[1].Secrets[0] = conflictingVariableName
 		}},
-		{"conflicting common variable and secret name when not environment config", radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
+		"conflicting common variable and secret name when not environment config": {radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[1].Variables[conflictingVariableName] = "Any value"
 			ra.Spec.Components[1].Secrets[0] = conflictingVariableName
 			ra.Spec.Components[1].EnvironmentConfig = nil
 		}},
-		{"invalid number of replicas in an environment", radixapplication.ErrInvalidNumberOfReplicas, func(ra *radixv1.RadixApplication) {
+		"invalid number of replicas in an environment": {radixapplication.ErrInvalidNumberOfReplicas, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Replicas = new(radixapplication.MaxReplica + 1)
 		}},
-		{"invalid number of replicas in a component", radixapplication.ErrInvalidNumberOfReplicas, func(ra *radixv1.RadixApplication) {
+		"invalid number of replicas in a component": {radixapplication.ErrInvalidNumberOfReplicas, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Replicas = new(radixapplication.MaxReplica + 1)
 		}},
-		{"invalid branch name", radixapplication.ErrInvalidBranchName, func(ra *radixv1.RadixApplication) {
+		"invalid branch name": {radixapplication.ErrInvalidBranchName, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Environments[0].Build.From = invalidBranchName
 		}},
-		{"too long branch name", radixapplication.ErrBranchFromTooLong, func(ra *radixv1.RadixApplication) {
+		"too long branch name": {radixapplication.ErrBranchFromTooLong, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Environments[0].Build.From = wayTooLongName
 		}},
-		{"dns app alias non existing component", radixapplication.ErrDNSAliasComponentNotDefinedOrDisabled, func(ra *radixv1.RadixApplication) {
+		"dns app alias non existing component": {radixapplication.ErrDNSAliasComponentNotDefinedOrDisabled, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSAppAlias.Component = nonExistingComponent
 		}},
-		{"dns app alias non existing env", radixapplication.ErrDNSAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
+		"dns app alias non existing env": {radixapplication.ErrDNSAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSAppAlias.Environment = noExistingEnvironment
 		}},
-		{"dns alias non existing component", radixapplication.ErrDNSAliasComponentNotDefinedOrDisabled, func(ra *radixv1.RadixApplication) {
+		"dns alias non existing component": {radixapplication.ErrDNSAliasComponentNotDefinedOrDisabled, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSAlias[0].Component = nonExistingComponent
 		}},
-		{"dns alias non existing env", radixapplication.ErrDNSAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
+		"dns alias non existing env": {radixapplication.ErrDNSAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSAlias[0].Environment = noExistingEnvironment
 		}},
-		{"dns alias with no public port", radixapplication.ErrDNSAliasComponentIsNotMarkedAsPublic, func(ra *radixv1.RadixApplication) {
+		"dns alias with no public port": {radixapplication.ErrDNSAliasComponentIsNotMarkedAsPublic, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[3].PublicPort = ""
 			ra.Spec.Components[3].Public = false
 			ra.Spec.DNSAlias[0] = radixv1.DNSAlias{
@@ -345,13 +338,13 @@ func Test_invalid_ra(t *testing.T) {
 				Environment: ra.Spec.Environments[0].Name,
 			}
 		}},
-		{"dns alias non existing component", radixapplication.ErrDNSAliasComponentNotDefinedOrDisabled, func(ra *radixv1.RadixApplication) {
+		"dns app alias non existing component duplicate": {radixapplication.ErrDNSAliasComponentNotDefinedOrDisabled, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSAppAlias.Component = nonExistingComponent
 		}},
-		{"dns alias non existing env", radixapplication.ErrDNSAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
+		"dns app alias non existing env duplicate": {radixapplication.ErrDNSAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSAppAlias.Environment = noExistingEnvironment
 		}},
-		{"dns external alias non existing component", radixapplication.ErrExternalAliasComponentNotDefined, func(ra *radixv1.RadixApplication) {
+		"dns external alias non existing component": {radixapplication.ErrExternalAliasComponentNotDefined, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSExternalAlias = []radixv1.ExternalAlias{
 				{
 					Alias:       "some.alias.com",
@@ -360,7 +353,7 @@ func Test_invalid_ra(t *testing.T) {
 				},
 			}
 		}},
-		{"dns external alias non existing environment", radixapplication.ErrExternalAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
+		"dns external alias non existing environment": {radixapplication.ErrExternalAliasEnvironmentNotDefined, func(ra *radixv1.RadixApplication) {
 			ra.Spec.DNSExternalAlias = []radixv1.ExternalAlias{
 				{
 					Alias:       "some.alias.com",
@@ -369,7 +362,7 @@ func Test_invalid_ra(t *testing.T) {
 				},
 			}
 		}},
-		{"dns external alias with no public port", radixapplication.ErrExternalAliasComponentNotMarkedAsPublic, func(ra *radixv1.RadixApplication) {
+		"dns external alias with no public port": {radixapplication.ErrExternalAliasComponentNotMarkedAsPublic, func(ra *radixv1.RadixApplication) {
 			// Backward compatible setting
 			ra.Spec.Components[0].Public = false
 			ra.Spec.Components[0].PublicPort = ""
@@ -381,171 +374,171 @@ func Test_invalid_ra(t *testing.T) {
 				},
 			}
 		}},
-		{"resource limit unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"resource limit unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits[unsupportedResource] = "250m"
 		}},
-		{"memory resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"memory resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = invalidResourceValue
 		}},
-		{"memory resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"memory resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = invalidResourceValue
 		}},
-		{"memory resource request larger than limit", radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
+		"memory resource request larger than limit": {radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "250Ki"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "249Mi"
 		}},
-		{"cpu resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"cpu resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["cpu"] = invalidResourceValue
 		}},
-		{"cpu resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"cpu resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["cpu"] = invalidResourceValue
 		}},
-		{"cpu resource request larger than limit", radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
+		"cpu resource request larger than limit": {radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["cpu"] = "250m"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["cpu"] = "251m"
 		}},
-		{"resource request unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"resource request unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests[unsupportedResource] = "250m"
 		}},
-		{"common resource limit unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"common resource limit unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits[unsupportedResource] = "250m"
 		}},
-		{"common resource request unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"common resource request unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Requests[unsupportedResource] = "250m"
 		}},
-		{"common memory resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"common memory resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = invalidResourceValue
 		}},
-		{"common memory resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"common memory resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Requests["memory"] = invalidResourceValue
 		}},
-		{"common cpu resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"common cpu resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["cpu"] = invalidResourceValue
 		}},
-		{"common cpu resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"common cpu resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Requests["cpu"] = invalidResourceValue
 		}},
-		{"cpu resource limit is empty", nil, func(ra *radixv1.RadixApplication) {
+		"cpu resource limit is empty": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["cpu"] = ""
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["cpu"] = "251m"
 		}},
-		{"cpu resource limit not set", nil, func(ra *radixv1.RadixApplication) {
+		"cpu resource limit not set": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["cpu"] = "251m"
 		}},
-		{"memory resource limit is empty", nil, func(ra *radixv1.RadixApplication) {
+		"memory resource limit is empty": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = ""
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "249Mi"
 		}},
-		{"memory resource limit not set", nil, func(ra *radixv1.RadixApplication) {
+		"memory resource limit not set": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "249Mi"
 		}},
-		{"job name with oauth auxiliary name suffix", radixapplication.ErrComponentNameReservedSuffix, func(ra *radixv1.RadixApplication) {
+		"job name with oauth auxiliary name suffix": {radixapplication.ErrComponentNameReservedSuffix, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Name = oauthAuxSuffixJobName
 		}},
-		{"invalid job common environment variable name", radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
+		"invalid job common environment variable name": {radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Variables[invalidVariableName] = "Any value"
 		}},
-		{"too long job common environment variable name", radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
+		"too long job common environment variable name": {radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Variables[wayTooLongName] = "Any value"
 		}},
-		{"invalid job environment variable name", radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
+		"invalid job environment variable name": {radixapplication.ErrVariableNameCannotContainIllegalCharacters, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Variables[invalidVariableName] = "Any value"
 		}},
-		{"too long job environment variable name", radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
+		"too long job environment variable name": {radixapplication.ErrVariableNameCannotExceedMaxLength, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Variables[wayTooLongName] = "Any value"
 		}},
-		{"conflicting job variable and secret name", radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
+		"conflicting job variable and secret name": {radixapplication.ErrSecretNameConflictsWithVariable, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Variables[conflictingVariableName] = "Any value"
 			ra.Spec.Jobs[0].Secrets[0] = conflictingVariableName
 		}},
-		{"non existing env for job", radixapplication.ErrEnvironmentReferencedByComponentDoesNotExist, func(ra *radixv1.RadixApplication) {
+		"non existing env for job": {radixapplication.ErrEnvironmentReferencedByComponentDoesNotExist, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig = []radixv1.RadixJobComponentEnvironmentConfig{
 				{
 					Environment: noExistingEnvironment,
 				},
 			}
 		}},
-		{"job resource limit unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"job resource limit unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits[unsupportedResource] = "250m"
 		}},
-		{"job memory resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job memory resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = invalidResourceValue
 		}},
-		{"job memory resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job memory resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = invalidResourceValue
 		}},
-		{"job memory resource request larger than limit", radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
+		"job memory resource request larger than limit": {radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "100Ki"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "1000Ki"
 		}},
-		{"job cpu resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job cpu resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["cpu"] = invalidResourceValue
 		}},
-		{"job cpu resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job cpu resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["cpu"] = invalidResourceValue
 		}},
-		{"job cpu resource request larger than limit", radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
+		"job cpu resource request larger than limit": {radixapplication.ErrRequestedResourceExceedsLimit, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["cpu"] = "250m"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["cpu"] = "251m"
 		}},
-		{"job resource request unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"job resource request unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests[unsupportedResource] = "250m"
 		}},
-		{"job common resource limit unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"job common resource limit unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits[unsupportedResource] = "250m"
 		}},
-		{"job common resource request unsupported resource", radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
+		"job common resource request unsupported resource": {radixapplication.ErrInvalidResourceType, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Requests[unsupportedResource] = "250m"
 		}},
-		{"job common memory resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job common memory resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = invalidResourceValue
 		}},
-		{"job common memory resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job common memory resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = invalidResourceValue
 		}},
-		{"job common cpu resource limit wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job common cpu resource limit wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["cpu"] = invalidResourceValue
 		}},
-		{"job common cpu resource request wrong format", radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
+		"job common cpu resource request wrong format": {radixapplication.ErrInvalidResourceFormat, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Requests["cpu"] = invalidResourceValue
 		}},
-		{"job cpu resource limit is empty", nil, func(ra *radixv1.RadixApplication) {
+		"job cpu resource limit is empty": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["cpu"] = ""
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["cpu"] = "251m"
 		}},
-		{"job cpu resource limit not set", nil, func(ra *radixv1.RadixApplication) {
+		"job cpu resource limit not set": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["cpu"] = "251m"
 		}},
-		{"job memory resource limit is empty", nil, func(ra *radixv1.RadixApplication) {
+		"job memory resource limit is empty": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = ""
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "249Mi"
 		}},
-		{"job memory resource limit not set", nil, func(ra *radixv1.RadixApplication) {
+		"job memory resource limit not set": {nil, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "249Mi"
 		}},
-		{"too long app name together with env name", radixapplication.ErrInvalidEnvironmentNameLength, func(ra *radixv1.RadixApplication) {
+		"too long app name together with env name": {radixapplication.ErrInvalidEnvironmentNameLength, func(ra *radixv1.RadixApplication) {
 			ra.Name = name50charsLong
 			ra.Spec.Environments = append(ra.Spec.Environments, radixv1.Environment{Name: "extra-14-chars"})
 		}},
-		{"missing OAuth clientId for dev env - common OAuth config", radixapplication.ErrOAuthClientIdEmpty, func(rr *radixv1.RadixApplication) {
+		"missing OAuth clientId for dev env - common OAuth config": {radixapplication.ErrOAuthClientIdEmpty, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].Authentication.OAuth2 = &radixv1.OAuth2{}
 		}},
-		{"missing OAuth clientId for prod env - environmentConfig OAuth config", radixapplication.ErrOAuthClientIdEmpty, func(rr *radixv1.RadixApplication) {
+		"missing OAuth clientId for prod env - environmentConfig OAuth config": {radixapplication.ErrOAuthClientIdEmpty, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.ClientID = ""
 		}},
-		{"OAuth path prefix is root", radixapplication.ErrOAuthProxyPrefixIsRoot, func(rr *radixv1.RadixApplication) {
+		"OAuth path prefix is root": {radixapplication.ErrOAuthProxyPrefixIsRoot, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.ProxyPrefix = "/"
 		}},
-		{"invalid OAuth session store type", radixapplication.ErrOAuthSessionStoreTypeInvalid, func(rr *radixv1.RadixApplication) {
+		"invalid OAuth session store type": {radixapplication.ErrOAuthSessionStoreTypeInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SessionStoreType = "invalid-store"
 		}},
-		{"missing OAuth redisStore property", radixapplication.ErrOAuthRedisStoreEmpty, func(rr *radixv1.RadixApplication) {
+		"missing OAuth redisStore property": {radixapplication.ErrOAuthRedisStoreEmpty, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.RedisStore = nil
 		}},
-		{"missing OAuth redis connection URL", radixapplication.ErrOAuthRedisStoreConnectionURLEmpty, func(rr *radixv1.RadixApplication) {
+		"missing OAuth redis connection URL": {radixapplication.ErrOAuthRedisStoreConnectionURLEmpty, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.RedisStore.ConnectionURL = ""
 		}},
-		{"no error when skipDiscovery=true and login, redeem and jwks urls set", nil, func(rr *radixv1.RadixApplication) {
+		"no error when skipDiscovery=true and login, redeem and jwks urls set": {nil, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.OIDC = &radixv1.OAuth2OIDC{
 				SkipDiscovery: new(true),
 				JWKSURL:       "jwksurl",
@@ -553,28 +546,28 @@ func Test_invalid_ra(t *testing.T) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.LoginURL = "loginurl"
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.RedeemURL = "redeemurl"
 		}},
-		{"error when skipDiscovery=true and missing loginUrl", radixapplication.ErrOAuthLoginUrlEmpty, func(rr *radixv1.RadixApplication) {
+		"error when skipDiscovery=true and missing loginUrl": {radixapplication.ErrOAuthLoginUrlEmpty, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.OIDC = &radixv1.OAuth2OIDC{
 				SkipDiscovery: new(true),
 				JWKSURL:       "jwksurl",
 			}
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.RedeemURL = "redeemurl"
 		}},
-		{"error when skipDiscovery=true and missing redeemUrl", radixapplication.ErrOAuthRedeemUrlEmpty, func(rr *radixv1.RadixApplication) {
+		"error when skipDiscovery=true and missing redeemUrl": {radixapplication.ErrOAuthRedeemUrlEmpty, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.OIDC = &radixv1.OAuth2OIDC{
 				SkipDiscovery: new(true),
 				JWKSURL:       "jwksurl",
 			}
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.LoginURL = "loginurl"
 		}},
-		{"error when skipDiscovery=true and missing redeemUrl", radixapplication.ErrOAuthOidcJwksUrlEmpty, func(rr *radixv1.RadixApplication) {
+		"error when skipDiscovery=true and missing jwksUrl": {radixapplication.ErrOAuthOidcJwksUrlEmpty, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.OIDC = &radixv1.OAuth2OIDC{
 				SkipDiscovery: new(true),
 			}
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.LoginURL = "loginurl"
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.RedeemURL = "redeemurl"
 		}},
-		{"valid OAuth configuration for session store cookie and cookieStore.minimal=true", nil, func(rr *radixv1.RadixApplication) {
+		"valid OAuth configuration for session store cookie and cookieStore.minimal=true": {nil, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SessionStoreType = radixv1.SessionStoreCookie
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.CookieStore = &radixv1.OAuth2CookieStore{Minimal: new(true)}
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SetAuthorizationHeader = new(false)
@@ -584,7 +577,7 @@ func Test_invalid_ra(t *testing.T) {
 				Refresh: "0s",
 			}
 		}},
-		{"error when cookieStore.minimal=true and SetAuthorizationHeader=true", radixapplication.ErrOAuthCookieStoreMinimalIncorrectSetAuthorizationHeader, func(rr *radixv1.RadixApplication) {
+		"error when cookieStore.minimal=true and SetAuthorizationHeader=true": {radixapplication.ErrOAuthCookieStoreMinimalIncorrectSetAuthorizationHeader, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SessionStoreType = radixv1.SessionStoreCookie
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.CookieStore = &radixv1.OAuth2CookieStore{Minimal: new(true)}
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SetAuthorizationHeader = new(true)
@@ -594,7 +587,7 @@ func Test_invalid_ra(t *testing.T) {
 				Refresh: "0s",
 			}
 		}},
-		{"error when cookieStore.minimal=true and SetXAuthRequestHeaders=true", radixapplication.ErrOAuthCookieStoreMinimalIncorrectSetXAuthRequestHeaders, func(rr *radixv1.RadixApplication) {
+		"error when cookieStore.minimal=true and SetXAuthRequestHeaders=true": {radixapplication.ErrOAuthCookieStoreMinimalIncorrectSetXAuthRequestHeaders, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SessionStoreType = radixv1.SessionStoreCookie
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.CookieStore = &radixv1.OAuth2CookieStore{Minimal: new(true)}
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SetAuthorizationHeader = new(false)
@@ -604,7 +597,7 @@ func Test_invalid_ra(t *testing.T) {
 				Refresh: "0s",
 			}
 		}},
-		{"error when cookieStore.minimal=true and Cookie.Refresh>0", radixapplication.ErrOAuthCookieStoreMinimalIncorrectCookieRefreshInterval, func(rr *radixv1.RadixApplication) {
+		"error when cookieStore.minimal=true and Cookie.Refresh>0": {radixapplication.ErrOAuthCookieStoreMinimalIncorrectCookieRefreshInterval, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SessionStoreType = radixv1.SessionStoreCookie
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.CookieStore = &radixv1.OAuth2CookieStore{Minimal: new(true)}
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SetAuthorizationHeader = new(false)
@@ -614,33 +607,33 @@ func Test_invalid_ra(t *testing.T) {
 				Refresh: "1s",
 			}
 		}},
-		{"invalid OAuth cookie same site", radixapplication.ErrOAuthCookieSameSiteInvalid, func(rr *radixv1.RadixApplication) {
+		"invalid OAuth cookie same site": {radixapplication.ErrOAuthCookieSameSiteInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.SameSite = "invalid-samesite"
 		}},
-		{"invalid OAuth cookie expire timeframe", radixapplication.ErrOAuthCookieExpireInvalid, func(rr *radixv1.RadixApplication) {
+		"invalid OAuth cookie expire timeframe": {radixapplication.ErrOAuthCookieExpireInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Expire = "invalid-expire"
 		}},
-		{"negative OAuth cookie expire timeframe", radixapplication.ErrOAuthCookieExpireInvalid, func(rr *radixv1.RadixApplication) {
+		"negative OAuth cookie expire timeframe": {radixapplication.ErrOAuthCookieExpireInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Expire = "-1s"
 		}},
-		{"invalid OAuth cookie refresh time frame", radixapplication.ErrOAuthCookieRefreshInvalid, func(rr *radixv1.RadixApplication) {
+		"invalid OAuth cookie refresh time frame": {radixapplication.ErrOAuthCookieRefreshInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Refresh = "invalid-refresh"
 		}},
-		{"negative OAuth cookie refresh time frame", radixapplication.ErrOAuthCookieRefreshInvalid, func(rr *radixv1.RadixApplication) {
+		"negative OAuth cookie refresh time frame": {radixapplication.ErrOAuthCookieRefreshInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Refresh = "-1s"
 		}},
-		{"oauth cookie expire equals refresh", radixapplication.ErrOAuthCookieRefreshMustBeLessThanExpire, func(rr *radixv1.RadixApplication) {
+		"oauth cookie expire equals refresh": {radixapplication.ErrOAuthCookieRefreshMustBeLessThanExpire, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Expire = "1h"
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Refresh = "1h"
 		}},
-		{"oauth cookie expire less than refresh", radixapplication.ErrOAuthCookieRefreshMustBeLessThanExpire, func(rr *radixv1.RadixApplication) {
+		"oauth cookie expire less than refresh": {radixapplication.ErrOAuthCookieRefreshMustBeLessThanExpire, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Expire = "30m"
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.Cookie.Refresh = "1h"
 		}},
-		{"oauth SkipAuthRoutes are correct", nil, func(rr *radixv1.RadixApplication) {
+		"oauth SkipAuthRoutes are correct": {nil, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SkipAuthRoutes = []string{"POST=^/api/public-entity/?$", "GET=^/skip/auth/routes/get", "!=^/api"}
 		}},
-		{"oauth SkipAuthRoutes are invalid", radixapplication.ErrOAuthSkipAuthRoutesInvalid, func(rr *radixv1.RadixApplication) {
+		"oauth SkipAuthRoutes are invalid": {radixapplication.ErrOAuthSkipAuthRoutesInvalid, func(rr *radixv1.RadixApplication) {
 			// Bad regexes do not compile
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SkipAuthRoutes = []string{
 				"POST=/(foo",
@@ -649,19 +642,19 @@ func Test_invalid_ra(t *testing.T) {
 				"GET=^]/foo/bar[$",
 			}
 		}},
-		{"oauth SkipAuthRoutes failed because has comma", radixapplication.ErrOAuthSkipAuthRoutesInvalid, func(rr *radixv1.RadixApplication) {
+		"oauth SkipAuthRoutes failed because has comma": {radixapplication.ErrOAuthSkipAuthRoutesInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.SkipAuthRoutes = []string{"POST=^/api/public,entity/?$", "GET=^/skip/auth/routes/get", "!=^/api"}
 		}},
-		{"oauth AllowedGroups are correct", nil, func(rr *radixv1.RadixApplication) {
+		"oauth AllowedGroups are correct": {nil, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.AllowedGroups = []string{"group-a", "00000000-0000-0000-0000-000000000000"}
 		}},
-		{"oauth AllowedGroups failed because has comma", radixapplication.ErrOAuthAllowedGroupsInvalid, func(rr *radixv1.RadixApplication) {
+		"oauth AllowedGroups failed because has comma": {radixapplication.ErrOAuthAllowedGroupsInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.AllowedGroups = []string{"group-a,group-b"}
 		}},
-		{"oauth AllowedGroups failed because has empty group", radixapplication.ErrOAuthAllowedGroupsInvalid, func(rr *radixv1.RadixApplication) {
+		"oauth AllowedGroups failed because has empty group": {radixapplication.ErrOAuthAllowedGroupsInvalid, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].EnvironmentConfig[0].Authentication.OAuth2.AllowedGroups = []string{"group-a", " "}
 		}},
-		{"invalid healthchecks are invalid", radixapplication.ErrInvalidHealthCheckProbe, func(rr *radixv1.RadixApplication) {
+		"invalid healthchecks are invalid": {radixapplication.ErrInvalidHealthCheckProbe, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].HealthChecks = &radixv1.RadixHealthChecks{
 				LivenessProbe: &radixv1.RadixProbe{
 					HTTPGet:   &radixv1.RadixProbeHTTPGetAction{Port: 5000, Path: "/healthz"},
@@ -680,7 +673,7 @@ func Test_invalid_ra(t *testing.T) {
 				},
 			}
 		}},
-		{"invalid healthchecks are invalid", radixapplication.ErrSuccessThresholdMustBeOne, func(rr *radixv1.RadixApplication) {
+		"healthcheck success threshold must be one": {radixapplication.ErrSuccessThresholdMustBeOne, func(rr *radixv1.RadixApplication) {
 			rr.Spec.Components[0].HealthChecks = &radixv1.RadixHealthChecks{
 				LivenessProbe: &radixv1.RadixProbe{
 					HTTPGet:          &radixv1.RadixProbeHTTPGetAction{Port: 5000, Path: "/healthz"},
@@ -688,7 +681,7 @@ func Test_invalid_ra(t *testing.T) {
 				},
 			}
 		}},
-		{"invalid exit code 0 for In operator in failure policy for job", radixapplication.ErrFailurePolicyRuleExitCodeZeroNotAllowedForInOperator, func(ra *radixv1.RadixApplication) {
+		"invalid exit code 0 for In operator in failure policy for job": {radixapplication.ErrFailurePolicyRuleExitCodeZeroNotAllowedForInOperator, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].FailurePolicy = &radixv1.RadixJobComponentFailurePolicy{
 				Rules: []radixv1.RadixJobComponentFailurePolicyRule{
 					{
@@ -697,7 +690,7 @@ func Test_invalid_ra(t *testing.T) {
 					},
 				}}
 		}},
-		{"invalid exit code 0 for In operator in failure policy for job environment config", radixapplication.ErrFailurePolicyRuleExitCodeZeroNotAllowedForInOperator, func(ra *radixv1.RadixApplication) {
+		"invalid exit code 0 for In operator in failure policy for job environment config": {radixapplication.ErrFailurePolicyRuleExitCodeZeroNotAllowedForInOperator, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].FailurePolicy = &radixv1.RadixJobComponentFailurePolicy{
 				Rules: []radixv1.RadixJobComponentFailurePolicyRule{
 					{
@@ -709,8 +702,8 @@ func Test_invalid_ra(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -729,40 +722,39 @@ func Test_invalid_ra(t *testing.T) {
 
 func Test_RA_WithWarnings(t *testing.T) {
 
-	var testScenarios = []struct {
-		name            string
+	var testScenarios = map[string]struct {
 		expectedWarning string
 		updateRA        updateRAFunc
 	}{
-		{"wrong public image config", radixapplication.WarnPublicImageComponentCannotHaveSourceOrDockerfileSetWithImage, func(ra *radixv1.RadixApplication) {
+		"wrong public image config": {radixapplication.WarnPublicImageComponentCannotHaveSourceOrDockerfileSetWithImage, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Image = "redis:5.0-alpine"
 			ra.Spec.Components[0].SourceFolder = "./api"
 			ra.Spec.Components[0].DockerfileName = ".Dockerfile"
 		}},
-		{"inconcistent dynamic tag config for environment", radixapplication.WarnComponentWithDynamicTagRequiresImageTag, func(ra *radixv1.RadixApplication) {
+		"inconcistent dynamic tag config for environment": {radixapplication.WarnComponentWithDynamicTagRequiresImageTag, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Image = "radixcanary.azurecr.io/my-private-image:some-tag"
 			ra.Spec.Components[0].EnvironmentConfig[0].ImageTagName = "any-tag"
 		}},
 
-		{"job inconcistent dynamic tag config for environment", radixapplication.WarnPublicImageComponentCannotHaveSourceOrDockerfileSetWithImage, func(ra *radixv1.RadixApplication) {
+		"job inconcistent dynamic tag config for environment": {radixapplication.WarnPublicImageComponentCannotHaveSourceOrDockerfileSetWithImage, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Image = "radixcanary.azurecr.io/my-private-image:some-tag"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].ImageTagName = "any-tag"
 		}},
-		{"component memory limit below minimum", radixapplication.WarnMemoryResourceBelowRecommendedMinimum, func(ra *radixv1.RadixApplication) {
+		"component memory limit below minimum": {radixapplication.WarnMemoryResourceBelowRecommendedMinimum, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "10M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "10M"
 		}},
-		{"component memory request below minimum", radixapplication.WarnMemoryResourceBelowRecommendedMinimum, func(ra *radixv1.RadixApplication) {
+		"component memory request below minimum": {radixapplication.WarnMemoryResourceBelowRecommendedMinimum, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "15M"
 		}},
-		{"job memory limit below minimum", radixapplication.WarnMemoryResourceBelowRecommendedMinimum, func(ra *radixv1.RadixApplication) {
+		"job memory limit below minimum": {radixapplication.WarnMemoryResourceBelowRecommendedMinimum, func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "10M"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "10M"
 		}},
 	}
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -788,71 +780,70 @@ func Test_RA_WithWarnings(t *testing.T) {
 }
 
 func Test_MemoryBelowMinimum_ProducesWarning(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 	}{
-		{"component env memory limit 19M produces warning", func(ra *radixv1.RadixApplication) {
+		"component env memory limit 19M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "19M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "19M"
 		}},
-		{"component env memory request 15M produces warning", func(ra *radixv1.RadixApplication) {
+		"component env memory request 15M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "15M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "15M"
 		}},
-		{"component env memory limit and request 10M produces warning", func(ra *radixv1.RadixApplication) {
+		"component env memory limit and request 10M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "10M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "10M"
 		}},
-		{"component env memory limit 19Mi produces warning", func(ra *radixv1.RadixApplication) {
+		"component env memory limit 19Mi produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "19Mi"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "19Mi"
 		}},
-		{"component env memory request 1M produces warning", func(ra *radixv1.RadixApplication) {
+		"component env memory request 1M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "1M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "1M"
 		}},
-		{"component common memory limit 19M produces warning", func(ra *radixv1.RadixApplication) {
+		"component common memory limit 19M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "19M"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "19M"
 		}},
-		{"component common memory request 15M produces warning", func(ra *radixv1.RadixApplication) {
+		"component common memory request 15M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Requests["memory"] = "15M"
 			ra.Spec.Components[0].Resources.Limits["memory"] = "15M"
 		}},
-		{"component common memory limit and request 10M produces warning", func(ra *radixv1.RadixApplication) {
+		"component common memory limit and request 10M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "10M"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "10M"
 		}},
-		{"job env memory limit 19M produces warning", func(ra *radixv1.RadixApplication) {
+		"job env memory limit 19M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "19M"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "19M"
 		}},
-		{"job env memory request 15M produces warning", func(ra *radixv1.RadixApplication) {
+		"job env memory request 15M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "15M"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "15M"
 		}},
-		{"job env memory limit and request 5M produces warning", func(ra *radixv1.RadixApplication) {
+		"job env memory limit and request 5M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "5M"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "5M"
 		}},
-		{"job common memory limit 19M produces warning", func(ra *radixv1.RadixApplication) {
+		"job common memory limit 19M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "19M"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "19M"
 		}},
-		{"job common memory request 15M produces warning", func(ra *radixv1.RadixApplication) {
+		"job common memory request 15M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "15M"
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "15M"
 		}},
-		{"job common memory limit and request 10M produces warning", func(ra *radixv1.RadixApplication) {
+		"job common memory limit and request 10M produces warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "10M"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "10M"
 		}},
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -876,51 +867,50 @@ func Test_MemoryBelowMinimum_ProducesWarning(t *testing.T) {
 }
 
 func Test_MemoryAtOrAboveMinimum_NoWarning(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 	}{
-		{"component env memory limit exactly 20M produces no warning", func(ra *radixv1.RadixApplication) {
+		"component env memory limit exactly 20M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "20M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "20M"
 		}},
-		{"component env memory 21M produces no warning", func(ra *radixv1.RadixApplication) {
+		"component env memory 21M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "21M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "21M"
 		}},
-		{"component env memory 50Mi produces no warning", func(ra *radixv1.RadixApplication) {
+		"component env memory 50Mi produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50Mi"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50Mi"
 		}},
-		{"component common memory exactly 20M produces no warning", func(ra *radixv1.RadixApplication) {
+		"component common memory exactly 20M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "20M"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "20M"
 		}},
-		{"component common memory 100M produces no warning", func(ra *radixv1.RadixApplication) {
+		"component common memory 100M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "100M"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "100M"
 		}},
-		{"job env memory exactly 20M produces no warning", func(ra *radixv1.RadixApplication) {
+		"job env memory exactly 20M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "20M"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "20M"
 		}},
-		{"job env memory 50M produces no warning", func(ra *radixv1.RadixApplication) {
+		"job env memory 50M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50M"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50M"
 		}},
-		{"job common memory exactly 20M produces no warning", func(ra *radixv1.RadixApplication) {
+		"job common memory exactly 20M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "20M"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "20M"
 		}},
-		{"job common memory 100M produces no warning", func(ra *radixv1.RadixApplication) {
+		"job common memory 100M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "100M"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "100M"
 		}},
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -937,63 +927,62 @@ func Test_MemoryAtOrAboveMinimum_NoWarning(t *testing.T) {
 }
 
 func Test_ValidRAComponentLimitRequest_NoError(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 	}{
-		{"resource memory correct format: 50M", func(ra *radixv1.RadixApplication) {
+		"resource memory correct format: 50M": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50M"
 		}},
-		{"resource limit correct format: 50T", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50T": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50T"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50T"
 		}},
-		{"resource limit correct format: 50G", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50G": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50G"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50G"
 		}},
-		{"resource limit correct format: 50Gi", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50Gi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50Gi"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50Gi"
 		}},
-		{"resource limit correct format: 50Mi", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50Mi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50Mi"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50Mi"
 		}},
-		{"resource limit correct format: 50Ki", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50Ki": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50Mi"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50Mi"
 		}},
-		{"common resource memory correct format: 50M", func(ra *radixv1.RadixApplication) {
+		"common resource memory correct format: 50M": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "50M"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "50M"
 		}},
-		{"common resource limit correct format: 50T", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50T": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "50T"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "50T"
 		}},
-		{"common resource limit correct format: 50G", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50G": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "50G"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "50G"
 		}},
-		{"common resource limit correct format: 50Gi", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50Gi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "50Gi"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "50Gi"
 		}},
-		{"common resource limit correct format: 50Mi", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50Mi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "50Mi"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "50Mi"
 		}},
-		{"memory limit at minimum threshold 20M produces no warning", func(ra *radixv1.RadixApplication) {
+		"memory limit at minimum threshold 20M produces no warning": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "20M"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "20M"
 		}},
 	}
 
 	client := test.CreateClient("./testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -1006,55 +995,54 @@ func Test_ValidRAComponentLimitRequest_NoError(t *testing.T) {
 }
 
 func Test_ValidRAJobLimitRequest_NoError(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 	}{
-		{"resource limit correct format: 50T", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50T": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50T"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50T"
 		}},
-		{"resource limit correct format: 50G", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50G": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50G"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50G"
 		}},
-		{"resource limit correct format: 50M", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50M": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50M"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50M"
 		}},
-		{"resource limit correct format: 50Gi", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50Gi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50Gi"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50Gi"
 		}},
-		{"resource limit correct format: 50Mi", func(ra *radixv1.RadixApplication) {
+		"resource limit correct format: 50Mi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50Mi"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50Mi"
 		}},
-		{"common resource limit correct format: 50T", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50T": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "50T"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "50T"
 		}},
-		{"common resource limit correct format: 50G", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50G": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "50G"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "50G"
 		}},
-		{"common resource limit correct format: 50M", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50M": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "50M"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "50M"
 		}},
-		{"common resource limit correct format: 50Gi", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50Gi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "50Gi"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "50Gi"
 		}},
-		{"common resource limit correct format: 50Mi", func(ra *radixv1.RadixApplication) {
+		"common resource limit correct format: 50Mi": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "50Mi"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "50Mi"
 		}},
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -1067,31 +1055,30 @@ func Test_ValidRAJobLimitRequest_NoError(t *testing.T) {
 }
 
 func Test_InvalidRAComponentLimitRequest_Error(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 	}{
-		{"resource limit incorrect format: 50MB", func(ra *radixv1.RadixApplication) {
+		"resource limit incorrect format: 50MB": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50MB"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50MB"
 		}},
-		{"resource limit incorrect format: 50K", func(ra *radixv1.RadixApplication) {
+		"resource limit incorrect format: 50K": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50K"
 			ra.Spec.Components[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50K"
 		}},
-		{"common resource limit incorrect format: 50MB", func(ra *radixv1.RadixApplication) {
+		"common resource limit incorrect format: 50MB": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "50MB"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "50MB"
 		}},
-		{"common resource limit incorrect format: 50K", func(ra *radixv1.RadixApplication) {
+		"common resource limit incorrect format: 50K": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Components[0].Resources.Limits["memory"] = "50K"
 			ra.Spec.Components[0].Resources.Requests["memory"] = "50K"
 		}},
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -1103,31 +1090,30 @@ func Test_InvalidRAComponentLimitRequest_Error(t *testing.T) {
 }
 
 func Test_InvalidRAJobLimitRequest_Error(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 	}{
-		{"resource limit incorrect format: 50MB", func(ra *radixv1.RadixApplication) {
+		"resource limit incorrect format: 50MB": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50MB"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50MB"
 		}},
-		{"resource limit incorrect format: 50K", func(ra *radixv1.RadixApplication) {
+		"resource limit incorrect format: 50K": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Limits["memory"] = "50K"
 			ra.Spec.Jobs[0].EnvironmentConfig[0].Resources.Requests["memory"] = "50K"
 		}},
-		{"common resource limit incorrect format: 50MB", func(ra *radixv1.RadixApplication) {
+		"common resource limit incorrect format: 50MB": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "50MB"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "50MB"
 		}},
-		{"common resource limit incorrect format: 50K", func(ra *radixv1.RadixApplication) {
+		"common resource limit incorrect format: 50K": {func(ra *radixv1.RadixApplication) {
 			ra.Spec.Jobs[0].Resources.Limits["memory"] = "50K"
 			ra.Spec.Jobs[0].Resources.Requests["memory"] = "50K"
 		}},
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -1139,14 +1125,12 @@ func Test_InvalidRAJobLimitRequest_Error(t *testing.T) {
 }
 
 func Test_PublicPort(t *testing.T) {
-	var testScenarios = []struct {
-		name      string
+	var testScenarios = map[string]struct {
 		updateRA  updateRAFunc
 		isValid   bool
 		isWarning bool
 	}{
-		{
-			name: "matching port name for public component, old public does not exist",
+		"matching port name for public component, old public does not exist": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].PublicPort = "http"
 				ra.Spec.Components[0].Ports[0].Name = "http"
@@ -1155,9 +1139,9 @@ func Test_PublicPort(t *testing.T) {
 			isValid:   true,
 			isWarning: false,
 		},
-		{
+		"matching port name for public component, old public exists (ignored)": {
 			// For backwards compatibility
-			name: "matching port name for public component, old public exists (ignored)",
+
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].PublicPort = "http"
 				ra.Spec.Components[0].Ports[0].Name = "http"
@@ -1166,8 +1150,7 @@ func Test_PublicPort(t *testing.T) {
 			isValid:   true,
 			isWarning: true,
 		},
-		{
-			name: "port name is irrelevant for non-public component if old public does not exist",
+		"port name is irrelevant for non-public component if old public does not exist": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].PublicPort = ""
 				ra.Spec.Components[0].Ports[0].Name = "test"
@@ -1180,9 +1163,9 @@ func Test_PublicPort(t *testing.T) {
 			isValid:   true,
 			isWarning: false,
 		},
-		{
+		"old public is used if it exists and new publicPort does not exist": {
 			// For backwards compatibility
-			name: "old public is used if it exists and new publicPort does not exist",
+
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].PublicPort = ""
 				ra.Spec.Components[0].Ports[0].Name = "test"
@@ -1191,8 +1174,7 @@ func Test_PublicPort(t *testing.T) {
 			isValid:   true,
 			isWarning: true,
 		},
-		{
-			name: "missing port name for public component, old public does not exist",
+		"missing port name for public component, old public does not exist": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].PublicPort = "http"
 				ra.Spec.Components[0].Ports[0].Name = "test"
@@ -1201,9 +1183,9 @@ func Test_PublicPort(t *testing.T) {
 			isValid:   false,
 			isWarning: false,
 		},
-		{
+		"missing port name for public component, old public exists (ignored)": {
 			// For backwards compatibility
-			name: "missing port name for public component, old public exists (ignored)",
+
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].PublicPort = "http"
 				ra.Spec.Components[0].Ports[0].Name = "test"
@@ -1212,8 +1194,7 @@ func Test_PublicPort(t *testing.T) {
 			isValid:   false,
 			isWarning: true,
 		},
-		{
-			name: "oauth2 require public port",
+		"oauth2 require public port": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].Ports = []radixv1.ComponentPort{{Name: "http", Port: 1000}}
 				ra.Spec.Components[0].PublicPort = ""
@@ -1221,8 +1202,7 @@ func Test_PublicPort(t *testing.T) {
 			isValid:   false,
 			isWarning: false,
 		},
-		{
-			name: "oauth2 require ports",
+		"oauth2 require ports": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].Ports = nil
 				ra.Spec.Components[0].PublicPort = ""
@@ -1233,8 +1213,8 @@ func Test_PublicPort(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -1256,46 +1236,40 @@ func Test_PublicPort(t *testing.T) {
 }
 
 func Test_Variables(t *testing.T) {
-	var testScenarios = []struct {
-		name       string
+	var testScenarios = map[string]struct {
 		updateRA   updateRAFunc
 		isValid    bool
 		isErrorNil bool
 	}{
-		{
-			name: "check that user defined variable with legal prefix succeeds",
+		"RADIX variable with legal prefix succeeds": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[1].Variables["RADIX"] = "any value"
 			},
 			isValid:    true,
 			isErrorNil: true,
 		},
-		{
-			name: "check that user defined variable with legal prefix succeeds",
+		"RADIXX_SOMETHING variable with legal prefix succeeds": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[1].Variables["RADIXX_SOMETHING"] = "any value"
 			},
 			isValid:    true,
 			isErrorNil: true,
 		},
-		{
-			name: "check that user defined variable with legal prefix succeeds",
+		"SOMETHING_RADIX_SOMETHING variable with legal prefix succeeds": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[1].Variables["SOMETHING_RADIX_SOMETHING"] = "any value"
 			},
 			isValid:    true,
 			isErrorNil: true,
 		},
-		{
-			name: "check that user defined variable with legal prefix succeeds",
+		"S_RADIXOPERATOR variable with legal prefix succeeds": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[1].Variables["S_RADIXOPERATOR"] = "any value"
 			},
 			isValid:    true,
 			isErrorNil: true,
 		},
-		{
-			name: "check that user defined variable with illegal prefix fails",
+		"check that user defined variable with illegal prefix fails": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[1].Variables["RADIX_SOMETHING"] = "any value"
 			},
@@ -1305,8 +1279,8 @@ func Test_Variables(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -1963,25 +1937,21 @@ func Test_ValidationOfSecretRefsAzureIdentity(t *testing.T) {
 }
 
 func Test_HorizontalScaling_Validation(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 		isErrors []error
 	}{
-		{
-			"horizontalScaling is not set",
+		"horizontalScaling is not set": {
 			func(ra *radixv1.RadixApplication) {},
 			nil,
 		},
-		{
-			"component HPA minReplicas and maxReplicas are not set",
+		"component HPA minReplicas and maxReplicas are not set": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().Build()
 			},
 			[]error{radixapplication.ErrMaxReplicasForHPANotSetOrZero},
 		},
-		{
-			"component HPA maxReplicas is not set and minReplicas is set",
+		"component HPA maxReplicas is not set and minReplicas is set": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(3).
@@ -1989,8 +1959,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrMinReplicasGreaterThanMaxReplicas},
 		},
-		{
-			"component HPA minReplicas is not set and maxReplicas is set",
+		"component HPA minReplicas is not set and maxReplicas is set": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(2).
@@ -1998,8 +1967,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"component HPA minReplicas is set to 0 but only CPU and Memory resoruces are set",
+		"component HPA minReplicas is set to 0 but only CPU and Memory resoruces are set": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(0).
@@ -2010,8 +1978,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidMinimumReplicasConfigurationWithMemoryAndCPUTriggers},
 		},
-		{
-			"component HPA minReplicas is set to 1 and only CPU and Memory resoruces are set",
+		"component HPA minReplicas is set to 1 and only CPU and Memory resoruces are set": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(1).
@@ -2022,8 +1989,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"component HPA minReplicas is greater than maxReplicas",
+		"component HPA minReplicas is greater than maxReplicas": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(3).
@@ -2032,8 +1998,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrMinReplicasGreaterThanMaxReplicas},
 		},
-		{
-			"component HPA maxReplicas is greater than minReplicas",
+		"component HPA maxReplicas is greater than minReplicas": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(3).
@@ -2042,8 +2007,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Valid CPU trigger should be successfull",
+		"Valid CPU trigger should be successfull": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2052,8 +2016,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Invalid CPU trigger should fail",
+		"Invalid CPU trigger should fail": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(2).
@@ -2063,8 +2026,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Valid Memory trigger should be successfull",
+		"Valid Memory trigger should be successfull": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2073,8 +2035,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Invalid Memory trigger should fail",
+		"Invalid Memory trigger should fail": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(2).
@@ -2084,8 +2045,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Valid CRON trigger should be successfull",
+		"Valid CRON trigger should be successfull": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2094,8 +2054,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Invalid CRON schedule must fail",
+		"Invalid CRON schedule must fail": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2104,8 +2063,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid CRON trigger should fail",
+		"Invalid CRON trigger should fail": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2114,8 +2072,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Valid AzureServiceBus trigger should be successful with clientId",
+		"Valid AzureServiceBus trigger should be successful with clientId": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2124,8 +2081,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Valid AzureServiceBus trigger should be fail without connection string and clientId",
+		"Valid AzureServiceBus trigger should be fail without connection string and clientId": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2134,8 +2090,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Valid AzureServiceBus trigger should be successful with connection string",
+		"Valid AzureServiceBus trigger should be successful with connection string": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2144,8 +2099,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Invalid AzureServiceBus trigger should fail",
+		"Invalid AzureServiceBus trigger should fail": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2154,8 +2108,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Valid AzureEventHub trigger should be successful with clientId",
+		"Valid AzureEventHub trigger should be successful with clientId": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2169,8 +2122,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Valid AzureEventHub trigger should be successful with clientId and attrs from env-vars",
+		"Valid AzureEventHub trigger should be successful with clientId and attrs from env-vars": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2184,8 +2136,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Valid AzureEventHub trigger should be successful with no clientId",
+		"Valid AzureEventHub trigger should be successful with no clientId": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2198,8 +2149,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Invalid AzureEventHub trigger with no properties",
+		"Invalid AzureEventHub trigger with no properties": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{}).
@@ -2207,8 +2157,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with no clientId and no event hub connection string",
+		"Invalid AzureEventHub trigger with no clientId and no event hub connection string": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2219,8 +2168,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with no clientId and no event storage connection string",
+		"Invalid AzureEventHub trigger with no clientId and no event storage connection string": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2231,8 +2179,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with no clientId and no container name for blobMetadata checkpoint strategy",
+		"Invalid AzureEventHub trigger with no clientId and no container name for blobMetadata checkpoint strategy": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2244,8 +2191,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with clientId and no container name for blobMetadata checkpoint strategy",
+		"Invalid AzureEventHub trigger with clientId and no container name for blobMetadata checkpoint strategy": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2258,8 +2204,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with clientId and no storage account",
+		"Invalid AzureEventHub trigger with clientId and no storage account": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2271,8 +2216,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with clientId and invalid strategy",
+		"Invalid AzureEventHub trigger with clientId and invalid strategy": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2286,8 +2230,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with clientId and no event hub name",
+		"Invalid AzureEventHub trigger with clientId and no event hub name": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2299,8 +2242,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with clientId and no event hub namespace",
+		"Invalid AzureEventHub trigger with clientId and no event hub namespace": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2312,8 +2254,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"Invalid AzureEventHub trigger with clientId and invalid strategy",
+		"Invalid AzureEventHub trigger with clientId and invalid strategy (duplicate case)": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().WithMaxReplicas(4).
 					WithAzureEventHubTrigger("", &radixv1.RadixHorizontalScalingAzureEventHubTrigger{
@@ -2327,8 +2268,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidTriggerDefinition},
 		},
-		{
-			"component HPA custom resource scaling for HPA is valid",
+		"component HPA custom resource scaling for HPA is valid": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(2).
@@ -2343,8 +2283,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"environment HPA minReplicas is not set and maxReplicas is set",
+		"environment HPA minReplicas is not set and maxReplicas is set": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(4).
@@ -2352,8 +2291,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"invalid environment HPA is not valid",
+		"invalid environment HPA is not valid": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMaxReplicas(0).
@@ -2361,8 +2299,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrMinReplicasGreaterThanMaxReplicas},
 		},
-		{
-			"Component with Trigger config and Resource config should fail",
+		"Component with Trigger config and Resource config should fail": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = &radixv1.RadixHorizontalScaling{
 					MinReplicas: new(int32(2)),
@@ -2379,8 +2316,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrCombiningTriggersWithResourcesIsIllegal},
 		},
-		{
-			"Component with 0 replicas is correct when combined with atleast 1 non-resource trigger",
+		"Component with 0 replicas is correct when combined with atleast 1 non-resource trigger": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(0).
@@ -2393,8 +2329,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Component with 0 replicas is invalid with only resource triggers",
+		"Component with 0 replicas is invalid with only resource triggers": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(0).
@@ -2405,8 +2340,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrInvalidMinimumReplicasConfigurationWithMemoryAndCPUTriggers},
 		},
-		{
-			"Component with multiple definitions in same trigger must fail",
+		"Component with multiple definitions in same trigger must fail": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(1).
@@ -2416,8 +2350,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			[]error{radixapplication.ErrMoreThanOneDefinitionInTrigger},
 		},
-		{
-			"Component with multiple definitions of same type is allowed",
+		"Component with multiple definitions of same type is allowed": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(1).
@@ -2428,8 +2361,7 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 			},
 			nil,
 		},
-		{
-			"Component must have unique name",
+		"Component must have unique name": {
 			func(ra *radixv1.RadixApplication) {
 				ra.Spec.Components[0].EnvironmentConfig[0].HorizontalScaling = utils.NewHorizontalScalingBuilder().
 					WithMinReplicas(1).
@@ -2443,8 +2375,8 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -2465,13 +2397,11 @@ func Test_HorizontalScaling_Validation(t *testing.T) {
 }
 
 func Test_EgressConfig(t *testing.T) {
-	var testScenarios = []struct {
-		name     string
+	var testScenarios = map[string]struct {
 		updateRA updateRAFunc
 		isValid  bool
 	}{
-		{
-			name: "egress rule must have valid destination masks",
+		"egress rule must have valid destination masks": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"notanIPmask"},
@@ -2480,8 +2410,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must use IPv4 in destination CIDR, zero ports",
+		"egress rule must use IPv4 in destination CIDR, zero ports": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"2001:0DB8:0000:000b::/64"},
@@ -2490,8 +2419,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must use IPv4 in destination CIDR",
+		"egress rule must use IPv4 in destination CIDR": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"2001:0DB8:0000:000b::/64"},
@@ -2503,8 +2431,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must have postfix in IPv4 CIDR",
+		"egress rule must have postfix in IPv4 CIDR": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"10.0.0.1"},
@@ -2513,8 +2440,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must have valid ports",
+		"egress rule port must be greater than zero": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"10.0.0.1"},
@@ -2526,8 +2452,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must have valid ports",
+		"egress rule port must not exceed 65535": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"10.0.0.1"},
@@ -2539,8 +2464,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must contain destination",
+		"egress rule must contain destination": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: nil,
@@ -2552,8 +2476,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must have valid port protocol",
+		"egress rule must use a supported port protocol": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"10.0.0.1/32"},
@@ -2565,8 +2488,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "egress rule must have valid port protocol",
+		"egress rule must reject an unknown port protocol": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"10.0.0.1/32"},
@@ -2578,8 +2500,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "can not exceed max nr of egress rules",
+		"can not exceed max nr of egress rules": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{}
 				for i := 0; i <= 1000; i++ {
@@ -2591,8 +2512,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: false,
 		},
-		{
-			name: "sample egress rule with valid destination, zero ports",
+		"sample egress rule with valid destination, zero ports": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"10.0.0.0/8"},
@@ -2601,8 +2521,7 @@ func Test_EgressConfig(t *testing.T) {
 			},
 			isValid: true,
 		},
-		{
-			name: "sample egress rule with valid destinations",
+		"sample egress rule with valid destinations": {
 			updateRA: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Environments[0].Egress.Rules = []radixv1.EgressRule{{
 					Destinations: []radixv1.EgressDestination{"10.0.0.0/8", "192.10.10.10/32"},
@@ -2623,8 +2542,8 @@ func Test_EgressConfig(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(validRA)
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
@@ -2643,107 +2562,106 @@ func Test_EgressConfig(t *testing.T) {
 
 func Test_validateNotificationsRA(t *testing.T) {
 	invalidUrl := string([]byte{1, 2, 3, 0x7f, 0})
-	var testScenarios = []struct {
-		name          string
+	var testScenarios = map[string]struct {
 		expectedError error
 		updateRa      updateRAFunc
 	}{
-		{name: "No notification", expectedError: nil,
+		"No notification": {expectedError: nil,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = nil
 			},
 		},
-		{name: "valid webhook with http", expectedError: nil,
+		"valid webhook with http": {expectedError: nil,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("http://api:8090/abc")}
 			},
 		},
-		{name: "valid webhook with https", expectedError: nil,
+		"valid webhook with https": {expectedError: nil,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("https://api:8090/abc")}
 			},
 		},
-		{name: "valid webhook in environment", expectedError: nil,
+		"valid webhook in environment": {expectedError: nil,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("http://api:8090/abc")}
 			},
 		},
-		{name: "valid webhook to job component", expectedError: nil,
+		"valid webhook to job component": {expectedError: nil,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("http://job3:8099/abc")}
 			},
 		},
-		{name: "valid webhook to job component in environment", expectedError: nil,
+		"valid webhook to job component in environment": {expectedError: nil,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("http://job3:8099/abc")}
 			},
 		},
-		{name: "Invalid webhook URL", expectedError: radixapplication.ErrInvalidWebhookUrl,
+		"Invalid webhook URL": {expectedError: radixapplication.ErrInvalidWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: &invalidUrl}
 			},
 		},
-		{name: "Invalid webhook URL in environment", expectedError: radixapplication.ErrInvalidWebhookUrl,
+		"Invalid webhook URL in environment": {expectedError: radixapplication.ErrInvalidWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: &invalidUrl}
 			},
 		},
-		{name: "Not allowed scheme ftp", expectedError: radixapplication.ErrNotAllowedSchemeInWebhookUrl,
+		"Not allowed scheme ftp": {expectedError: radixapplication.ErrNotAllowedSchemeInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("ftp://api:8090")}
 			},
 		},
-		{name: "Not allowed scheme ftp in environment", expectedError: radixapplication.ErrNotAllowedSchemeInWebhookUrl,
+		"Not allowed scheme ftp in environment": {expectedError: radixapplication.ErrNotAllowedSchemeInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("ftp://api:8090")}
 			},
 		},
-		{name: "missing port in the webhook", expectedError: radixapplication.ErrMissingPortInWebhookUrl,
+		"missing port in the webhook": {expectedError: radixapplication.ErrMissingPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("http://api/abc")}
 			},
 		},
-		{name: "missing port in the webhook in environment", expectedError: radixapplication.ErrMissingPortInWebhookUrl,
+		"missing port in the webhook in environment": {expectedError: radixapplication.ErrMissingPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("http://api/abc")}
 			},
 		},
-		{name: "webhook can only reference to an application component or job", expectedError: radixapplication.ErrOnlyAppComponentAllowedInWebhookUrl,
+		"webhook can only reference to an application component or job": {expectedError: radixapplication.ErrOnlyAppComponentAllowedInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("http://notexistingcomponent:8090/abc")}
 			},
 		},
-		{name: "webhook can only reference to an application component or job in environment", expectedError: radixapplication.ErrOnlyAppComponentAllowedInWebhookUrl,
+		"webhook can only reference to an application component or job in environment": {expectedError: radixapplication.ErrOnlyAppComponentAllowedInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("http://notexistingcomponent:8090/abc")}
 			},
 		},
-		{name: "webhook port does not exist in an application component", expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
+		"webhook port does not exist in an application component": {expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("http://api:8077")}
 			},
 		},
-		{name: "webhook port does not exist in an application component in environment", expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
+		"webhook port does not exist in an application component in environment": {expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("http://api:8077")}
 			},
 		},
-		{name: "webhook port does not exist in an application job component", expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
+		"webhook port does not exist in an application job component": {expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("http://job3:8077")}
 			},
 		},
-		{name: "webhook port does not exist in an application job component in environment", expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
+		"webhook port does not exist in an application job component in environment": {expectedError: radixapplication.ErrInvalidPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("http://job3:8077")}
 			},
 		},
-		{name: "not allowed to use in the webhook a public port of an application component", expectedError: radixapplication.ErrInvalidUseOfPublicPortInWebhookUrl,
+		"not allowed to use in the webhook a public port of an application component": {expectedError: radixapplication.ErrInvalidUseOfPublicPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].Notifications = &radixv1.Notifications{Webhook: new("http://app:8080")}
 			},
 		},
-		{name: "not allowed to use in the webhook a public port of an application component in environment", expectedError: radixapplication.ErrInvalidUseOfPublicPortInWebhookUrl,
+		"not allowed to use in the webhook a public port of an application component in environment": {expectedError: radixapplication.ErrInvalidUseOfPublicPortInWebhookUrl,
 			updateRa: func(ra *radixv1.RadixApplication) {
 				ra.Spec.Jobs[0].EnvironmentConfig[0].Notifications = &radixv1.Notifications{Webhook: new("http://app:8080")}
 			},
@@ -2751,8 +2669,8 @@ func Test_validateNotificationsRA(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			ra := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRa(ra)
 
@@ -2793,56 +2711,47 @@ func Test_ValidateApplicationCanBeAppliedWithCertificateAutomation(t *testing.T)
 		}
 	}
 
-	var testScenarios = []struct {
-		name                  string
+	var testScenarios = map[string]struct {
 		certificateAutomation config.CertificateAutomationConfig
 		updateRA              updateRAFunc
 		expectedError         error
 	}{
-		{
-			name:                  "no external alias, no error even without configured issuers",
+		"no external alias, no error even without configured issuers": {
 			certificateAutomation: config.CertificateAutomationConfig{},
 			updateRA:              func(ra *radixv1.RadixApplication) {},
 			expectedError:         nil,
 		},
-		{
-			name:                  "no issuers configured for the cluster",
+		"no issuers configured for the cluster": {
 			certificateAutomation: config.CertificateAutomationConfig{},
 			updateRA:              externalAlias(true, &radixv1.CertificateAutomation{Issuer: "digicert"}),
 			expectedError:         radixapplication.ErrMissingConfiguredCertificateAutomationIssuers,
 		},
-		{
-			name:                  "no issuers configured for the cluster, automation disabled",
+		"no issuers configured for the cluster, automation disabled": {
 			certificateAutomation: config.CertificateAutomationConfig{},
 			updateRA:              externalAlias(false, nil),
 			expectedError:         nil,
 		},
-		{
-			name:                  "automation disabled, issuer not required",
+		"automation disabled, issuer not required": {
 			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
 			updateRA:              externalAlias(false, nil),
 			expectedError:         nil,
 		},
-		{
-			name:                  "automation enabled with an explicit valid issuer",
+		"automation enabled with an explicit valid issuer": {
 			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
 			updateRA:              externalAlias(true, &radixv1.CertificateAutomation{Issuer: "letsencrypt"}),
 			expectedError:         nil,
 		},
-		{
-			name:                  "automation enabled, no issuer specified, falls back to default issuer",
+		"automation enabled, no issuer specified, falls back to default issuer": {
 			certificateAutomation: config.CertificateAutomationConfig{DefaultIssuer: "digicert", Issuers: validIssuers},
 			updateRA:              externalAlias(true, nil),
 			expectedError:         nil,
 		},
-		{
-			name:                  "automation enabled, no issuer specified and no default issuer configured",
+		"automation enabled, no issuer specified and no default issuer configured": {
 			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
 			updateRA:              externalAlias(true, nil),
 			expectedError:         radixapplication.ErrMissingCertificateAutomationIssuer,
 		},
-		{
-			name:                  "automation enabled with an unknown issuer",
+		"automation enabled with an unknown issuer": {
 			certificateAutomation: config.CertificateAutomationConfig{Issuers: validIssuers},
 			updateRA:              externalAlias(true, &radixv1.CertificateAutomation{Issuer: "unknown-issuer"}),
 			expectedError:         radixapplication.ErrInvalidCertificateAutomationIssuer,
@@ -2850,8 +2759,8 @@ func Test_ValidateApplicationCanBeAppliedWithCertificateAutomation(t *testing.T)
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			ra := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			testcase.updateRA(ra)
 
@@ -2883,55 +2792,46 @@ func Test_ValidateApplicationCanBeAppliedWithDNSAliases(t *testing.T) {
 		alias2            = "alias2"
 		dnsZone           = "dev.radix.equinor.com"
 	)
-	var testScenarios = []struct {
-		name                    string
+	var testScenarios = map[string]struct {
 		applicationBuilder      utils.ApplicationBuilder
 		expectedValidationError error
 	}{
-		{
-			name:                    "No dns aliases",
+		"No dns aliases": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("testapp"),
 			expectedValidationError: nil,
 		},
-		{
-			name:                    "Added dns aliases",
+		"Added dns aliases": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("testapp").WithDNSAlias(radixv1.DNSAlias{Alias: alias1, Environment: raEnv, Component: raComponentName}),
 			expectedValidationError: nil,
 		},
-		{
-			name:                    "Existing dns aliases for the app",
+		"Existing dns aliases for the app": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("testapp").WithDNSAlias(radixv1.DNSAlias{Alias: alias1, Environment: raEnv, Component: raComponentName}),
 			expectedValidationError: nil,
 		},
-		{
-			name:                    "Existing dns aliases for the app and another app",
+		"Existing dns aliases for the app and another app": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("testapp").WithDNSAlias(radixv1.DNSAlias{Alias: alias1, Environment: raEnv, Component: raComponentName}),
 			expectedValidationError: nil,
 		},
-		{
-			name:                    "Same alias exists in dns alias for another app",
+		"Same alias exists in dns alias for another app": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("testapp").WithDNSAlias(radixv1.DNSAlias{Alias: alias2, Environment: raEnv, Component: raComponentName}),
 			expectedValidationError: radixapplication.ErrDNSAliasAlreadyUsedByAnotherApplication,
 		},
-		{
-			name:                    "Reserved alias api for another app",
+		"Reserved alias api for another app": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("testapp").WithDNSAlias(radixv1.DNSAlias{Alias: "console", Environment: raEnv, Component: raComponentName}),
 			expectedValidationError: radixapplication.ErrDNSAliasReservedForRadixPlatformApplication,
 		},
-		{
-			name:                    "Reserved alias api for another service",
+		"Reserved alias api for another service": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("testapp").WithDNSAlias(radixv1.DNSAlias{Alias: "grafana", Environment: raEnv, Component: raComponentName}),
 			expectedValidationError: radixapplication.ErrDNSAliasReservedForRadixPlatformService,
 		},
-		{
-			name:                    "Reserved alias console for this app",
+		"Reserved alias console for this app": {
 			applicationBuilder:      utils.ARadixApplication().WithAppName("radix-web-console").WithDNSAlias(radixv1.DNSAlias{Alias: "console", Environment: raEnv, Component: raComponentName}),
 			expectedValidationError: nil,
 		},
 	}
 
-	for _, ts := range testScenarios {
-		t.Run(ts.name, func(t *testing.T) {
+	for name, ts := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			client := test.CreateClient(
 				"testdata/radixregistration.yaml",
 				"testdata/radixregistration.radix-web-console.yaml",
@@ -2960,19 +2860,16 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 	// Expected namespace names: "testapp-dev" and "testapp-prod"
 	validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 
-	tests := []struct {
-		name        string
+	tests := map[string]struct {
 		namespaces  []client.Object
 		expectError bool
 		errorIs     error
 	}{
-		{
-			name:        "no existing namespaces",
+		"no existing namespaces": {
 			namespaces:  nil,
 			expectError: false,
 		},
-		{
-			name: "namespace exists with correct radix-app label",
+		"namespace exists with correct radix-app label": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name:   "testapp-dev",
@@ -2981,8 +2878,7 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "all environment namespaces with correct label",
+		"all environment namespaces with correct label": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name:   "testapp-dev",
@@ -2995,8 +2891,7 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "namespace exists without radix-app label",
+		"namespace exists without radix-app label": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name: "testapp-dev",
@@ -3005,8 +2900,7 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 			expectError: true,
 			errorIs:     radixapplication.ErrEnvironmentNameIsNotAvailable,
 		},
-		{
-			name: "namespace exists with empty labels",
+		"namespace exists with empty labels": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name:   "testapp-dev",
@@ -3016,8 +2910,7 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 			expectError: true,
 			errorIs:     radixapplication.ErrEnvironmentNameIsNotAvailable,
 		},
-		{
-			name: "namespace exists with different radix-app label",
+		"namespace exists with different radix-app label": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name:   "testapp-dev",
@@ -3027,8 +2920,7 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 			expectError: true,
 			errorIs:     radixapplication.ErrEnvironmentNameIsNotAvailable,
 		},
-		{
-			name: "one namespace correct, one with wrong label",
+		"one namespace correct, one with wrong label": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name:   "testapp-dev",
@@ -3042,8 +2934,7 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 			expectError: true,
 			errorIs:     radixapplication.ErrEnvironmentNameIsNotAvailable,
 		},
-		{
-			name: "unrelated namespace does not affect validation",
+		"unrelated namespace does not affect validation": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name:   "otherapp-dev",
@@ -3052,8 +2943,7 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "namespace exists with other labels but not radix-app",
+		"namespace exists with other labels but not radix-app": {
 			namespaces: []client.Object{
 				&corev1.Namespace{
 					Name:   "testapp-dev",
@@ -3065,8 +2955,8 @@ func Test_NamespaceUsableValidator(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			c := test.CreateClient("testdata/radixregistration.yaml")
 			for _, ns := range tt.namespaces {
 				require.NoError(t, c.Create(context.Background(), ns))
@@ -3094,60 +2984,50 @@ func Test_EnvironmentNameNotReservedValidator(t *testing.T) {
 			Spec:   radixv1.RadixEnvironmentSpec{AppName: appName, EnvName: envName},
 		}
 	}
-	tests := []struct {
-		name          string
+	tests := map[string]struct {
 		registrations []string
 		environments  []string
 		existing      []client.Object
 		expectError   bool
 	}{
-		{
-			name:          "no other registered applications",
+		"no other registered applications": {
 			registrations: nil,
 			environments:  []string{"dev-prod"},
 		},
-		{
-			name:          "environment under namespace prefix of longer registered app fails",
+		"environment under namespace prefix of longer registered app fails": {
 			registrations: []string{"testapp-dev"},
 			environments:  []string{"dev-prod"},
 			expectError:   true,
 		},
-		{
-			name:          "environment reserving app namespace of longer registered app fails",
+		"environment reserving app namespace of longer registered app fails": {
 			registrations: []string{"testapp-dev"},
 			environments:  []string{"dev-app"},
 			expectError:   true,
 		},
-		{
-			name:          "environment equal to suffix of longer registered app is allowed",
+		"environment equal to suffix of longer registered app is allowed": {
 			registrations: []string{"testapp-dev"},
 			environments:  []string{"dev"},
 		},
-		{
-			name:          "environment not under prefix of longer registered app is allowed",
+		"environment not under prefix of longer registered app is allowed": {
 			registrations: []string{"testapp-dev"},
 			environments:  []string{"prod", "development"},
 		},
-		{
-			name:          "shorter registered app does not reserve namespaces of this app",
+		"shorter registered app does not reserve namespaces of this app": {
 			registrations: []string{"test"},
 			environments:  []string{"dev", "prod"},
 		},
-		{
-			name:          "existing environment owned by this app is allowed after longer app is registered",
+		"existing environment owned by this app is allowed after longer app is registered": {
 			registrations: []string{"testapp-dev"},
 			environments:  []string{"dev-prod"},
 			existing:      []client.Object{existingEnvironment("testapp", "dev-prod")},
 		},
-		{
-			name:          "new environment is rejected even if another environment of this app is exempt",
+		"new environment is rejected even if another environment of this app is exempt": {
 			registrations: []string{"testapp-dev"},
 			environments:  []string{"dev-prod", "dev-test"},
 			existing:      []client.Object{existingEnvironment("testapp", "dev-prod")},
 			expectError:   true,
 		},
-		{
-			name:          "existing environment owned by the longer app is still rejected",
+		"existing environment owned by the longer app is still rejected": {
 			registrations: []string{"testapp-dev"},
 			environments:  []string{"dev-prod"},
 			existing:      []client.Object{existingEnvironment("testapp-dev", "prod")},
@@ -3155,8 +3035,8 @@ func Test_EnvironmentNameNotReservedValidator(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			c := test.CreateClient("testdata/radixregistration.yaml")
 			for _, name := range tt.registrations {
 				rr := test.Load[*radixv1.RadixRegistration]("testdata/radixregistration.yaml")
@@ -3182,86 +3062,71 @@ func Test_EnvironmentNameNotReservedValidator(t *testing.T) {
 }
 
 func Test_CronScheduleValidator(t *testing.T) {
-	var testScenarios = []struct {
-		name        string
+	var testScenarios = map[string]struct {
 		schedule    []string
 		expectError bool
 		errorIs     error
 	}{
-		{
-			name:        "nil schedule is invalid when cron is set",
+		"nil schedule is invalid when cron is set": {
 			schedule:    nil,
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleEmpty,
 		},
-		{
-			name:        "empty schedule is invalid when cron is set",
+		"empty schedule is invalid when cron is set": {
 			schedule:    []string{},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleEmpty,
 		},
-		{
-			name:        "valid standard cron expression",
+		"valid standard cron expression": {
 			schedule:    []string{"* * * * *"},
 			expectError: false,
 		},
-		{
-			name:        "valid step cron expression",
+		"valid step cron expression": {
 			schedule:    []string{"*/1 * * * *"},
 			expectError: false,
 		},
-		{
-			name:        "valid day-of-week cron expression",
+		"valid day-of-week cron expression": {
 			schedule:    []string{"* * * * 1"},
 			expectError: false,
 		},
-		{
-			name:        "valid descriptor @daily",
+		"valid descriptor @daily": {
 			schedule:    []string{"@daily"},
 			expectError: false,
 		},
-		{
-			name:        "valid descriptor @every",
+		"valid descriptor @every": {
 			schedule:    []string{"@every 1h30m"},
 			expectError: false,
 		},
-		{
-			name:        "multiple valid schedules",
+		"multiple valid schedules": {
 			schedule:    []string{"* * * * 1", "*/1 * * * *", "@daily"},
 			expectError: false,
 		},
-		{
-			name:        "too few fields is invalid",
+		"too few fields is invalid": {
 			schedule:    []string{"* * 1"},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleInvalid,
 		},
-		{
-			name:        "too many fields is invalid",
+		"too many fields is invalid": {
 			schedule:    []string{"* * * * * *"},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleInvalid,
 		},
-		{
-			name:        "out of range value is invalid",
+		"out of range value is invalid": {
 			schedule:    []string{"99 * * * *"},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleInvalid,
 		},
-		{
-			name:        "non-cron text is invalid",
+		"non-cron text is invalid": {
 			schedule:    []string{"not-a-cron"},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleInvalid,
 		},
-		{
-			name:        "unknown descriptor is invalid",
+		"unknown descriptor is invalid": {
 			schedule:    []string{"@hourlyy"},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleInvalid,
 		},
-		{
-			name:        "one invalid schedule among valid ones fails",
+		"one invalid schedule among valid ones fails": {
 			schedule:    []string{"* * * * *", "* * 1", "@daily"},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleInvalid,
@@ -3269,8 +3134,8 @@ func Test_CronScheduleValidator(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			validRA.Spec.Jobs = append(validRA.Spec.Jobs, utils.AnApplicationJobComponent().
 				WithName("cronjob").
@@ -3291,33 +3156,28 @@ func Test_CronScheduleValidator(t *testing.T) {
 }
 
 func Test_CronScheduleValidator_EnvironmentConfig(t *testing.T) {
-	var testScenarios = []struct {
-		name        string
+	var testScenarios = map[string]struct {
 		schedule    []string
 		timeZone    string
 		expectError bool
 		errorIs     error
 	}{
-		{
-			name:        "valid env-level cron passes",
+		"valid env-level cron passes": {
 			schedule:    []string{"* * * * *"},
 			timeZone:    "Europe/Oslo",
 			expectError: false,
 		},
-		{
-			name:        "empty env-level schedule is invalid",
+		"empty env-level schedule is invalid": {
 			schedule:    []string{},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleEmpty,
 		},
-		{
-			name:        "invalid env-level schedule is rejected",
+		"invalid env-level schedule is rejected": {
 			schedule:    []string{"99 * * * *"},
 			expectError: true,
 			errorIs:     radixapplication.ErrCronScheduleInvalid,
 		},
-		{
-			name:        "invalid env-level time zone is rejected",
+		"invalid env-level time zone is rejected": {
 			schedule:    []string{"* * * * *"},
 			timeZone:    "Not/AZone",
 			expectError: true,
@@ -3326,8 +3186,8 @@ func Test_CronScheduleValidator_EnvironmentConfig(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			validRA.Spec.Jobs = append(validRA.Spec.Jobs, utils.AnApplicationJobComponent().
 				WithName("cronjob").
@@ -3350,46 +3210,39 @@ func Test_CronScheduleValidator_EnvironmentConfig(t *testing.T) {
 }
 
 func Test_CronTimeZoneValidator(t *testing.T) {
-	var testScenarios = []struct {
-		name        string
+	var testScenarios = map[string]struct {
 		timeZone    string
 		expectError bool
 	}{
-		{
-			name:        "empty time zone is valid (defaults to UTC)",
+		"empty time zone is valid (defaults to UTC)": {
 			timeZone:    "",
 			expectError: false,
 		},
-		{
-			name:        "UTC is valid",
+		"UTC is valid": {
 			timeZone:    "UTC",
 			expectError: false,
 		},
-		{
-			name:        "named time zone is valid",
+		"named time zone is valid": {
 			timeZone:    "Europe/Oslo",
 			expectError: false,
 		},
-		{
-			name:        "another named time zone is valid",
+		"another named time zone is valid": {
 			timeZone:    "America/New_York",
 			expectError: false,
 		},
-		{
-			name:        "unknown time zone is invalid",
+		"unknown time zone is invalid": {
 			timeZone:    "Not/AZone",
 			expectError: true,
 		},
-		{
-			name:        "garbage value is invalid",
+		"garbage value is invalid": {
 			timeZone:    "not-a-timezone",
 			expectError: true,
 		},
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			validRA.Spec.Jobs = append(validRA.Spec.Jobs, utils.AnApplicationJobComponent().
 				WithName("cronjob").
@@ -3410,46 +3263,39 @@ func Test_CronTimeZoneValidator(t *testing.T) {
 }
 
 func Test_CronConcurrencyValidator(t *testing.T) {
-	var testScenarios = []struct {
-		name        string
+	var testScenarios = map[string]struct {
 		concurrency string
 		expectError bool
 	}{
-		{
-			name:        "Allow is valid",
+		"Allow is valid": {
 			concurrency: "Allow",
 			expectError: false,
 		},
-		{
-			name:        "Forbid is valid",
+		"Forbid is valid": {
 			concurrency: "Forbid",
 			expectError: false,
 		},
-		{
-			name:        "Replace is valid",
+		"Replace is valid": {
 			concurrency: "Replace",
 			expectError: false,
 		},
-		{
-			name:        "empty concurrency is invalid",
+		"empty concurrency is invalid": {
 			concurrency: "",
 			expectError: true,
 		},
-		{
-			name:        "unknown value is invalid",
+		"unknown value is invalid": {
 			concurrency: "Skip",
 			expectError: true,
 		},
-		{
-			name:        "wrong case is invalid",
+		"wrong case is invalid": {
 			concurrency: "allow",
 			expectError: true,
 		},
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			validRA.Spec.Jobs = append(validRA.Spec.Jobs, utils.AnApplicationJobComponent().
 				WithName("cronjob").
@@ -3474,13 +3320,11 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 		return &radixv1.CronSchedule{Schedules: []string{"* * * * *"}, Concurrency: "Allow"}
 	}
 
-	var testScenarios = []struct {
-		name        string
+	var testScenarios = map[string]struct {
 		buildJob    func() utils.RadixApplicationJobComponentBuilder
 		expectError bool
 	}{
-		{
-			name: "schedulerPort only is valid",
+		"schedulerPort only is valid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("schedjob").
@@ -3488,8 +3332,7 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "job-level cron only is valid",
+		"job-level cron only is valid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("cronjob").
@@ -3497,8 +3340,7 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "env-level cron for all environments is valid",
+		"env-level cron for all environments is valid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("envcronjob").
@@ -3509,8 +3351,7 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "env-level cron for only some environments is invalid",
+		"env-level cron for only some environments is invalid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("partialcronjob").
@@ -3520,8 +3361,7 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: true,
 		},
-		{
-			name: "env-level cron only, disabled in other environments is valid",
+		"env-level cron only, disabled in other environments is valid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("scopedcronjob").
@@ -3532,8 +3372,7 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "job disabled everywhere but one env with cron is valid",
+		"job disabled everywhere but one env with cron is valid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("disabledjob").
@@ -3545,8 +3384,7 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "both schedulerPort and cron is valid",
+		"both schedulerPort and cron is valid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("bothjob").
@@ -3555,16 +3393,14 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: false,
 		},
-		{
-			name: "neither schedulerPort nor cron is invalid",
+		"neither schedulerPort nor cron is invalid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("nojob")
 			},
 			expectError: true,
 		},
-		{
-			name: "job disabled everywhere without schedulerPort or cron is invalid",
+		"job disabled everywhere without schedulerPort or cron is invalid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("disablednojob").
@@ -3572,8 +3408,7 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 			},
 			expectError: true,
 		},
-		{
-			name: "no schedulerPort and env config without cron is invalid",
+		"no schedulerPort and env config without cron is invalid": {
 			buildJob: func() utils.RadixApplicationJobComponentBuilder {
 				return utils.AnApplicationJobComponent().
 					WithName("noconfigjob").
@@ -3585,8 +3420,8 @@ func Test_JobSchedulerConfigValidator(t *testing.T) {
 	}
 
 	client := test.CreateClient("testdata/radixregistration.yaml")
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			validRA := test.Load[*radixv1.RadixApplication]("./testdata/radixconfig.yaml")
 			validRA.Spec.Jobs = append(validRA.Spec.Jobs, testcase.buildJob().BuildJobComponent())
 			validator := radixapplication.CreateOnlineValidator(client, cfg)
