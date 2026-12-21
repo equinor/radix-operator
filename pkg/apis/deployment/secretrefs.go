@@ -19,6 +19,7 @@ func (deploy *Deployment) createSecretRefs(ctx context.Context, namespace string
 	radixDeployComponentName := radixDeployComponent.GetName()
 	radixDeploymentName := deploy.radixDeployment.GetName()
 	var secretNames []string
+	// TODO: Refactor to createOrUpdate
 	for _, radixAzureKeyVault := range radixDeployComponent.GetSecretRefs().AzureKeyVaults {
 		credsSecret, err := deploy.getAzureKeyVaultCredsSecret(ctx, namespace, appName, radixDeployComponentName, radixAzureKeyVault)
 		if err != nil {

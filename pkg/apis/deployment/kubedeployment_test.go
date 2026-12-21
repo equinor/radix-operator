@@ -185,6 +185,90 @@ func TestComponentWithCustomHealthChecks(t *testing.T) {
 	assert.Equal(t, int32(8000), c.ReadinessProbe.TCPSocket.Port.IntVal)
 }
 
+func TestDeploymentProbesTargetComponentContainerWhenSidecarIsFirst(t *testing.T) {
+	sidecarProbe := &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(9999)},
+		},
+	}
+	sidecar := corev1.Container{
+		Name:           "sidecar",
+		Image:          "sidecar:v1",
+		ReadinessProbe: sidecarProbe,
+		LivenessProbe:  sidecarProbe,
+		StartupProbe:   sidecarProbe,
+	}
+
+	scenarios := map[string]struct {
+		rdFile                 string
+		ports                  []v1.ComponentPort
+		customHealthChecks     bool
+		expectedReadinessPort  int32
+		expectedReadinessDelay int32
+	}{
+		"custom health checks": {
+			rdFile:                 "testdata/rd-healthchecks.yaml",
+			customHealthChecks:     true,
+			expectedReadinessPort:  5000,
+			expectedReadinessDelay: 10,
+		},
+		"default readiness probe": {
+			rdFile:                 "testdata/rd-base.yaml",
+			ports:                  []v1.ComponentPort{{Name: "http", Port: 8000}},
+			customHealthChecks:     false,
+			expectedReadinessPort:  8000,
+			expectedReadinessDelay: testConfig.Operator.ReadinessProbeInitialDelaySeconds,
+		},
+	}
+
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment](sc.rdFile)
+			if sc.ports != nil {
+				rd.Spec.Components[0].Ports = sc.ports
+			}
+
+			cfg := testConfig
+			cfg.Runtime.ComponentTemplate = config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							sidecar,
+							{Name: config.WorkloadContainerName},
+						},
+					},
+				},
+			}
+
+			env.syncWithConfig(t, rr, rd, cfg)
+
+			depl := env.getDeployment(t, rd.Namespace, "comp1")
+			containers := depl.Spec.Template.Spec.Containers
+			require.Len(t, containers, 2)
+
+			assert.Equal(t, sidecar, *getContainerByName("sidecar", containers), "sidecar probes must not be overwritten")
+
+			c := getContainerByName("comp1", containers)
+			require.NotNil(t, c)
+			require.NotNil(t, c.ReadinessProbe)
+			assert.Equal(t, sc.expectedReadinessDelay, c.ReadinessProbe.InitialDelaySeconds)
+			if sc.customHealthChecks {
+				require.NotNil(t, c.ReadinessProbe.HTTPGet)
+				assert.Equal(t, sc.expectedReadinessPort, c.ReadinessProbe.HTTPGet.Port.IntVal)
+				assert.NotNil(t, c.LivenessProbe)
+				assert.NotNil(t, c.StartupProbe)
+			} else {
+				require.NotNil(t, c.ReadinessProbe.TCPSocket)
+				assert.Equal(t, sc.expectedReadinessPort, c.ReadinessProbe.TCPSocket.Port.IntVal)
+				assert.Nil(t, c.LivenessProbe)
+				assert.Nil(t, c.StartupProbe)
+			}
+		})
+	}
+}
+
 func Test_Sync_AppID(t *testing.T) {
 	env := newKubeDeploymentTestEnv(t)
 	rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")

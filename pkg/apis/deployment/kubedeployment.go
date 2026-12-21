@@ -3,6 +3,7 @@ package deployment
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
@@ -96,16 +97,22 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 			return fmt.Errorf("failed to merge pod spec for component deployment %s: %w", deployComponent.GetName(), err)
 		}
 		utils.SanitizePodResources(&podTemplate.Spec)
+
+		containerIdx := slices.IndexFunc(podTemplate.Spec.Containers, func(c corev1.Container) bool { return c.Name == deployComponent.GetName() })
+		if containerIdx < 0 {
+			return fmt.Errorf("failed to find container %s in pod template for component deployment", deployComponent.GetName())
+		}
+		componentContainer := &podTemplate.Spec.Containers[containerIdx]
 		//Sanitize ReadinessProbes:
 		if hc := deployComponent.GetHealthChecks(); hc != nil {
-			podTemplate.Spec.Containers[0].ReadinessProbe = hc.ReadinessProbe.MapToCoreProbe()
-			podTemplate.Spec.Containers[0].LivenessProbe = hc.LivenessProbe.MapToCoreProbe()
-			podTemplate.Spec.Containers[0].StartupProbe = hc.StartupProbe.MapToCoreProbe()
+			componentContainer.ReadinessProbe = hc.ReadinessProbe.MapToCoreProbe()
+			componentContainer.LivenessProbe = hc.LivenessProbe.MapToCoreProbe()
+			componentContainer.StartupProbe = hc.StartupProbe.MapToCoreProbe()
 		} else {
 			readinessProbe := getDefaultReadinessProbeForComponent(deploy.cfg, deployComponent)
-			podTemplate.Spec.Containers[0].ReadinessProbe = readinessProbe
-			podTemplate.Spec.Containers[0].LivenessProbe = nil
-			podTemplate.Spec.Containers[0].StartupProbe = nil
+			componentContainer.ReadinessProbe = readinessProbe
+			componentContainer.LivenessProbe = nil
+			componentContainer.StartupProbe = nil
 		}
 
 		depl.Labels = radixlabels.Merge(depl.Labels, deploy.getDeploymentLabels(deployComponent))
