@@ -14,7 +14,7 @@ spec:
   components:
     # Public component, user defined OAuth2 config must be overridden by radix-easyauth
     - name: web
-      image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+      image: docker.io/nginx/nginx-unprivileged:1.31.9-alpine3.24
       runtime:
         architecture: "{{ARCH}}"
       ports:
@@ -37,7 +37,7 @@ spec:
               clientId: env-defined
     # Private component, must not be changed by radix-easyauth
     - name: api
-      image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+      image: docker.io/nginx/nginx-unprivileged:1.31.9-alpine3.24
       runtime:
         architecture: "{{ARCH}}"
       ports:
