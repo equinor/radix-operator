@@ -120,21 +120,17 @@ func TestRadixEnvironmentWebhookValidation(t *testing.T) {
 	require.NoError(t, c.Create(t.Context(), foreignNamespace))
 	t.Cleanup(func() { _ = c.Delete(context.Background(), foreignNamespace) })
 
-	testCases := []struct {
-		name          string
+	testCases := map[string]struct {
 		re            *v1.RadixEnvironment
 		expectedError string
 	}{
-		{
-			name: "valid environment is accepted",
-			re:   newRadixEnvironment(appName, "dev"),
+		"valid environment is accepted": {
+			re: newRadixEnvironment(appName, "dev"),
 		},
-		{
-			name: "longer application name owns the shared namespace prefix",
-			re:   newRadixEnvironment(longerAppName, "prod"),
+		"longer application name owns the shared namespace prefix": {
+			re: newRadixEnvironment(longerAppName, "prod"),
 		},
-		{
-			name: "name not equal to appName-envName is rejected",
+		"name not equal to appName-envName is rejected": {
 			re: func() *v1.RadixEnvironment {
 				re := newRadixEnvironment(appName, "dev")
 				re.Name = appName + "-other"
@@ -142,8 +138,7 @@ func TestRadixEnvironmentWebhookValidation(t *testing.T) {
 			}(),
 			expectedError: "metadata.name must be",
 		},
-		{
-			name: "missing radix-app label is rejected",
+		"missing radix-app label is rejected": {
 			re: func() *v1.RadixEnvironment {
 				re := newRadixEnvironment(appName, "dev")
 				re.Labels = nil
@@ -151,25 +146,22 @@ func TestRadixEnvironmentWebhookValidation(t *testing.T) {
 			}(),
 			expectedError: "label radix-app must equal",
 		},
-		{
-			name:          "unregistered application is rejected",
+		"unregistered application is rejected": {
 			re:            newRadixEnvironment("test-re-unregistered", "dev"),
 			expectedError: "application does not exist",
 		},
-		{
-			name:          "namespace owned by another application is rejected",
+		"namespace owned by another application is rejected": {
 			re:            newRadixEnvironment(appName, "foreign"),
 			expectedError: "environment name is not available",
 		},
-		{
-			name:          "namespace under prefix of another registered application is rejected",
+		"namespace under prefix of another registered application is rejected": {
 			re:            newRadixEnvironment(appName, "victim-prod"),
 			expectedError: "reserved for another application",
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			err := c.Create(t.Context(), tc.re, client.DryRunAll)
 

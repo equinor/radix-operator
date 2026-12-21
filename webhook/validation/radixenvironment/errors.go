@@ -11,6 +11,4 @@ var (
 	ErrApplicationNotFound           = errors.New("application does not exist")
 	ErrEnvironmentNameIsNotAvailable = errors.New("environment name is not available. it is already in use or conflicts with reserved namespace")
 	ErrEnvironmentNameReserved       = errors.New("environment name is not available. the combined application and environment name is reserved for another application")
-	ErrAppNameImmutable              = errors.New("spec.appName is immutable")
-	ErrEnvNameImmutable              = errors.New("spec.envName is immutable")
 )

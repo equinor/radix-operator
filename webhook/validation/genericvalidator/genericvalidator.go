@@ -62,9 +62,6 @@ func (v *AdmissionValidator[TObj]) ValidateUpdate(ctx context.Context, oldObj, n
 		Logger().
 		WithContext(ctx)
 
-	if updateValidator, ok := any(v.UpdateValidation).(UpdateValidator[TObj]); ok {
-		return v.runUpdateValidation(opCtx, oldObj, newObj, updateValidator)
-	}
 	return v.runValidation(opCtx, newObj, v.UpdateValidation)
 }
 
@@ -93,14 +90,6 @@ func (v *AdmissionValidator[TObj]) runValidation(ctx context.Context, obj TObj, 
 	log.Ctx(ctx).Debug().Msg("starting validation")
 
 	warnings, err := validator.Validate(ctx, obj)
-	log.Ctx(ctx).Info().Strs("warnings", warnings).Err(err).Msg("admission controll completed")
-	return warnings, err
-}
-
-func (v *AdmissionValidator[TObj]) runUpdateValidation(ctx context.Context, oldObj, newObj TObj, validator UpdateValidator[TObj]) (admission.Warnings, error) {
-	log.Ctx(ctx).Debug().Msg("starting update validation")
-
-	warnings, err := validator.ValidateUpdate(ctx, oldObj, newObj)
 	log.Ctx(ctx).Info().Strs("warnings", warnings).Err(err).Msg("admission controll completed")
 	return warnings, err
 }

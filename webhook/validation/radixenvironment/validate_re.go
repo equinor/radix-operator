@@ -27,7 +27,6 @@ type Validator struct {
 }
 
 var _ genericvalidator.Validator[*radixv1.RadixEnvironment] = &Validator{}
-var _ genericvalidator.UpdateValidator[*radixv1.RadixEnvironment] = &Validator{}
 
 // CreateOnlineValidator creates a validator that also checks cluster state. apiReader must read directly from the
 // API server (not from an informer cache): the checks decide ownership of a namespace name, and a RadixRegistration
@@ -58,20 +57,6 @@ func (validator *Validator) Validate(ctx context.Context, re *radixv1.RadixEnvir
 	}
 
 	return wrns, errors.Join(errs...)
-}
-
-func (validator *Validator) ValidateUpdate(_ context.Context, oldRE, newRE *radixv1.RadixEnvironment) (admission.Warnings, error) {
-	var errs []error
-	if oldRE.Labels[kube.RadixAppLabel] != newRE.Labels[kube.RadixAppLabel] && newRE.Labels[kube.RadixAppLabel] != newRE.Spec.AppName {
-		errs = append(errs, ErrAppLabelMismatch)
-	}
-	if oldRE.Spec.AppName != newRE.Spec.AppName {
-		errs = append(errs, ErrAppNameImmutable)
-	}
-	if oldRE.Spec.EnvName != newRE.Spec.EnvName {
-		errs = append(errs, ErrEnvNameImmutable)
-	}
-	return nil, errors.Join(errs...)
 }
 
 // nameValidator requires metadata.name to equal the environment namespace name,
