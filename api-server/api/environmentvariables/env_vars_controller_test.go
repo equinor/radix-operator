@@ -75,9 +75,9 @@ func Test_GetComponentEnvVars(t *testing.T) {
 	url := fmt.Sprintf("/api/v1/applications/%s/environments/%s/components/%s/envvars", appName, environmentName, componentName)
 
 	t.Run("Return env-vars", func(t *testing.T) {
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
 
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 		handler.EXPECT().GetComponentEnvVars(gomock.Any(), appName, environmentName, componentName).
 			Return([]envvarsmodels.EnvVar{
@@ -119,8 +119,8 @@ func Test_GetComponentEnvVars(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 		handler.EXPECT().GetComponentEnvVars(gomock.Any(), appName, environmentName, componentName).
 			Return(nil, fmt.Errorf("some-err"))
@@ -160,8 +160,8 @@ func Test_ChangeEnvVar(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 
 		handler.EXPECT().ChangeEnvVar(gomock.Any(), appName, environmentName, componentName, envVarsParams).
@@ -178,8 +178,8 @@ func Test_ChangeEnvVar(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 
 		handler.EXPECT().ChangeEnvVar(gomock.Any(), appName, environmentName, componentName, envVarsParams).
@@ -195,7 +195,7 @@ func Test_ChangeEnvVar(t *testing.T) {
 	})
 }
 
-func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient dynamicclient.Client, certClient certclient.Interface, appName, environmentName, componentName string, modifyComponentBuilder func(builders.DeployComponentBuilder)) error {
+func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient dynamicclient.Client, appName, environmentName, componentName string, modifyComponentBuilder func(builders.DeployComponentBuilder)) error {
 	componentBuilder := builders.NewDeployComponentBuilder().WithName(componentName)
 	if modifyComponentBuilder != nil {
 		modifyComponentBuilder(componentBuilder)

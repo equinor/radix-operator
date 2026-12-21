@@ -597,23 +597,30 @@ func (s *syncerTestSuite) Test_JobVariables() {
 	tests := map[string]struct {
 		jobComponentVariables radixv1.EnvVarsMap
 		jobVariables          radixv1.EnvVarsMap
-		want                  map[string]string
+		wantValues            map[string]string
+		wantConfigMapRefs     []string
 	}{
 		"no component and job env vars": {
-			want: map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName},
+			wantValues: map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName},
 		},
 		"component env vars, no job env vars": {
 			jobComponentVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
-			want:                  map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value2"},
+			wantValues:            map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName},
+			wantConfigMapRefs:     []string{"VAR1", "VAR2"},
 		},
 		"no component env vars, job env vars": {
 			jobVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
-			want:         map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value2"},
+			wantValues:   map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value2"},
 		},
 		"component env vars, job env vars": {
 			jobComponentVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
 			jobVariables:          radixv1.EnvVarsMap{"VAR2": "value11", "VAR3": "value3"},
-			want:                  map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value11", "VAR3": "value3"},
+			wantValues:            map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR2": "value11", "VAR3": "value3"},
+			wantConfigMapRefs:     []string{"VAR1"},
+		},
+		"component restart triggered env var, no job env vars": {
+			jobComponentVariables: radixv1.EnvVarsMap{defaults.RadixRestartEnvironmentVariable: "2026-12-21T09:00:00Z"},
+			wantValues:            map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, defaults.RadixRestartEnvironmentVariable: "2026-12-21T09:00:00Z"},
 		},
 	}
 
@@ -650,12 +657,19 @@ func (s *syncerTestSuite) Test_JobVariables() {
 			jobs := s.listJobs(namespace)
 			s.Require().Len(jobs.Items, 1)
 
-			envVarMap := make(map[string]string)
+			envVarMap := make(map[string]corev1.EnvVar)
 			for _, envVar := range jobs.Items[0].Spec.Template.Spec.Containers[0].Env {
-				envVarMap[envVar.Name] = envVar.Value
+				envVarMap[envVar.Name] = envVar
 			}
-			for expectedName, expectedValue := range tt.want {
-				s.Equal(expectedValue, envVarMap[expectedName], "should return expected environment variable for key %s", expectedName)
+			for expectedName, expectedValue := range tt.wantValues {
+				s.Equal(corev1.EnvVar{Name: expectedName, Value: expectedValue}, envVarMap[expectedName], "should return expected environment variable for key %s", expectedName)
+			}
+			for _, expectedName := range tt.wantConfigMapRefs {
+				expectedEnvVar := corev1.EnvVar{Name: expectedName, ValueFrom: &corev1.EnvVarSource{ConfigMapKeyRef: &corev1.ConfigMapKeySelector{
+					Name: kube.GetEnvVarsConfigMapName(componentName),
+					Key:  expectedName,
+				}}}
+				s.Equal(expectedEnvVar, envVarMap[expectedName], "should reference environment variable %s from config map", expectedName)
 			}
 		})
 	}

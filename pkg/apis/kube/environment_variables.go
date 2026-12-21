@@ -32,7 +32,7 @@ func GetEnvVarsMetadataConfigMapName(componentName string) string {
 }
 
 // GetEnvVarsMetadataFromConfigMap Get environment-variables metadata from config-map
-func GetEnvVarsMetadataFromConfigMap(ctx context.Context, envVarsMetadataConfigMap *corev1.ConfigMap) (map[string]EnvVarMetadata, error) {
+func GetEnvVarsMetadataFromConfigMap(envVarsMetadataConfigMap *corev1.ConfigMap) (map[string]EnvVarMetadata, error) {
 	envVarsMetadata, ok := envVarsMetadataConfigMap.Data[envVarsMetadataPropertyName]
 	if !ok {
 		return map[string]EnvVarMetadata{}, nil
@@ -64,7 +64,7 @@ func (kubeutil *Kube) GetEnvVarsMetadataConfigMapAndMap(ctx context.Context, nam
 	if err != nil {
 		return nil, nil, err
 	}
-	envVarsMetadataMap, err := GetEnvVarsMetadataFromConfigMap(ctx, envVarsMetadataConfigMap)
+	envVarsMetadataMap, err := GetEnvVarsMetadataFromConfigMap(envVarsMetadataConfigMap)
 	if err != nil {
 		return nil, nil, err
 	}

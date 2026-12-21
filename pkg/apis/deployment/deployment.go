@@ -388,8 +388,7 @@ func (deploy *Deployment) syncComponent(ctx context.Context, component *v1.Radix
 		return fmt.Errorf("failed to reconcile volumes: %w", err)
 	}
 
-	err = deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, component)
-	if err != nil {
+	if err := deploy.createOrUpdateVariablesAndMetadataConfigMaps(ctx, component); err != nil {
 		return err
 	}
 
@@ -446,7 +445,7 @@ func (deploy *Deployment) syncJob(ctx context.Context, job *v1.RadixDeployJobCom
 		return fmt.Errorf("failed to reconcile volumes: %w", err)
 	}
 
-	if err := deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, job); err != nil {
+	if err := deploy.createOrUpdateVariablesAndMetadataConfigMaps(ctx, job); err != nil {
 		return err
 	}
 

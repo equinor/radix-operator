@@ -137,7 +137,7 @@ func getEnvVarsConfigMapAndMetadataMap(ctx context.Context, dynamicClient client
 	if err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: kube.GetEnvVarsMetadataConfigMapName(componentName)}, metaCm); err != nil {
 		return nil, nil, nil, err
 	}
-	varMeta, err := kube.GetEnvVarsMetadataFromConfigMap(ctx, metaCm)
+	varMeta, err := kube.GetEnvVarsMetadataFromConfigMap(metaCm)
 	if err != nil {
 		return nil, nil, nil, err
 	}

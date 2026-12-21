@@ -66,7 +66,7 @@ func (s *syncer) reconcileKubeJob(ctx context.Context, batchJob *radixv1.RadixBa
 		return err
 	}
 
-	job, err := s.buildJob(ctx, batchJob, jobComponent, rd, volumes, volumeMounts)
+	job, err := s.buildJob(batchJob, jobComponent, rd, volumes, volumeMounts)
 	if err != nil {
 		return err
 	}
@@ -121,7 +121,7 @@ func (s *syncer) deleteJobs(ctx context.Context, jobsToDelete []*batchv1.Job) er
 	return nil
 }
 
-func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, jobComponent *radixv1.RadixDeployJobComponent, rd *radixv1.RadixDeployment, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*batchv1.Job, error) {
+func (s *syncer) buildJob(batchJob *radixv1.RadixBatchJob, jobComponent *radixv1.RadixDeployJobComponent, rd *radixv1.RadixDeployment, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*batchv1.Job, error) {
 	jobLabels := s.batchJobIdentifierLabel(batchJob.Name, rd.Spec.AppName) //nolint:staticcheck
 	podLabels := radixlabels.Merge(
 		jobLabels,
@@ -132,10 +132,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 
 	containerVolumeMounts := getContainerVolumeMounts(batchJob, jobComponent, volumeMounts)
 
-	environmentVariables, err := s.getContainerEnvironmentVariables(ctx, rd, jobComponent, batchJob, kubeJobName)
-	if err != nil {
-		return nil, err
-	}
+	environmentVariables := s.getContainerEnvironmentVariables(rd, jobComponent, batchJob, kubeJobName)
 
 	resources, err := s.getContainerResources(batchJob, jobComponent)
 	if err != nil {
@@ -293,14 +290,10 @@ func getJobImage(jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv
 	return fmt.Sprintf("%s:%s", image, batchJob.ImageTagName)
 }
 
-func (s *syncer) getContainerEnvironmentVariables(ctx context.Context, rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv1.RadixBatchJob, kubeJobName string) ([]corev1.EnvVar, error) {
-	environmentVariables, err := deployment.GetEnvironmentVariablesForRadixOperator(ctx, s.dynamicClient, s.cfg, rd.Spec.AppName, rd, jobComponent) //nolint:staticcheck
-	if err != nil {
-		return nil, err
-	}
+func (s *syncer) getContainerEnvironmentVariables(rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, batchJob *radixv1.RadixBatchJob, kubeJobName string) []corev1.EnvVar {
+	environmentVariables := deployment.GetEnvironmentVariables(s.cfg, rd.Spec.AppName, rd, jobComponent) //nolint:staticcheck
 	environmentVariables = append(environmentVariables, corev1.EnvVar{Name: defaults.RadixScheduleJobNameEnvironmentVariable, Value: kubeJobName})
-	environmentVariables = applyBatchJobEnvironmentVariables(batchJob, environmentVariables)
-	return environmentVariables, nil
+	return applyBatchJobEnvironmentVariables(batchJob, environmentVariables)
 }
 
 func applyBatchJobEnvironmentVariables(batchJob *radixv1.RadixBatchJob, componentEnvVars []corev1.EnvVar) []corev1.EnvVar {

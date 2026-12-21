@@ -59,10 +59,7 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 			containerSecurityCtx.RunAsUser = runAsUser
 		}
 
-		environmentVariables, err := GetEnvironmentVariablesForRadixOperator(ctx, deploy.dynamicClient, deploy.cfg, appName, deploy.radixDeployment, deployComponent)
-		if err != nil {
-			return err
-		}
+		environmentVariables := GetEnvironmentVariables(deploy.cfg, appName, deploy.radixDeployment, deployComponent)
 
 		resources, err := deployComponent.GetResources().ToCoreV1()
 		if err != nil {

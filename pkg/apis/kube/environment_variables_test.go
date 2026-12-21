@@ -55,7 +55,7 @@ func Test_GetEnvVarsMetadataFromConfigMap(t *testing.T) {
 			Data: nil,
 		}
 
-		configMap, err := kube.GetEnvVarsMetadataFromConfigMap(context.Background(), &testConfigMap)
+		configMap, err := kube.GetEnvVarsMetadataFromConfigMap(&testConfigMap)
 		assert.NoError(t, err)
 		assert.NotNil(t, configMap)
 		assert.Len(t, configMap, 0)
@@ -75,7 +75,7 @@ func Test_GetEnvVarsMetadataFromConfigMap(t *testing.T) {
 											`},
 		}
 
-		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(context.Background(), &testConfigMap)
+		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(&testConfigMap)
 
 		assert.NoError(t, err)
 		assert.NotNil(t, metadataMap)
@@ -95,7 +95,7 @@ func Test_GetEnvVarsMetadataFromConfigMap(t *testing.T) {
 			Data: map[string]string{"metadata": "invalid-value"},
 		}
 
-		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(context.Background(), &testConfigMap)
+		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(&testConfigMap)
 
 		assert.NotNil(t, err)
 		assert.Nil(t, metadataMap)
