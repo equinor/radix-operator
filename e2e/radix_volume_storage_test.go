@@ -37,7 +37,7 @@ const (
 	volumeTestEnvName       = "dev"
 	volumeTestComponentName = "web"
 	volumeTestMountPath     = "/mnt/blob"
-	volumeTestImage         = "docker.io/nginxinc/nginx-unprivileged:1.27-alpine"
+	volumeTestImage         = "docker.io/nginx/nginx-unprivileged:1.31.9-alpine3.24"
 )
 
 // TestVolumeMountIsMountedByCSIDriver deploys a component with a BlobFuse2 volume mount, and verifies that the
