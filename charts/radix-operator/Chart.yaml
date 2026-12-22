@@ -11,6 +11,6 @@ home: radix.equinor.com
 sources:
   - https://github.com/equinor/radix-operator
 maintainers:
-  - name: Omnia Radix Development Team
+  - name: Radix Development Team
     email: Radix@StatoilSRM.onmicrosoft.com
 deprecated: false
