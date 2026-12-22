@@ -439,7 +439,7 @@ func stepTypeOf(jobStep radixv1.RadixJobStep) jobModels.StepType {
 
 	// TODO: Remove when all RadixJobs have steps with Type property
 	switch {
-	case jobStep.Name == pkgdefault.PipelineRunnerCloneConfigContainerName:
+	case jobStep.Name == pkgdefault.PipelineRunnerCloneContainerName:
 		return jobModels.StepTypeCloneConfig
 	case jobStep.Name == pkgdefault.PipelineRunnerOrchestratorContainerName:
 		return jobModels.StepTypePipelineRunner

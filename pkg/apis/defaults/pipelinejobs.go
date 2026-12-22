@@ -1,8 +1,8 @@
 package defaults
 
 const (
-	// PipelineRunnerCloneConfigContainerName Name of container for clone in the outer pipeline
-	PipelineRunnerCloneConfigContainerName = "clone-config"
+	// PipelineRunnerCloneContainerName Name of container for clone in the outer pipeline
+	PipelineRunnerCloneContainerName = "clone-config"
 
 	// PipelineRunnerOrchestratorContainerName The container name of the Radix pipeline orchestration job
 	PipelineRunnerOrchestratorContainerName = "radix-pipeline"

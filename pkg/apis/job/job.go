@@ -570,8 +570,8 @@ func getPipelineSteps(ctx context.Context, jobs []batchv1.Job, jobPods []corev1.
 }
 
 func (job *Job) getPreparePipelineSteps(jobPod *corev1.Pod) v1.RadixJobStep {
-	cloneContainerStatus := getContainerStatusByName(defaults.PipelineRunnerCloneConfigContainerName, jobPod.Status.InitContainerStatuses)
-	cloneConfigStep := getJobStep(jobPod.GetName(), defaults.PipelineRunnerCloneConfigContainerName, defaults.PipelineRunnerCloneConfigContainerName, v1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
+	cloneContainerStatus := getContainerStatusByName(defaults.PipelineRunnerCloneContainerName, jobPod.Status.InitContainerStatuses)
+	cloneConfigStep := getJobStep(jobPod.GetName(), defaults.PipelineRunnerCloneContainerName, defaults.PipelineRunnerCloneContainerName, v1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
 	return cloneConfigStep
 }
 

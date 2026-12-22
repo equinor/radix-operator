@@ -52,7 +52,7 @@ func (job *Job) buildPipelineJob() (*batchv1.Job, error) {
 		Labels: job.podLabels(jobName, appName),
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{{
-				Name:         defaults.PipelineRunnerCloneConfigContainerName,
+				Name:         defaults.PipelineRunnerCloneContainerName,
 				Env:          job.cloneConfigContainerEnv(),
 				VolumeMounts: job.cloneConfigContainerVolumeMounts(),
 			}},
