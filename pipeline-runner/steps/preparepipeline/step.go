@@ -479,7 +479,7 @@ func (step *PreparePipelinesStepImplementation) buildSubPipelineTasks(envName st
 			}
 		}
 
-		task.ObjectMeta.Annotations[defaults.PipelineTaskNameAnnotation] = originalTaskName
+		task.ObjectMeta.Annotations[defaults.SubPipelineTaskNameAnnotation] = originalTaskName
 
 		if ownerReference := step.ownerReferenceFactory.Create(); ownerReference != nil {
 			task.ObjectMeta.OwnerReferences = []metav1.OwnerReference{*ownerReference}
@@ -629,10 +629,10 @@ func (step *PreparePipelinesStepImplementation) createSubPipelineAndTasks(envNam
 	pipeline.ObjectMeta.Name = pipelineName
 	pipeline.ObjectMeta.Labels = labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, envName, step.GetAppID())
 	pipeline.ObjectMeta.Annotations = map[string]string{
-		kube.RadixBranchAnnotation:      pipelineInfo.PipelineArguments.Branch, // nolint:staticcheck
-		kube.RadixGitRefAnnotation:      pipelineInfo.PipelineArguments.GitRef,
-		kube.RadixGitRefTypeAnnotation:  pipelineInfo.PipelineArguments.GitRefType,
-		defaults.PipelineNameAnnotation: originalPipelineName,
+		kube.RadixBranchAnnotation:         pipelineInfo.PipelineArguments.Branch, // nolint:staticcheck
+		kube.RadixGitRefAnnotation:         pipelineInfo.PipelineArguments.GitRef,
+		kube.RadixGitRefTypeAnnotation:     pipelineInfo.PipelineArguments.GitRefType,
+		defaults.SubPipelineNameAnnotation: originalPipelineName,
 	}
 	if ownerReference := step.ownerReferenceFactory.Create(); ownerReference != nil {
 		pipeline.ObjectMeta.OwnerReferences = []metav1.OwnerReference{*ownerReference}

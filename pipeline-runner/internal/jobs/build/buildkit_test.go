@@ -44,7 +44,7 @@ func Test_BuildKit_JobSpec_UsesRuntimeBuilderTemplate(t *testing.T) {
 						Spec: corev1.PodSpec{
 							NodeSelector: map[string]string{corev1.LabelArchStable: "amd64"},
 							Tolerations:  []corev1.Toleration{{Key: "amd64-builder", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}},
-							Containers:   []corev1.Container{{Name: defaults.RadixPipelineJobBuildContainerName, Image: "amd64-builder-image"}},
+							Containers:   []corev1.Container{{Name: defaults.PipelineBuilderContainerName, Image: "amd64-builder-image"}},
 						},
 					},
 				},
@@ -67,7 +67,7 @@ func Test_BuildKit_JobSpec_UsesRuntimeBuilderTemplate(t *testing.T) {
 	assert.Equal(t, map[string]string{corev1.LabelArchStable: "amd64"}, podTemplate.Spec.NodeSelector)
 	assert.Equal(t, []corev1.Toleration{{Key: "amd64-builder", Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}, podTemplate.Spec.Tolerations)
 	require.Len(t, podTemplate.Spec.Containers, 1)
-	assert.Equal(t, defaults.RadixPipelineJobBuildContainerName, podTemplate.Spec.Containers[0].Name)
+	assert.Equal(t, defaults.PipelineBuilderContainerName, podTemplate.Spec.Containers[0].Name)
 	assert.Equal(t, "amd64-builder-image", podTemplate.Spec.Containers[0].Image)
 	assert.NotEmpty(t, podTemplate.Spec.Containers[0].Args, "build container from job spec should be merged with template container")
 }
@@ -166,8 +166,8 @@ func assertBuildKitJobSpec(t *testing.T, useBuildCache, refreshBuildCache, pushI
 	assert.ElementsMatch(t, expectedVolumes, job.Spec.Template.Spec.Volumes)
 
 	// Check init containers
-	assert.ElementsMatch(t, []string{defaults.CloneContainerName}, slice.Map(job.Spec.Template.Spec.InitContainers, func(c corev1.Container) string { return c.Name }))
-	cloneContainer, _ := slice.FindFirst(job.Spec.Template.Spec.InitContainers, func(c corev1.Container) bool { return c.Name == defaults.CloneContainerName })
+	assert.ElementsMatch(t, []string{defaults.PipelineBuilderCloneContainerName}, slice.Map(job.Spec.Template.Spec.InitContainers, func(c corev1.Container) string { return c.Name }))
+	cloneContainer, _ := slice.FindFirst(job.Spec.Template.Spec.InitContainers, func(c corev1.Container) bool { return c.Name == defaults.PipelineBuilderCloneContainerName })
 
 	assert.ElementsMatch(t, []corev1.EnvVar{
 		{Name: "RADIX_CLONE_REPO", Value: cloneURL},

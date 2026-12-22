@@ -44,163 +44,27 @@ type buildKit struct {
 }
 
 func (c *buildKit) BuildJob(componentImage pipeline.BuildComponentImage, buildSecrets []string, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool) (batchv1.Job, error) {
-	return c.buildJob(componentImage, useBuildCache, refreshBuildCache, gitCommitHash, gitTags, buildSecrets)
-}
-
-func (c *buildKit) buildJob(componentImage pipeline.BuildComponentImage, useBuildCache, refreshBuildCache bool, gitCommitHash, gitTags string, buildSecrets []string) (batchv1.Job, error) {
 	runtimeTemplate, err := c.cfg.Runtime.ResolvePipelineBuilderTemplate(componentImage.Runtime)
 	if err != nil {
 		return batchv1.Job{}, err
-	}
-
-	volumes := []corev1.Volume{
-		{
-			Name: buildContextVolumeName,
-		},
-		{
-			Name: gitSSHKeyVolumeName,
-			Secret: &corev1.SecretVolumeSource{
-				SecretName:  defaults.GitPrivateKeySecretName,
-				DefaultMode: new(int32(256)),
-			},
-		},
-		{
-			Name: privateImageHubVolumeName,
-			Secret: &corev1.SecretVolumeSource{
-				SecretName: defaults.PrivateImageHubSecretName,
-			},
-		},
-	}
-
-	if len(c.cfg.Common.ExternalRegistryAuthSecret) > 0 {
-		volumes = append(volumes,
-			corev1.Volume{
-				Name: externalRegistryAuthVolumeName,
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: c.cfg.Common.ExternalRegistryAuthSecret,
-				},
-			},
-		)
-	}
-
-	if len(buildSecrets) > 0 {
-		volumes = append(volumes,
-			corev1.Volume{
-				Name: buildSecretsVolumeName,
-				Secret: &corev1.SecretVolumeSource{
-					SecretName: defaults.BuildSecretsName,
-				},
-			},
-		)
-	}
-
-	containerVolumeMount := []corev1.VolumeMount{
-		{
-			Name:      buildContextVolumeName,
-			MountPath: c.args.GitWorkspace,
-		},
-		{
-			Name:      privateImageHubVolumeName,
-			MountPath: privateImageHubDockerAuthPath,
-			ReadOnly:  true,
-		},
-	}
-
-	if len(c.cfg.Common.ExternalRegistryAuthSecret) > 0 {
-		containerVolumeMount = append(containerVolumeMount,
-			corev1.VolumeMount{
-				Name:      externalRegistryAuthVolumeName,
-				MountPath: defaultExternalRegistryAuthPath,
-				ReadOnly:  true,
-			},
-		)
-	}
-
-	if len(buildSecrets) > 0 {
-		containerVolumeMount = append(containerVolumeMount,
-			corev1.VolumeMount{
-				Name:      buildSecretsVolumeName,
-				MountPath: buildKitBuildSecretsPath,
-				ReadOnly:  true,
-			},
-		)
-	}
-
-	var pullSecrets []corev1.LocalObjectReference
-	if c.cfg.Common.ExternalRegistryAuthSecret != "" {
-		pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: c.cfg.Common.ExternalRegistryAuthSecret})
 	}
 
 	podTemplate, err := kubemerge.MergePodTemplate(runtimeTemplate, corev1.PodTemplateSpec{
 		Labels: c.podLabels(),
 		Spec: corev1.PodSpec{
 			InitContainers: []corev1.Container{{
-				Name: defaults.CloneContainerName,
-				Env: []corev1.EnvVar{
-					{Name: "RADIX_CLONE_REPO", Value: c.rr.Spec.CloneURL},
-					{Name: "RADIX_CLONE_BRANCH", Value: c.args.GetGitRefOrDefault()},
-					{Name: "RADIX_CLONE_DIR", Value: c.args.GitWorkspace},
-					{Name: "RADIX_CLONE_COMMIT", Value: gitCommitHash},
-				},
-				VolumeMounts: []corev1.VolumeMount{
-					{
-						Name:      buildContextVolumeName,
-						MountPath: c.args.GitWorkspace,
-					},
-					{
-						Name:      gitSSHKeyVolumeName,
-						MountPath: "/.ssh",
-						ReadOnly:  true,
-					},
-				},
+				Name:         defaults.PipelineBuilderCloneContainerName,
+				Env:          c.cloneContainerEnv(gitCommitHash),
+				VolumeMounts: c.cloneContainerVolumeMount(),
 			}},
-			Containers: []corev1.Container{
-				{
-					Name: defaults.RadixPipelineJobBuildContainerName,
-					Args: c.containerArgs(componentImage, gitCommitHash, gitTags, useBuildCache, refreshBuildCache, buildSecrets),
-					Env: []corev1.EnvVar{
-						{
-							Name: "BUILDAH_USERNAME",
-							ValueFrom: &corev1.EnvVarSource{
-								SecretKeyRef: &corev1.SecretKeySelector{
-									Name: defaults.AzureACRServicePrincipleBuildahSecretName,
-									Key:  "username",
-								},
-							},
-						},
-						{
-							Name: "BUILDAH_PASSWORD",
-							ValueFrom: &corev1.EnvVarSource{
-								SecretKeyRef: &corev1.SecretKeySelector{
-									Name: defaults.AzureACRServicePrincipleBuildahSecretName,
-									Key:  "password",
-								},
-							},
-						},
-						{
-							Name: "BUILDAH_CACHE_USERNAME",
-							ValueFrom: &corev1.EnvVarSource{
-								SecretKeyRef: &corev1.SecretKeySelector{
-									Name: defaults.AzureACRTokenPasswordAppRegistrySecretName,
-									Key:  "username",
-								},
-							},
-						},
-						{
-							Name: "BUILDAH_CACHE_PASSWORD",
-							ValueFrom: &corev1.EnvVarSource{
-								SecretKeyRef: &corev1.SecretKeySelector{
-									Name: defaults.AzureACRTokenPasswordAppRegistrySecretName,
-									Key:  "password",
-								},
-							},
-						},
-					},
-					VolumeMounts: containerVolumeMount,
-				},
-			},
-			Volumes:          volumes,
-			ImagePullSecrets: pullSecrets,
+			Containers: []corev1.Container{{
+				Name:         defaults.PipelineBuilderContainerName,
+				Args:         c.buildContainerArgs(componentImage, gitCommitHash, gitTags, useBuildCache, refreshBuildCache, buildSecrets),
+				Env:          c.buildContainerEnv(),
+				VolumeMounts: c.buildContainerVolumeMount(buildSecrets),
+			}},
+			Volumes:          c.volumes(buildSecrets),
+			ImagePullSecrets: c.imagePullSecrets(),
 		},
 	})
 	if err != nil {
@@ -252,7 +116,62 @@ func (c *buildKit) podLabels() map[string]string {
 	)
 }
 
-func (c *buildKit) containerArgs(componentImage pipeline.BuildComponentImage, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool, buildSecrets []string) []string {
+func (c *buildKit) imagePullSecrets() []corev1.LocalObjectReference {
+	var pullSecrets []corev1.LocalObjectReference
+
+	if c.cfg.Common.ExternalRegistryAuthSecret != "" {
+		pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: c.cfg.Common.ExternalRegistryAuthSecret})
+	}
+
+	return pullSecrets
+}
+
+func (c *buildKit) volumes(buildSecrets []string) []corev1.Volume {
+	volumes := []corev1.Volume{
+		{
+			Name: buildContextVolumeName,
+		},
+		{
+			Name: gitSSHKeyVolumeName,
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  defaults.GitPrivateKeySecretName,
+				DefaultMode: new(int32(256)),
+			},
+		},
+		{
+			Name: privateImageHubVolumeName,
+			Secret: &corev1.SecretVolumeSource{
+				SecretName: defaults.PrivateImageHubSecretName,
+			},
+		},
+	}
+
+	if len(c.cfg.Common.ExternalRegistryAuthSecret) > 0 {
+		volumes = append(volumes,
+			corev1.Volume{
+				Name: externalRegistryAuthVolumeName,
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: c.cfg.Common.ExternalRegistryAuthSecret,
+				},
+			},
+		)
+	}
+
+	if len(buildSecrets) > 0 {
+		volumes = append(volumes,
+			corev1.Volume{
+				Name: buildSecretsVolumeName,
+				Secret: &corev1.SecretVolumeSource{
+					SecretName: defaults.BuildSecretsName,
+				},
+			},
+		)
+	}
+
+	return volumes
+}
+
+func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImage, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool, buildSecrets []string) []string {
 	args := []string{
 		"--registry", c.cfg.PipelineRunner.ContainerRegistry,
 		"--registry-username", "$(BUILDAH_USERNAME)",
@@ -301,4 +220,103 @@ func (c *buildKit) containerArgs(componentImage pipeline.BuildComponentImage, gi
 	}
 
 	return args
+}
+
+func (c *buildKit) buildContainerEnv() []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{
+			Name: "BUILDAH_USERNAME",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					Name: defaults.AzureACRServicePrincipleBuildahSecretName,
+					Key:  "username",
+				},
+			},
+		},
+		{
+			Name: "BUILDAH_PASSWORD",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					Name: defaults.AzureACRServicePrincipleBuildahSecretName,
+					Key:  "password",
+				},
+			},
+		},
+		{
+			Name: "BUILDAH_CACHE_USERNAME",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					Name: defaults.AzureACRTokenPasswordAppRegistrySecretName,
+					Key:  "username",
+				},
+			},
+		},
+		{
+			Name: "BUILDAH_CACHE_PASSWORD",
+			ValueFrom: &corev1.EnvVarSource{
+				SecretKeyRef: &corev1.SecretKeySelector{
+					Name: defaults.AzureACRTokenPasswordAppRegistrySecretName,
+					Key:  "password",
+				},
+			},
+		},
+	}
+}
+
+func (c *buildKit) buildContainerVolumeMount(buildSecrets []string) []corev1.VolumeMount {
+	containerVolumeMount := []corev1.VolumeMount{
+		{
+			Name:      buildContextVolumeName,
+			MountPath: c.args.GitWorkspace,
+		},
+		{
+			Name:      privateImageHubVolumeName,
+			MountPath: privateImageHubDockerAuthPath,
+			ReadOnly:  true,
+		},
+	}
+
+	if len(c.cfg.Common.ExternalRegistryAuthSecret) > 0 {
+		containerVolumeMount = append(containerVolumeMount,
+			corev1.VolumeMount{
+				Name:      externalRegistryAuthVolumeName,
+				MountPath: defaultExternalRegistryAuthPath,
+				ReadOnly:  true,
+			},
+		)
+	}
+
+	if len(buildSecrets) > 0 {
+		containerVolumeMount = append(containerVolumeMount,
+			corev1.VolumeMount{
+				Name:      buildSecretsVolumeName,
+				MountPath: buildKitBuildSecretsPath,
+				ReadOnly:  true,
+			},
+		)
+	}
+	return containerVolumeMount
+}
+
+func (c *buildKit) cloneContainerVolumeMount() []corev1.VolumeMount {
+	return []corev1.VolumeMount{
+		{
+			Name:      buildContextVolumeName,
+			MountPath: c.args.GitWorkspace,
+		},
+		{
+			Name:      gitSSHKeyVolumeName,
+			MountPath: "/.ssh",
+			ReadOnly:  true,
+		},
+	}
+}
+
+func (c *buildKit) cloneContainerEnv(gitCommitHash string) []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "RADIX_CLONE_REPO", Value: c.rr.Spec.CloneURL},
+		{Name: "RADIX_CLONE_BRANCH", Value: c.args.GetGitRefOrDefault()},
+		{Name: "RADIX_CLONE_DIR", Value: c.args.GitWorkspace},
+		{Name: "RADIX_CLONE_COMMIT", Value: gitCommitHash},
+	}
 }
