@@ -7,9 +7,10 @@
 #      `make deploy-pipeline deploy-operator deploy-webhook deploy-api-server deploy-job-scheduler`,
 #      using a unique tag
 #   2. Read the values from the radix-operator HelmRelease, and override the images
-#   3. Show the diff between the rendered chart and the cluster
-#   4. Suspend the HelmRelease, so Flux does not revert our changes
-#   5. `helm upgrade` the release with the chart in this repo
+#   3. Package the chart in this repo with the deployed chart and app version, so labels are unchanged
+#   4. Show the diff between the rendered chart and the cluster
+#   5. Suspend the HelmRelease, so Flux does not revert our changes
+#   6. `helm upgrade` the release with the packaged chart
 #
 # The HelmRelease values are read from the cluster, so Flux must already be synced
 # to the companion radix-flux branch (1912-node-types-and-archs).
@@ -53,7 +54,10 @@ new_image_tag() {
 
 # kubectl diff exits 1 when there are differences, >1 on error
 show_diff() {
-  kubectl diff --server-side --force-conflicts --field-manager="$FIELD_MANAGER" -f "$1" || [[ $? -eq 1 ]]
+  local color=never
+  [[ -t 1 ]] && color=always
+  KUBECTL_EXTERNAL_DIFF="diff -u -N --color=$color" \
+    kubectl diff --server-side --force-conflicts --field-manager="$FIELD_MANAGER" -f "$1" || [[ $? -eq 1 ]]
 }
 
 #------------------------------------------------------------------------------
@@ -62,9 +66,20 @@ for tool in kubectl flux helm jq git make docker az; do
   command -v "$tool" >/dev/null || fail "$tool is required"
 done
 
+BUILD_IMAGES=false
+if [[ -z "${IMAGE_TAG:-}" ]]; then
+  BUILD_IMAGES=true
+  IMAGE_TAG="$(new_image_tag)"
+fi
+
 step "Checking cluster"
 CONTEXT="$(kubectl config current-context)"
 echo "Current kubectl context: $CONTEXT"
+if [[ "$BUILD_IMAGES" == true ]]; then
+  echo "Image tag: $IMAGE_TAG (will be built and pushed)"
+else
+  echo "Image tag: $IMAGE_TAG (existing images, no build)"
+fi
 confirm "Install radix-operator from '$REPO_ROOT' into '$CONTEXT'?" || fail "Aborted"
 
 KUBE_VERSION="$(kubectl version -o json | jq -r '.serverVersion.gitVersion')"
@@ -76,16 +91,28 @@ RELEASE="$(jq -r '.status.history[0].name // .spec.releaseName // .metadata.name
 helm status "$RELEASE" --namespace "$NAMESPACE" >/dev/null || fail "Helm release $NAMESPACE/$RELEASE not found"
 echo "Helm release: $NAMESPACE/$RELEASE"
 
+# Package the chart with the chart and app version from the labels on the live operator
+# Deployment, so the helm.sh/chart and app.kubernetes.io/version labels are unchanged.
+# The chart version in the Helm release and HelmRelease status can have a +<digest> suffix
+# added by Flux that is not in the live labels.
+CHART_NAME="$(helm show chart "$CHART_DIR" | sed -n 's/^name: //p')"
+kubectl get deployment "$RELEASE" --namespace "$NAMESPACE" -o json > "$WORK_DIR/deployment.json"
+CHART_LABEL="$(jq -r '.metadata.labels["helm.sh/chart"] // empty' "$WORK_DIR/deployment.json")"
+[[ "$CHART_LABEL" == "$CHART_NAME-"* ]] || fail "Unexpected helm.sh/chart label '$CHART_LABEL' on deployment $NAMESPACE/$RELEASE"
+# The chart template replaces + with _ in the label
+DEPLOYED_CHART_VERSION="$(printf '%s' "${CHART_LABEL#"$CHART_NAME-"}" | tr '_' '+')"
+DEPLOYED_APP_VERSION="$(jq -r '.metadata.labels["app.kubernetes.io/version"] // empty' "$WORK_DIR/deployment.json")"
+echo "Deployed chart version: $DEPLOYED_CHART_VERSION, app version: ${DEPLOYED_APP_VERSION:-<none>}"
+
 jq '.spec.values' "$WORK_DIR/helmrelease.json" > "$WORK_DIR/values.json"
 jq -e '.config.runtime.architectures | length > 0' "$WORK_DIR/values.json" >/dev/null \
   || fail "HelmRelease has no config.runtime.architectures. Is Flux synced to the companion radix-flux branch?"
 
-if [[ -n "${IMAGE_TAG:-}" ]]; then
-  step "Skipping image build, using existing tag $IMAGE_TAG"
-else
-  IMAGE_TAG="$(new_image_tag)"
+if [[ "$BUILD_IMAGES" == true ]]; then
   step "Building and pushing images with tag $IMAGE_TAG"
   make -C "$REPO_ROOT" "${MAKE_TARGETS[@]}" CONTAINER_REPO="$CONTAINER_REPO" TAG="$IMAGE_TAG" VERSION="$IMAGE_TAG"
+else
+  step "Skipping image build, using existing tag $IMAGE_TAG"
 fi
 
 step "Overriding values"
@@ -129,8 +156,14 @@ radix-api-server    : $REGISTRY/radix-api-server:$IMAGE_TAG
 radix-job-scheduler : $REGISTRY/radix-job-scheduler:$IMAGE_TAG
 EOF
 
-step "Rendering chart from $CHART_DIR"
-helm template "$RELEASE" "$CHART_DIR" \
+step "Packaging chart from $CHART_DIR as version $DEPLOYED_CHART_VERSION"
+package_args=(--version "$DEPLOYED_CHART_VERSION" --destination "$WORK_DIR/chart")
+[[ -n "$DEPLOYED_APP_VERSION" ]] && package_args+=(--app-version "$DEPLOYED_APP_VERSION")
+helm package "$CHART_DIR" "${package_args[@]}"
+CHART="$(compgen -G "$WORK_DIR/chart/*.tgz")"
+
+step "Rendering chart"
+helm template "$RELEASE" "$CHART" \
   --namespace "$NAMESPACE" \
   --kube-version "$KUBE_VERSION" \
   --values "$WORK_DIR/values.json" > "$WORK_DIR/manifests.yaml"
@@ -144,9 +177,12 @@ step "Suspending HelmRelease $NAMESPACE/$HELMRELEASE"
 flux suspend hr "$HELMRELEASE" --namespace "$NAMESPACE"
 
 step "Upgrading Helm release $NAMESPACE/$RELEASE"
-helm upgrade "$RELEASE" "$CHART_DIR" \
+# Flux installs the release with server-side apply as field manager helm-controller,
+# so take over ownership of the fields it manages.
+helm upgrade "$RELEASE" "$CHART" \
   --namespace "$NAMESPACE" \
   --values "$WORK_DIR/values.json" \
+  --force-conflicts \
   --wait \
   --timeout 10m
 
