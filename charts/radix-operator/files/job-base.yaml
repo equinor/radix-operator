@@ -1,0 +1,16 @@
+spec:
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  automountServiceAccountToken: false
+  restartPolicy: Never
+  containers:
+    - name: workload
+      imagePullPolicy: Always
+      securityContext:
+        allowPrivilegeEscalation: false
+        privileged: false
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault

@@ -978,9 +978,6 @@
           "x-go-name": "JobId",
           "example": "'job1'"
         },
-        "node": {
-          "$ref": "#/definitions/Node"
-        },
         "payload": {
           "description": "Payload holding json data to be mapped to component",
           "type": "string",
@@ -1119,23 +1116,6 @@
       },
       "x-go-package": "github.com/equinor/radix-operator/job-scheduler/models/v1"
     },
-    "Node": {
-      "description": "Node defines node attributes, where container should be scheduled",
-      "type": "object",
-      "properties": {
-        "gpu": {
-          "description": "Defines rules for allowed GPU types.",
-          "type": "string",
-          "x-go-name": "Gpu"
-        },
-        "gpuCount": {
-          "description": "Defines minimum number of required GPUs.",
-          "type": "string",
-          "x-go-name": "GpuCount"
-        }
-      },
-      "x-go-package": "github.com/equinor/radix-operator/job-scheduler/models/common"
-    },
     "PodStatus": {
       "type": "object",
       "title": "PodStatus contains details for the current status of the job's pods.",
@@ -1257,9 +1237,6 @@
           "description": "ImageTagName defines the image tag name to use for the job image",
           "type": "string",
           "x-go-name": "ImageTagName"
-        },
-        "node": {
-          "$ref": "#/definitions/Node"
         },
         "resources": {
           "$ref": "#/definitions/Resources"

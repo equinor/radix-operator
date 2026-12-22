@@ -81,11 +81,6 @@ type ScheduledJobSummary struct {
 	// required: false
 	Resources ResourceRequirements `json:"resources"`
 
-	// Node Defines node attributes, where pod should be scheduled
-	//
-	// required: false
-	Node *Node `json:"node,omitempty"`
-
 	// Runtime requirements for the batch job
 	Runtime *Runtime `json:"runtime,omitempty"`
 

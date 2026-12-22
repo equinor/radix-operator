@@ -1,0 +1,20 @@
+
+# Temparoray, fix this file!!!!!!!
+spec:
+  securityContext:
+    runAsNonRoot: true
+    seccompProfile:
+      type: RuntimeDefault
+  automountServiceAccountToken: false
+  containers:
+    - name: workload
+      imagePullPolicy: Always
+      securityContext:
+        allowPrivilegeEscalation: false
+        privileged: false
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      resources: 
+        requests:
+          cpu: 50m # A CPU Request is required for default CPU Autoscaler to work

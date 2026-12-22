@@ -23,8 +23,6 @@ import (
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	fakeradix "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
 	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
-	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"github.com/stretchr/testify/suite"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -384,7 +382,48 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 	s.Require().NoError(err)
 	s.applyRadixDeploymentEnvVarsConfigMaps(s.kubeUtil, rd)
 
-	sut := s.createSyncer(batch, config.Config{})
+	expectedPodSecurityContext := securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault))
+	expectedContainerSecurityContext := securitycontext.Container(securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault))
+	expectedAffinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
+		{Key: kube.RadixJobNodeLabel, Operator: corev1.NodeSelectorOpExists},
+		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
+		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
+	}}}}}}
+	expectedTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
+
+	cfg := config.Config{
+		Runtime: config.RuntimeConfig{
+			DefaultArchitecture: defaults.DefaultNodeSelectorArchitecture,
+			JobTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+						RestartPolicy:                corev1.RestartPolicyNever,
+						SecurityContext:              expectedPodSecurityContext,
+						Containers: []corev1.Container{
+							{
+								Name:            config.WorkloadContainerName,
+								ImagePullPolicy: corev1.PullAlways,
+								SecurityContext: expectedContainerSecurityContext,
+							},
+						},
+					},
+				},
+			},
+			Architectures: map[string]config.ArchitectureSpec{
+				defaults.DefaultNodeSelectorArchitecture: {
+					JobTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{
+							Affinity:    expectedAffinity,
+							Tolerations: expectedTolerations,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	sut := s.createSyncer(batch, cfg)
 	s.Require().NoError(sut.OnSync(context.Background()))
 
 	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
@@ -403,9 +442,11 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 		s.Equal(new(int32(0)), kubejob.Spec.BackoffLimit)
 		s.Equal(new(int32(86400)), kubejob.Spec.TTLSecondsAfterFinished)
 		s.Equal(corev1.RestartPolicyNever, kubejob.Spec.Template.Spec.RestartPolicy)
-		s.Equal(securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault)), kubejob.Spec.Template.Spec.SecurityContext)
+		s.Equal(expectedPodSecurityContext, kubejob.Spec.Template.Spec.SecurityContext)
+		s.Require().Len(kubejob.Spec.Template.Spec.Containers, 1)
+		s.Equal(componentName, kubejob.Spec.Template.Spec.Containers[0].Name)
 		s.Equal(imageName, kubejob.Spec.Template.Spec.Containers[0].Image)
-		s.Equal(securitycontext.Container(securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault)), kubejob.Spec.Template.Spec.Containers[0].SecurityContext)
+		s.Equal(expectedContainerSecurityContext, kubejob.Spec.Template.Spec.Containers[0].SecurityContext)
 		s.Len(kubejob.Spec.Template.Spec.Containers[0].Resources.Limits, 0)
 		s.Len(kubejob.Spec.Template.Spec.Containers[0].Resources.Requests, 0)
 		s.Len(kubejob.Spec.Template.Spec.Containers[0].Env, 12)
@@ -427,14 +468,8 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 		s.Equal(corev1.PullAlways, kubejob.Spec.Template.Spec.Containers[0].ImagePullPolicy)
 		s.Equal("default", kubejob.Spec.Template.Spec.ServiceAccountName)
 		s.Equal(new(false), kubejob.Spec.Template.Spec.AutomountServiceAccountToken)
-		expectedAffinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-			{Key: kube.RadixJobNodeLabel, Operator: corev1.NodeSelectorOpExists},
-			{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-			{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
-		}}}}}}
 		s.Equal(expectedAffinity, kubejob.Spec.Template.Spec.Affinity)
 		s.Len(kubejob.Spec.Template.Spec.Tolerations, 1)
-		expectedTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
 		s.ElementsMatch(expectedTolerations, kubejob.Spec.Template.Spec.Tolerations)
 		s.Len(kubejob.Spec.Template.Spec.Volumes, 0)
 		s.Len(kubejob.Spec.Template.Spec.Containers[0].VolumeMounts, 0)
@@ -506,6 +541,82 @@ func (s *syncerTestSuite) Test_BatchJobVariableOverridesComponentEnvVar() {
 	s.Require().True(ok, "UPDATE_SCOPE env var should exist")
 	s.Equal("computed", updateScope.Value)
 	s.Nil(updateScope.ValueFrom)
+}
+
+func (s *syncerTestSuite) Test_JobVariables() {
+	const batchName, componentName, namespace, rdName, jobName1 = "any-batch", "compute", "any-ns", "any-rd", "job1"
+	expectedJobName := getKubeJobName(batchName, jobName1)
+
+	tests := map[string]struct {
+		jobComponentVariables radixv1.EnvVarsMap
+		jobVariables          radixv1.EnvVarsMap
+		want                  map[string]string
+	}{
+		"no component and job env vars": {
+			want: map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName},
+		},
+		"component env vars, no job env vars": {
+			jobComponentVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
+			want:                  map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value2"},
+		},
+		"no component env vars, job env vars": {
+			jobVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
+			want:         map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value2"},
+		},
+		"component env vars, job env vars": {
+			jobComponentVariables: radixv1.EnvVarsMap{"VAR1": "value1", "VAR2": "value2"},
+			jobVariables:          radixv1.EnvVarsMap{"VAR2": "value11", "VAR3": "value3"},
+			want:                  map[string]string{defaults.RadixScheduleJobNameEnvironmentVariable: expectedJobName, "VAR1": "value1", "VAR2": "value11", "VAR3": "value3"},
+		},
+	}
+
+	for name, tt := range tests {
+		s.Run(name, func() {
+			batch := &radixv1.RadixBatch{
+				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
+				Spec: radixv1.RadixBatchSpec{
+					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
+						LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
+						Job:                  componentName,
+					},
+					Jobs: []radixv1.RadixBatchJob{
+						{Name: jobName1, Variables: tt.jobVariables},
+					},
+				},
+			}
+			rd := &radixv1.RadixDeployment{
+				Name: rdName,
+				Spec: radixv1.RadixDeploymentSpec{
+					Jobs: []radixv1.RadixDeployJobComponent{
+						{
+							Name:                 componentName,
+							Image:                "any-image",
+							EnvironmentVariables: tt.jobComponentVariables,
+						},
+					},
+				},
+			}
+			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
+			s.Require().NoError(err)
+			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
+			s.Require().NoError(err)
+
+			sut := s.createSyncer(batch, config.Config{})
+			s.Require().NoError(sut.OnSync(s.T().Context()))
+
+			jobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
+			s.Require().NoError(err)
+			s.Require().Len(jobs.Items, 1)
+
+			envVarMap := make(map[string]string)
+			for _, envVar := range jobs.Items[0].Spec.Template.Spec.Containers[0].Env {
+				envVarMap[envVar.Name] = envVar.Value
+			}
+			for expectedName, expectedValue := range tt.want {
+				s.Equal(expectedValue, envVarMap[expectedName], "should return expected environment variable for key %s", expectedName)
+			}
+		})
+	}
 }
 
 func (s *syncerTestSuite) Test_BatchRetainsPodStatusesWhenRunningPodDeleted() {
@@ -1140,58 +1251,211 @@ func (s *syncerTestSuite) createPodForJob(kubeJob batchv1.Job, namespace string,
 	return err
 }
 
-func (s *syncerTestSuite) Test_Batch_AffinityFromRuntime() {
-	appName, batchName, componentName, namespace, rdName, imageName := "any-app", "any-batch", "compute", "any-ns", "any-rd", "any-image"
-	jobName, runtimeArch := "job1", "customarch"
-	batch := &radixv1.RadixBatch{
-		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
-		Spec: radixv1.RadixBatchSpec{
-			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
-				LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
-				Job:                  componentName,
-			},
-			Jobs: []radixv1.RadixBatchJob{
-				{Name: jobName},
-			},
-		},
+func (s *syncerTestSuite) Test_JobImage() {
+	const batchName, componentName, namespace, rdName, jobName = "any-batch", "compute", "any-ns", "any-rd", "job1"
+
+	tests := []struct {
+		name              string
+		jobComponentImage string
+		imageTagName      string
+		jobImage          string
+		want              string
+	}{
+		{name: "image without repo and tag, no imageTagName", jobComponentImage: "alpine", want: "alpine"},
+		{name: "image with repo, no tag, no imageTagName", jobComponentImage: "somerepo/alpine", want: "somerepo/alpine"},
+		{name: "image with repo, org, no tag, no imageTagName", jobComponentImage: "somerepo/org/alpine", want: "somerepo/org/alpine"},
+		{name: "image with repo and domain, org, no tag, no imageTagName", jobComponentImage: "somerepo.com/org/alpine", want: "somerepo.com/org/alpine"},
+		{name: "image without repo and tag with tag, no imageTagName", jobComponentImage: "alpine:abc", want: "alpine:abc"},
+		{name: "image with repo and tag, no imageTagName", jobComponentImage: "somerepo/alpine:abc", want: "somerepo/alpine:abc"},
+		{name: "image with repo, org and tag, no imageTagName", jobComponentImage: "somerepo/org/alpine:abc", want: "somerepo/org/alpine:abc"},
+		{name: "image with repo and domain, org and tag, no imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", want: "somerepo.com/org/alpine:abc"},
+		{name: "image without repo and tag, with imageTagName", jobComponentImage: "alpine", imageTagName: "dfe", want: "alpine:dfe"},
+		{name: "image with repo, no tag, with imageTagName", jobComponentImage: "somerepo/alpine", imageTagName: "dfe", want: "somerepo/alpine:dfe"},
+		{name: "image with repo, org, no tag, with imageTagName", jobComponentImage: "somerepo/org/alpine", imageTagName: "dfe", want: "somerepo/org/alpine:dfe"},
+		{name: "image with repo and domain, org, no tag, with imageTagName", jobComponentImage: "somerepo.com/org/alpine", imageTagName: "dfe", want: "somerepo.com/org/alpine:dfe"},
+		{name: "image without repo and tag with tag, with imageTagName", jobComponentImage: "alpine:abc", imageTagName: "dfe", want: "alpine:dfe"},
+		{name: "image with repo and tag, with imageTagName", jobComponentImage: "somerepo/alpine:abc", imageTagName: "dfe", want: "somerepo/alpine:dfe"},
+		{name: "image with repo, org and tag, with imageTagName", jobComponentImage: "somerepo/org/alpine:abc", imageTagName: "dfe", want: "somerepo/org/alpine:dfe"},
+		{name: "image with repo and domain, org and tag, with imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", imageTagName: "dfe", want: "somerepo.com/org/alpine:dfe"},
+		{name: "image with job image, no imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", jobImage: "otherrepo.com/org/alpine:abc", want: "otherrepo.com/org/alpine:abc"},
+		{name: "image with job image, with imageTagName", jobComponentImage: "somerepo.com/org/alpine:abc", jobImage: "otherrepo.com/org/alpine:abc", imageTagName: "dfe", want: "otherrepo.com/org/alpine:dfe"},
 	}
-	rd := &radixv1.RadixDeployment{
-		Name: rdName,
-		Spec: radixv1.RadixDeploymentSpec{
-			AppName: appName,
-			Jobs: []radixv1.RadixDeployJobComponent{
-				{
-					Name:                 componentName,
-					Image:                imageName,
-					EnvironmentVariables: radixv1.EnvVarsMap{"VAR1": "any-val", "VAR2": "any-val"},
-					Secrets:              []string{"SECRET1", "SECRET2"},
-					Runtime: &radixv1.Runtime{
-						Architecture: radixv1.RuntimeArchitecture(runtimeArch),
+
+	for _, tt := range tests {
+		s.Run(tt.name, func() {
+			batch := &radixv1.RadixBatch{
+				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
+				Spec: radixv1.RadixBatchSpec{
+					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
+						LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
+						Job:                  componentName,
+					},
+					Jobs: []radixv1.RadixBatchJob{
+						{Name: jobName, Image: tt.jobImage, ImageTagName: tt.imageTagName},
+					},
+				},
+			}
+			rd := &radixv1.RadixDeployment{
+				Name: rdName,
+				Spec: radixv1.RadixDeploymentSpec{
+					Jobs: []radixv1.RadixDeployJobComponent{
+						{Name: componentName, Image: tt.jobComponentImage},
+					},
+				},
+			}
+			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
+			s.Require().NoError(err)
+			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
+			s.Require().NoError(err)
+
+			sut := s.createSyncer(batch, config.Config{})
+			s.Require().NoError(sut.OnSync(s.T().Context()))
+
+			jobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
+			s.Require().NoError(err)
+			s.Require().Len(jobs.Items, 1)
+			s.Equal(tt.want, jobs.Items[0].Spec.Template.Spec.Containers[0].Image)
+		})
+	}
+}
+
+func (s *syncerTestSuite) Test_Batch_AffinityFromRuntime() {
+	const batchName, componentName, namespace, rdName, imageName, jobName = "any-batch", "compute", "any-ns", "any-rd", "any-image", "job1"
+	const defaultArch, customArch, nodeType1, nodeType2 = defaults.DefaultNodeSelectorArchitecture, "customarch", "gpu-1", "gpu-2"
+
+	nodeAffinity := func(key, value string) *corev1.Affinity {
+		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
+			{Key: key, Operator: corev1.NodeSelectorOpIn, Values: []string{value}},
+		}}}}}}
+	}
+
+	defaultArchAffinity := nodeAffinity(corev1.LabelArchStable, defaultArch)
+	defaultArchTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpEqual, Value: defaultArch, Effect: corev1.TaintEffectNoSchedule}}
+
+	customArchAffinity := nodeAffinity(corev1.LabelArchStable, customArch)
+	customArchTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpEqual, Value: customArch, Effect: corev1.TaintEffectNoSchedule}}
+
+	nodeType1Affinity := nodeAffinity("radix-nodetype", nodeType1)
+	nodeType1Tolerations := []corev1.Toleration{{Key: "radix-nodetype", Operator: corev1.TolerationOpEqual, Value: nodeType1, Effect: corev1.TaintEffectNoSchedule}}
+
+	nodeType2Affinity := nodeAffinity("radix-nodetype", nodeType2)
+	nodeType2Tolerations := []corev1.Toleration{{Key: "radix-nodetype", Operator: corev1.TolerationOpEqual, Value: nodeType2, Effect: corev1.TaintEffectNoSchedule}}
+
+	cfg := config.Config{
+		Runtime: config.RuntimeConfig{
+			DefaultArchitecture: defaultArch,
+			Architectures: map[string]config.ArchitectureSpec{
+				defaultArch: {
+					JobTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Affinity: defaultArchAffinity, Tolerations: defaultArchTolerations},
+					},
+				},
+				customArch: {
+					JobTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Affinity: customArchAffinity, Tolerations: customArchTolerations},
+					},
+				},
+			},
+			NodeTypes: map[string]config.NodeTypeConfig{
+				nodeType1: {
+					Architecture: defaultArch,
+					WorkloadTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Affinity: nodeType1Affinity, Tolerations: nodeType1Tolerations},
+					},
+				},
+				nodeType2: {
+					Architecture: customArch,
+					WorkloadTemplate: corev1.PodTemplateSpec{
+						Spec: corev1.PodSpec{Affinity: nodeType2Affinity, Tolerations: nodeType2Tolerations},
 					},
 				},
 			},
 		},
 	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
 
-	sut := s.createSyncer(batch, config.Config{})
-	s.Require().NoError(sut.OnSync(context.Background()))
+	tests := map[string]struct {
+		rdRuntime           *radixv1.Runtime
+		batchJobRuntime     *radixv1.Runtime
+		expectedAffinity    *corev1.Affinity
+		expectedTolerations []corev1.Toleration
+	}{
+		"default architecture": {
+			expectedAffinity:    defaultArchAffinity,
+			expectedTolerations: defaultArchTolerations,
+		},
+		"RD runtime architecture": {
+			rdRuntime:           &radixv1.Runtime{Architecture: customArch},
+			expectedAffinity:    customArchAffinity,
+			expectedTolerations: customArchTolerations,
+		},
+		"RD runtime nodeType": {
+			rdRuntime:           &radixv1.Runtime{NodeType: new(nodeType1)},
+			expectedAffinity:    nodeType1Affinity,
+			expectedTolerations: nodeType1Tolerations,
+		},
+		"RD runtime nodeType overrides RD runtime architecture": {
+			rdRuntime:           &radixv1.Runtime{Architecture: customArch, NodeType: new(nodeType1)},
+			expectedAffinity:    nodeType1Affinity,
+			expectedTolerations: nodeType1Tolerations,
+		},
+		"BatchJob runtime architecture overrides RD runtime": {
+			rdRuntime:           &radixv1.Runtime{NodeType: new(nodeType1)},
+			batchJobRuntime:     &radixv1.Runtime{Architecture: customArch},
+			expectedAffinity:    customArchAffinity,
+			expectedTolerations: customArchTolerations,
+		},
+		"BatchJob runtime nodeType overrides RD runtime architecture": {
+			rdRuntime:           &radixv1.Runtime{Architecture: customArch},
+			batchJobRuntime:     &radixv1.Runtime{NodeType: new(nodeType1)},
+			expectedAffinity:    nodeType1Affinity,
+			expectedTolerations: nodeType1Tolerations,
+		},
+		"BatchJob runtime nodeType overrides RD runtime nodeType": {
+			rdRuntime:           &radixv1.Runtime{NodeType: new(nodeType1)},
+			batchJobRuntime:     &radixv1.Runtime{NodeType: new(nodeType2)},
+			expectedAffinity:    nodeType2Affinity,
+			expectedTolerations: nodeType2Tolerations,
+		},
+	}
 
-	allJobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
-	s.Require().Len(allJobs.Items, 1)
-	kubejob := allJobs.Items[0]
-	expectedAffinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: kube.RadixJobNodeLabel, Operator: corev1.NodeSelectorOpExists},
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{runtimeArch}},
-	}}}}}}
-	s.Equal(expectedAffinity, kubejob.Spec.Template.Spec.Affinity, "affinity should use arch from runtime")
-	s.Len(kubejob.Spec.Template.Spec.Tolerations, 1)
-	expectedTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
-	s.ElementsMatch(expectedTolerations, kubejob.Spec.Template.Spec.Tolerations)
+	for name, tt := range tests {
+		s.Run(name, func() {
+			batch := &radixv1.RadixBatch{
+				Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
+				Spec: radixv1.RadixBatchSpec{
+					RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
+						LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
+						Job:                  componentName,
+					},
+					Jobs: []radixv1.RadixBatchJob{
+						{Name: jobName, Runtime: tt.batchJobRuntime},
+					},
+				},
+			}
+			rd := &radixv1.RadixDeployment{
+				Name: rdName,
+				Spec: radixv1.RadixDeploymentSpec{
+					Jobs: []radixv1.RadixDeployJobComponent{
+						{Name: componentName, Image: imageName, Runtime: tt.rdRuntime},
+					},
+				},
+			}
+			batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
+			s.Require().NoError(err)
+			_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
+			s.Require().NoError(err)
+
+			sut := s.createSyncer(batch, cfg)
+			s.Require().NoError(sut.OnSync(s.T().Context()))
+
+			allJobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
+			s.Require().NoError(err)
+			s.Require().Len(allJobs.Items, 1)
+			kubejob := allJobs.Items[0]
+			s.Equal(tt.expectedAffinity, kubejob.Spec.Template.Spec.Affinity)
+			s.ElementsMatch(tt.expectedTolerations, kubejob.Spec.Template.Spec.Tolerations)
+		})
+	}
 }
 
 func (s *syncerTestSuite) Test_Batch_ImagePullSecrets() {
@@ -1467,7 +1731,17 @@ func (s *syncerTestSuite) Test_JobWithIdentity() {
 	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
 	s.Require().NoError(err)
 
-	sut := s.createSyncer(batch, config.Config{})
+	sut := s.createSyncer(batch, config.Config{
+		Runtime: config.RuntimeConfig{
+			JobTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						AutomountServiceAccountToken: new(false),
+					},
+				},
+			},
+		},
+	})
 	s.Require().NoError(sut.OnSync(context.Background()))
 	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
 	s.Require().Len(jobs.Items, 1)
@@ -1706,6 +1980,78 @@ func (s *syncerTestSuite) Test_JobWithResources() {
 	s.Equal(int64(301), job2.Spec.Template.Spec.Containers[0].Resources.Requests.Memory().ScaledValue(resource.Mega))
 }
 
+func (s *syncerTestSuite) Test_JobWithResources_MemoryLimitLiftedToBatchJobRequest() {
+	const batchName, componentName, namespace, rdName, jobName = "any-batch", "compute", "any-ns", "any-rd", "job1"
+
+	batch := &radixv1.RadixBatch{
+		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
+		Spec: radixv1.RadixBatchSpec{
+			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
+				LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
+				Job:                  componentName,
+			},
+			Jobs: []radixv1.RadixBatchJob{
+				{
+					Name: jobName,
+					Resources: &radixv1.ResourceRequirements{
+						Requests: radixv1.ResourceList{
+							"memory": "1Gi",
+						},
+					},
+				},
+			},
+		},
+	}
+	rd := &radixv1.RadixDeployment{
+		Name: rdName,
+		Spec: radixv1.RadixDeploymentSpec{
+			Jobs: []radixv1.RadixDeployJobComponent{
+				{
+					Name:  componentName,
+					Image: "alpine:latest",
+				},
+			},
+		},
+	}
+	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
+	s.Require().NoError(err)
+	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
+	s.Require().NoError(err)
+
+	cfg := config.Config{
+		Runtime: config.RuntimeConfig{
+			JobTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						Containers: []corev1.Container{
+							{
+								Name: config.WorkloadContainerName,
+								Resources: corev1.ResourceRequirements{
+									Limits: corev1.ResourceList{
+										corev1.ResourceMemory: resource.MustParse("128Mi"),
+									},
+								},
+							},
+						},
+					},
+				},
+			},
+		},
+	}
+
+	sut := s.createSyncer(batch, cfg)
+	s.Require().NoError(sut.OnSync(s.T().Context()))
+
+	jobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
+	s.Require().NoError(err)
+	s.Require().Len(jobs.Items, 1)
+	s.Require().Len(jobs.Items[0].Spec.Template.Spec.Containers, 1)
+
+	gotResources := jobs.Items[0].Spec.Template.Spec.Containers[0].Resources
+	s.Equal(resource.MustParse("1Gi"), gotResources.Requests[corev1.ResourceMemory])
+	s.Equal(resource.MustParse("1Gi"), gotResources.Limits[corev1.ResourceMemory])
+}
+
 func (s *syncerTestSuite) Test_JobWithVolumeMounts() {
 	appName, batchName, componentName, namespace, rdName := "any-app", "any-job", "compute", "any-ns", "any-rd"
 	jobName := "any-job"
@@ -1798,71 +2144,6 @@ func (s *syncerTestSuite) Test_JobWithAzureSecretRefs() {
 	s.Require().Len(job.Spec.Template.Spec.Containers[0].VolumeMounts, 2)
 	s.True(slice.Any(job.Spec.Template.Spec.Containers[0].Env, func(env corev1.EnvVar) bool { return env.Name == "SECRET1" && env.ValueFrom.SecretKeyRef != nil }))
 	s.True(slice.Any(job.Spec.Template.Spec.Containers[0].Env, func(env corev1.EnvVar) bool { return env.Name == "SECRET2" && env.ValueFrom.SecretKeyRef != nil }))
-}
-
-func (s *syncerTestSuite) Test_JobWithGpuNode() {
-	appName, batchName, jobComponentName, namespace, rdName := "any-app", "any-job", "compute", "any-ns", "any-rd"
-	job1Name, job2Name := "job1", "job2"
-	arch := "customarch"
-	batch := &radixv1.RadixBatch{
-		Name: batchName, Labels: radixlabels.ForJobScheduleJobType(),
-		Spec: radixv1.RadixBatchSpec{
-			RadixDeploymentJobRef: radixv1.RadixDeploymentJobComponentSelector{
-				LocalObjectReference: radixv1.LocalObjectReference{Name: rdName},
-				Job:                  jobComponentName,
-			},
-			Jobs: []radixv1.RadixBatchJob{
-				{Name: job1Name, Node: &radixv1.RadixNode{}},
-				{Name: job2Name, Node: &radixv1.RadixNode{Gpu: "gpu3 , gpu4 ", GpuCount: "8"}},
-			},
-		},
-	}
-	rd := &radixv1.RadixDeployment{
-		Name: rdName,
-		Spec: radixv1.RadixDeploymentSpec{
-			AppName: appName,
-			Jobs: []radixv1.RadixDeployJobComponent{
-				{
-					Name: jobComponentName,
-					Node: radixv1.RadixNode{Gpu: " gpu1, gpu2", GpuCount: "4"},
-					Runtime: &radixv1.Runtime{
-						Architecture: radixv1.RuntimeArchitecture(arch),
-					},
-				},
-			},
-		},
-	}
-	batch, err := s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	_, err = s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
-	s.Require().NoError(err)
-
-	sut := s.createSyncer(batch, config.Config{})
-	s.Require().NoError(sut.OnSync(context.Background()))
-	jobs, _ := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
-	s.Require().Len(jobs.Items, 2)
-
-	job1 := slice.FindAll(jobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, job1Name) })[0]
-	expectedAffinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: kube.RadixJobNodeLabel, Operator: corev1.NodeSelectorOpExists},
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{arch}},
-	}}}}}}
-	s.Equal(expectedAffinity, job1.Spec.Template.Spec.Affinity)
-
-	tolerations := job1.Spec.Template.Spec.Tolerations
-	s.Require().Len(tolerations, 1)
-	s.Equal(corev1.Toleration{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}, tolerations[0])
-
-	job2 := slice.FindAll(jobs.Items, func(job batchv1.Job) bool { return job.GetName() == getKubeJobName(batchName, job2Name) })[0]
-	expectedAffinity = &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
-		{Key: kube.RadixGpuCountLabel, Operator: corev1.NodeSelectorOpGt, Values: []string{"7"}},
-		{Key: kube.RadixGpuLabel, Operator: corev1.NodeSelectorOpIn, Values: []string{"gpu3", "gpu4"}},
-	}}}}}}
-	s.Equal(expectedAffinity, job2.Spec.Template.Spec.Affinity, "job with gpu should ignore runtime architecture")
-	tolerations = job2.Spec.Template.Spec.Tolerations
-	s.Require().Len(tolerations, 1)
-	s.Equal(corev1.Toleration{Key: kube.RadixGpuCountLabel, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}, tolerations[0])
 }
 
 func (s *syncerTestSuite) Test_StopJob() {
@@ -3079,39 +3360,113 @@ func (s *syncerTestSuite) Test_CommandAndArgs() {
 	)
 	namespace := utils.GetEnvironmentNamespace(appName, env1)
 	type scenario struct {
-		command []string
-		args    []string
+		jobCommand       *[]string
+		jobArgs          *[]string
+		componentCommand []string
+		componentArgs    []string
+		wantCommand      []string
+		wantArgs         []string
 	}
 	scenarios := map[string]scenario{
 		"command and args are not set": {
-			command: nil,
-			args:    nil,
+			wantCommand: nil,
+			wantArgs:    nil,
 		},
-		"single command is set": {
-			command: []string{"bash"},
-			args:    nil,
+		"component single command is set": {
+			componentCommand: []string{"bash"},
+			wantCommand:      []string{"bash"},
 		},
-		"command with arguments is set": {
-			command: []string{"sh", "-c", "echo hello"},
-			args:    nil,
+		"component command with arguments is set": {
+			componentCommand: []string{"sh", "-c", "echo hello"},
+			wantCommand:      []string{"sh", "-c", "echo hello"},
 		},
-		"command is set and args are set": {
-			command: []string{"sh", "-c"},
-			args:    []string{"echo hello"},
+		"component command is set and args are set": {
+			componentCommand: []string{"sh", "-c"},
+			componentArgs:    []string{"echo hello"},
+			wantCommand:      []string{"sh", "-c"},
+			wantArgs:         []string{"echo hello"},
 		},
-		"only args are set": {
-			command: nil,
-			args:    []string{"--verbose", "--output=json"},
+		"component only args are set": {
+			componentArgs: []string{"--verbose", "--output=json"},
+			wantArgs:      []string{"--verbose", "--output=json"},
+		},
+		"job single command is set": {
+			jobCommand:  new([]string{"bash"}),
+			wantCommand: []string{"bash"},
+		},
+		"job command with arguments is set": {
+			jobCommand:  new([]string{"sh", "-c", "echo hello"}),
+			wantCommand: []string{"sh", "-c", "echo hello"},
+		},
+		"job command is set and args are set": {
+			jobCommand:  new([]string{"sh", "-c"}),
+			jobArgs:     new([]string{"echo hello"}),
+			wantCommand: []string{"sh", "-c"},
+			wantArgs:    []string{"echo hello"},
+		},
+		"job only args are set": {
+			jobArgs:  new([]string{"--verbose", "--output=json"}),
+			wantArgs: []string{"--verbose", "--output=json"},
+		},
+		"job and component command and args are set, job takes precedence": {
+			jobCommand:       new([]string{"job-cmd"}),
+			jobArgs:          new([]string{"job-arg1", "job-arg2"}),
+			componentCommand: []string{"comp-cmd"},
+			componentArgs:    []string{"comp-arg1", "comp-arg2"},
+			wantCommand:      []string{"job-cmd"},
+			wantArgs:         []string{"job-arg1", "job-arg2"},
+		},
+		"job command set, component args set, job command takes precedence, args from component": {
+			jobCommand:    new([]string{"job-cmd"}),
+			componentArgs: []string{"comp-arg1", "comp-arg2"},
+			wantCommand:   []string{"job-cmd"},
+			wantArgs:      []string{"comp-arg1", "comp-arg2"},
+		},
+		"job args set, component command set, job args take precedence, command from component": {
+			jobArgs:          new([]string{"job-arg1", "job-arg2"}),
+			componentCommand: []string{"comp-cmd"},
+			wantCommand:      []string{"comp-cmd"},
+			wantArgs:         []string{"job-arg1", "job-arg2"},
+		},
+		"job command set, component command and args set, job command takes precedence, args from component": {
+			jobCommand:       new([]string{"job-cmd"}),
+			componentCommand: []string{"comp-cmd"},
+			componentArgs:    []string{"comp-arg1", "comp-arg2"},
+			wantCommand:      []string{"job-cmd"},
+			wantArgs:         []string{"comp-arg1", "comp-arg2"},
+		},
+		"job args set, component command and args set, job args take precedence, command from component": {
+			jobArgs:          new([]string{"job-arg1", "job-arg2"}),
+			componentCommand: []string{"comp-cmd"},
+			componentArgs:    []string{"comp-arg1", "comp-arg2"},
+			wantCommand:      []string{"comp-cmd"},
+			wantArgs:         []string{"job-arg1", "job-arg2"},
+		},
+		"job command is empty array, component command set, job command overrides to empty": {
+			jobCommand:       new([]string{}),
+			componentCommand: []string{"comp-cmd"},
+			wantCommand:      nil,
+		},
+		"job args is empty array, component args set, job args overrides to empty": {
+			jobArgs:       new([]string{}),
+			componentArgs: []string{"comp-arg1", "comp-arg2"},
+			wantArgs:      nil,
+		},
+		"job command and args are empty arrays, component command and args set, job overrides to empty": {
+			jobCommand:       new([]string{}),
+			jobArgs:          new([]string{}),
+			componentCommand: []string{"comp-cmd"},
+			componentArgs:    []string{"comp-arg1", "comp-arg2"},
+			wantCommand:      nil,
+			wantArgs:         nil,
 		},
 	}
 
 	for name, ts := range scenarios {
-		s.T().Run(name, func(t *testing.T) {
-			s.SetupTest()
-
+		s.Run(name, func() {
 			job1Builder := utils.AnApplicationJobComponent().WithName(jobComponentName).
 				WithImage("radixdev.azurecr.io/job:imagetag").WithSchedulerPort(new(int32(8080))).
-				WithCommand(ts.command).WithArgs(ts.args)
+				WithCommand(ts.componentCommand).WithArgs(ts.componentArgs)
 			raBuilder := utils.NewRadixApplicationBuilder().WithAppName(appName).
 				WithEnvironment(env1, "master").WithJobComponents(job1Builder)
 
@@ -3124,7 +3479,7 @@ func (s *syncerTestSuite) Test_CommandAndArgs() {
 					WithName(jobComponentName).
 					WithImage("radixdev.azurecr.io/job:imagetag").
 					WithSchedulerPort(new(int32(8080))).
-					WithCommand(ts.command).WithArgs(ts.args)).
+					WithCommand(ts.componentCommand).WithArgs(ts.componentArgs)).
 				BuildRD()
 
 			batch := &radixv1.RadixBatch{
@@ -3135,32 +3490,25 @@ func (s *syncerTestSuite) Test_CommandAndArgs() {
 						Job:                  jobComponentName,
 					},
 					Jobs: []radixv1.RadixBatchJob{
-						{Name: jobName1},
+						{Name: jobName1, Command: ts.jobCommand, Args: ts.jobArgs},
 					},
 				},
 			}
-			_, err := s.radixClient.RadixV1().RadixDeployments(namespace).Create(context.Background(), rd, metav1.CreateOptions{})
+			_, err := s.radixClient.RadixV1().RadixDeployments(namespace).Create(s.T().Context(), rd, metav1.CreateOptions{})
 			s.Require().NoError(err)
-			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Create(context.Background(), batch, metav1.CreateOptions{})
+			batch, err = s.radixClient.RadixV1().RadixBatches(namespace).Create(s.T().Context(), batch, metav1.CreateOptions{})
 			s.Require().NoError(err)
 
 			sut := s.createSyncer(batch, config.Config{})
+			s.Require().NoError(sut.OnSync(s.T().Context()))
 
-			s.Require().NoError(sut.OnSync(context.Background()))
-
-			s.T().Cleanup(func() {})
-
-			jobs, err := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
-			require.NoError(t, err, "failed to list jobs")
-			if !s.Assert().Len(jobs.Items, 1, "expected one job to be created") {
-				return
-			}
-			kubeJobList, err := s.kubeClient.BatchV1().Jobs(namespace).List(context.Background(), metav1.ListOptions{})
-			require.NoError(t, err, "failed to list jobs")
+			kubeJobList, err := s.kubeClient.BatchV1().Jobs(namespace).List(s.T().Context(), metav1.ListOptions{})
+			s.Require().NoError(err, "failed to list jobs")
+			s.Require().Len(kubeJobList.Items, 1, "expected one job to be created")
 
 			kubeJobContainer := kubeJobList.Items[0].Spec.Template.Spec.Containers[0]
-			assert.Equal(t, ts.command, kubeJobContainer.Command, "command in job should match in RadixDeployment")
-			assert.Equal(t, ts.args, kubeJobContainer.Args, "args in job should match in RadixDeployment")
+			s.Equal(ts.wantCommand, kubeJobContainer.Command, "command in job should match expected")
+			s.Equal(ts.wantArgs, kubeJobContainer.Args, "args in job should match expected")
 		})
 	}
 }
