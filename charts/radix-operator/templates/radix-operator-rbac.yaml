@@ -86,6 +86,7 @@ rules:
   - replicasets
   verbs:
   - list # required to keep PersistentVolumeClaims used by ReplicaSets
+  - watch
 - apiGroups:
   - batch
   resources:
@@ -138,6 +139,7 @@ rules:
   verbs:
   - get
   - list
+  - watch
   - create
   - update
   - patch
@@ -177,6 +179,7 @@ rules:
   verbs:
     - get
     - list
+    - watch
     - create
     - update
     - delete

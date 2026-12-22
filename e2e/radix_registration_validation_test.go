@@ -9,6 +9,8 @@ import (
 	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
+	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -65,6 +67,7 @@ func TestRadixRegistrationCloneURLValidation(t *testing.T) {
 			rr := &v1.RadixRegistration{
 				Name: "test-cloneurl-validation",
 				Spec: v1.RadixRegistrationSpec{
+					AppID:             v1.ULID{ULID: ulid.Make()},
 					CloneURL:          tc.cloneURL,
 					AdGroups:          []string{"test-group"},
 					ConfigBranch:      "main",
@@ -213,6 +216,7 @@ func TestRadixRegistrationConfigBranchValidation(t *testing.T) {
 			rr := &v1.RadixRegistration{
 				Name: "test-configbranch-validation",
 				Spec: v1.RadixRegistrationSpec{
+					AppID:             v1.ULID{ULID: ulid.Make()},
 					CloneURL:          "git@github.com:equinor/test-app.git",
 					AdGroups:          []string{"test-group"},
 					ConfigBranch:      tc.configBranch,
@@ -301,6 +305,7 @@ func TestRadixRegistrationRadixConfigFullNameValidation(t *testing.T) {
 			rr := &v1.RadixRegistration{
 				Name: "test-radixconfig-validation",
 				Spec: v1.RadixRegistrationSpec{
+					AppID:               v1.ULID{ULID: ulid.Make()},
 					CloneURL:            "git@github.com:equinor/test-app.git",
 					AdGroups:            []string{"test-group"},
 					ConfigBranch:        "main",
@@ -360,6 +365,7 @@ func TestRadixRegistrationConfigurationItemValidation(t *testing.T) {
 			rr := &v1.RadixRegistration{
 				Name: "test-configitem-validation",
 				Spec: v1.RadixRegistrationSpec{
+					AppID:             v1.ULID{ULID: ulid.Make()},
 					CloneURL:          "git@github.com:equinor/test-app.git",
 					AdGroups:          []string{"test-group"},
 					ConfigBranch:      "main",
@@ -418,6 +424,7 @@ func TestRadixRegistrationAdGroupsValidation(t *testing.T) {
 			rr := &v1.RadixRegistration{
 				Name: "test-adgroups-validation",
 				Spec: v1.RadixRegistrationSpec{
+					AppID:             v1.ULID{ULID: ulid.Make()},
 					CloneURL:          "git@github.com:equinor/test-app.git",
 					AdGroups:          tc.adGroups,
 					ConfigBranch:      "main",
@@ -485,6 +492,7 @@ func TestRadixRegistrationImmutableCreator(t *testing.T) {
 	rr := &v1.RadixRegistration{
 		Name: "test-immutable-creator",
 		Spec: v1.RadixRegistrationSpec{
+			AppID:             v1.ULID{ULID: ulid.Make()},
 			CloneURL:          "git@github.com:equinor/test-app2.git",
 			AdGroups:          []string{"test-group"},
 			ConfigBranch:      "main",
@@ -519,6 +527,7 @@ func TestRadixRegistrationMutableFields(t *testing.T) {
 	rr := &v1.RadixRegistration{
 		Name: "test-mutable-fields",
 		Spec: v1.RadixRegistrationSpec{
+			AppID:             v1.ULID{ULID: ulid.Make()},
 			CloneURL:          "git@github.com:equinor/test-app3.git",
 			AdGroups:          []string{"test-group"},
 			ConfigBranch:      "main",
@@ -597,44 +606,69 @@ func TestRadixRegistrationUniqueAppID(t *testing.T) {
 	require.NoError(t, err)
 }
 
-// TestRadixRegistrationEmptyAppIDNotUnique tests that empty AppID is allowed and not checked for uniqueness
-func TestRadixRegistrationEmptyAppIDNotUnique(t *testing.T) {
+// TestRadixRegistrationAppIDRequired tests that the Kubernetes API server rejects missing or zero AppID
+func TestRadixRegistrationAppIDRequired(t *testing.T) {
 	t.Parallel()
 	c := getClient(t)
 
-	// Create two RadixRegistrations without AppID
-	rr1 := &v1.RadixRegistration{
-		Name: "test-no-appid-1",
-		Spec: v1.RadixRegistrationSpec{
-			CloneURL:          "git@github.com:equinor/test-app6.git",
-			AdGroups:          []string{"test-group"},
-			ConfigBranch:      "main",
-			ConfigurationItem: "test-item",
+	testCases := map[string]struct {
+		appID       any
+		includeKey  bool
+		shouldError bool
+	}{
+		"invalid - omitted appID": {
+			includeKey:  false,
+			shouldError: true,
+		},
+		"invalid - null appID": {
+			appID:       nil,
+			includeKey:  true,
+			shouldError: true,
+		},
+		"invalid - zero ULID string": {
+			appID:       ulid.Zero.String(),
+			includeKey:  true,
+			shouldError: true,
+		},
+		"valid - non-zero ULID": {
+			appID:       ulid.Make().String(),
+			includeKey:  true,
+			shouldError: false,
 		},
 	}
 
-	err := c.Create(t.Context(), rr1)
-	require.NoError(t, err, "Should be able to create RadixRegistration without AppID")
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			spec := map[string]any{
+				"cloneURL":          "git@github.com:equinor/test-app6.git",
+				"adGroups":          []any{"test-group"},
+				"configBranch":      "main",
+				"configurationItem": "test-item",
+			}
+			if tc.includeKey {
+				spec["appID"] = tc.appID
+			}
+			rr := &unstructured.Unstructured{
+				Object: map[string]any{
+					"metadata": map[string]any{"name": "test-appid-required"},
+					"spec":     spec,
+				},
+			}
+			rr.SetGroupVersionKind(schema.GroupVersionKind{
+				Group:   v1.SchemeGroupVersion.Group,
+				Version: v1.SchemeGroupVersion.Version,
+				Kind:    v1.KindRadixRegistration,
+			})
 
-	rr2 := &v1.RadixRegistration{
-		Name: "test-no-appid-2",
-		Spec: v1.RadixRegistrationSpec{
-			CloneURL:          "git@github.com:equinor/test-app7.git",
-			AdGroups:          []string{"test-group"},
-			ConfigBranch:      "main",
-			ConfigurationItem: "test-item",
-		},
+			err := c.Create(t.Context(), rr, client.DryRunAll)
+			if tc.shouldError {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
+			}
+		})
 	}
-
-	err = c.Create(t.Context(), rr2)
-
-	// Should succeed because empty AppID is not checked for uniqueness
-	require.NoError(t, err, "Should allow multiple RadixRegistrations without AppID")
-	err = c.Delete(t.Context(), rr2)
-	require.NoError(t, err)
-	err = c.Delete(t.Context(), rr1)
-	require.NoError(t, err)
-	t.Log("Successfully created multiple RadixRegistrations without AppID")
 }
 
 // TestRadixRegistrationRequiresAdGroups tests that a RadixRegistration cannot be created without admin groups
@@ -645,6 +679,7 @@ func TestRadixRegistrationRequiresAdGroups(t *testing.T) {
 	rr := &v1.RadixRegistration{
 		Name: "test-require-adgroups",
 		Spec: v1.RadixRegistrationSpec{
+			AppID:             v1.ULID{ULID: ulid.Make()},
 			CloneURL:          "git@github.com:equinor/test-require-adgroups.git",
 			ConfigBranch:      "main",
 			ConfigurationItem: "test-item",

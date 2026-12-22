@@ -2,112 +2,140 @@ package deployment
 
 import (
 	"context"
+	"fmt"
+	"slices"
 
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/securitycontext"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixannotations "github.com/equinor/radix-operator/pkg/apis/utils/annotations"
+	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
-	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 func (deploy *Deployment) reconcileDeployComponent(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
-	namespace := deploy.radixDeployment.Namespace
-	currentDeployment, desiredDeployment, err := deploy.getCurrentAndDesiredDeployment(ctx, namespace, deployComponent, volumes, volumeMounts)
+	// If component has manual override or HorizontalScaling is nil then delete hpa if exists before updating deployment
+	if deployComponent.GetReplicasOverride() != nil || deployComponent.GetHorizontalScaling() == nil {
+		if err := deploy.deleteScaledObjectIfExists(ctx, deployComponent.GetName()); err != nil {
+			return err
+		}
+		if err := deploy.deleteTargetAuthenticationIfExists(ctx, deployComponent.GetName()); err != nil {
+			return err
+		}
+	}
+
+	return deploy.createOrUpdateDeployment(ctx, deployComponent, volumes, volumeMounts)
+}
+
+func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
+	appName := deploy.radixDeployment.Spec.AppName //nolint:staticcheck
+	log.Ctx(ctx).Debug().Msgf("Reconcile deployment config for application: %s.", appName)
+
+	depl := &appsv1.Deployment{
+		Name:      deployComponent.GetName(),
+		Namespace: deploy.radixDeployment.Namespace,
+	}
+
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, depl, func() error {
+		runtime := deployComponent.GetRuntime()
+		runtimeTemplate, err := deploy.cfg.Runtime.ResolveTemplate(runtime, config.ComponentTemplateSelector(), deployComponent.GetName())
+		if err != nil {
+			return err
+		}
+
+		containerSecurityCtx := &corev1.SecurityContext{}
+		if readOnlyFS := deployComponent.GetReadOnlyFileSystem(); readOnlyFS != nil {
+			containerSecurityCtx.ReadOnlyRootFilesystem = readOnlyFS
+		}
+		if runAsUser := deployComponent.GetRunAsUser(); runAsUser != nil {
+			containerSecurityCtx.RunAsUser = runAsUser
+		}
+
+		environmentVariables := GetEnvironmentVariables(deploy.cfg, appName, deploy.radixDeployment, deployComponent)
+
+		resources, err := deployComponent.GetResources().ToCoreV1()
+		if err != nil {
+			return fmt.Errorf("failed to get core resource requirements for job component %s: %w", deployComponent.GetName(), err)
+		}
+
+		podTemplate, err := kubemerge.MergePodTemplate(runtimeTemplate, corev1.PodTemplateSpec{
+			Labels:      deploy.getDeploymentPodLabels(deployComponent),
+			Annotations: deploy.getDeploymentPodAnnotations(deployComponent),
+			Spec: corev1.PodSpec{
+				Containers: []corev1.Container{
+					{
+						Name:            deployComponent.GetName(),
+						Image:           deployComponent.GetImage(),
+						Command:         deployComponent.GetCommand(),
+						Args:            deployComponent.GetArgs(),
+						Ports:           getContainerPorts(deployComponent),
+						Env:             environmentVariables,
+						VolumeMounts:    volumeMounts,
+						SecurityContext: containerSecurityCtx,
+						Resources:       resources,
+					},
+				},
+				ImagePullSecrets: deploy.getDeploymentPodImagePullSecrets(),
+				Affinity: &corev1.Affinity{
+					PodAntiAffinity: getComponentPodAntiAffinity(appName, deployComponent.GetName()),
+				},
+				ServiceAccountName:       GetComponentServiceAccountName(deployComponent),
+				DeprecatedServiceAccount: GetComponentServiceAccountName(deployComponent), //nolint:staticcheck // the API server mirrors serviceAccountName here; set it to avoid an Update on every sync
+				Volumes:                  volumes,
+			},
+		})
+		if err != nil {
+			return fmt.Errorf("failed to merge pod spec for component deployment %s: %w", deployComponent.GetName(), err)
+		}
+		utils.SanitizePodResources(&podTemplate.Spec)
+
+		containerIdx := slices.IndexFunc(podTemplate.Spec.Containers, func(c corev1.Container) bool { return c.Name == deployComponent.GetName() })
+		if containerIdx < 0 {
+			return fmt.Errorf("failed to find container %s in pod template for component deployment", deployComponent.GetName())
+		}
+		componentContainer := &podTemplate.Spec.Containers[containerIdx]
+		//Sanitize ReadinessProbes:
+		if hc := deployComponent.GetHealthChecks(); hc != nil {
+			componentContainer.ReadinessProbe = hc.ReadinessProbe.MapToCoreProbe()
+			componentContainer.LivenessProbe = hc.LivenessProbe.MapToCoreProbe()
+			componentContainer.StartupProbe = hc.StartupProbe.MapToCoreProbe()
+		} else {
+			readinessProbe := getDefaultReadinessProbeForComponent(deploy.cfg, deployComponent)
+			componentContainer.ReadinessProbe = readinessProbe
+			componentContainer.LivenessProbe = nil
+			componentContainer.StartupProbe = nil
+		}
+
+		depl.Labels = radixlabels.Merge(depl.Labels, deploy.getDeploymentLabels(deployComponent))
+		depl.Annotations = radixannotations.Merge(depl.Annotations, deploy.getDeploymentAnnotations())
+		depl.Spec.Replicas = new(getDeployComponentReplicas(deployComponent, depl.Spec.Replicas))
+		depl.Spec.Strategy = getDeploymentStrategy(deploy.cfg)
+		depl.Spec.RevisionHistoryLimit = getRevisionHistoryLimit(deployComponent)
+		depl.Spec.Template = podTemplate
+		depl.Spec.Selector = &metav1.LabelSelector{
+			MatchLabels: radixlabels.ForComponentName(deployComponent.GetName()),
+		}
+
+		depl.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(deploy.radixDeployment, depl, deploy.dynamicClient.Scheme())
+	})
 	if err != nil {
 		return err
 	}
-
-	// If component has manual override or HorizontalScaling is nil then delete hpa if exists before updating deployment
-	if deployComponent.GetReplicasOverride() != nil || deployComponent.GetHorizontalScaling() == nil {
-		if err = deploy.deleteScaledObjectIfExists(ctx, deployComponent.GetName()); err != nil {
-			return err
-		}
-		if err = deploy.deleteTargetAuthenticationIfExists(ctx, deployComponent.GetName()); err != nil {
-			return err
-		}
-	}
-	return deploy.kubeutil.ApplyDeployment(ctx, namespace, currentDeployment, desiredDeployment)
-}
-
-func (deploy *Deployment) getCurrentAndDesiredDeployment(ctx context.Context, namespace string, deployComponent v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*appsv1.Deployment, *appsv1.Deployment, error) {
-	currentDeployment, desiredDeployment, err := deploy.getDesiredDeployment(ctx, namespace, deployComponent, volumes, volumeMounts)
-	if err != nil {
-		return nil, nil, err
-	}
-	return currentDeployment, desiredDeployment, err
-}
-
-func (deploy *Deployment) getDesiredDeployment(ctx context.Context, namespace string, deployComponent v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*appsv1.Deployment, *appsv1.Deployment, error) {
-	currentDeployment, err := deploy.kubeutil.GetDeployment(ctx, namespace, deployComponent.GetName())
-
-	if err == nil && currentDeployment != nil {
-		desiredDeployment, err := deploy.getDesiredUpdatedDeploymentConfig(ctx, deployComponent, currentDeployment, volumes, volumeMounts)
-		if err != nil {
-			return nil, nil, err
-		}
-		log.Ctx(ctx).Debug().Msgf("Deployment object %s already exists in namespace %s, updating the object now", currentDeployment.GetName(), namespace)
-		return currentDeployment, desiredDeployment, nil
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", depl.Namespace).Str("deployment", depl.Name).Str("op", string(op)).Msg("reconcile Deployment")
 	}
 
-	if !k8sErrors.IsNotFound(err) {
-		return nil, nil, err
-	}
-
-	desiredDeployment, err := deploy.getDesiredCreatedDeploymentConfig(ctx, deployComponent, volumes, volumeMounts)
-	if err != nil {
-		return nil, nil, err
-	}
-	log.Ctx(ctx).Debug().Msgf("Creating Deployment: %s in namespace %s", desiredDeployment.Name, namespace)
-	return currentDeployment, desiredDeployment, nil
-}
-
-func (deploy *Deployment) getDesiredCreatedDeploymentConfig(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*appsv1.Deployment, error) {
-	log.Ctx(ctx).Debug().Msgf("Get desired created deployment config for application: %s.", deploy.radixDeployment.Spec.AppName) //nolint:staticcheck
-
-	desiredDeployment := &appsv1.Deployment{
-		Labels: make(map[string]string), Annotations: make(map[string]string),
-		Spec: appsv1.DeploymentSpec{
-			Replicas: new(defaults.DefaultReplicas),
-			Selector: &metav1.LabelSelector{MatchLabels: make(map[string]string)},
-			Template: corev1.PodTemplateSpec{
-				ObjectMeta: metav1.ObjectMeta{Labels: make(map[string]string), Annotations: make(map[string]string)},
-				Spec:       corev1.PodSpec{Containers: []corev1.Container{{Name: deployComponent.GetName()}}},
-			},
-		},
-	}
-
-	err := deploy.setDesiredDeploymentProperties(ctx, deployComponent, desiredDeployment, volumes, volumeMounts)
-	return desiredDeployment, err
-}
-
-func (deploy *Deployment) getDesiredUpdatedDeploymentConfig(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, currentDeployment *appsv1.Deployment, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*appsv1.Deployment, error) {
-	log.Ctx(ctx).Debug().Msgf("Get desired updated deployment config for application: %s.", deploy.radixDeployment.Spec.AppName) //nolint:staticcheck
-
-	desiredDeployment := currentDeployment.DeepCopy()
-	err := deploy.setDesiredDeploymentProperties(ctx, deployComponent, desiredDeployment, volumes, volumeMounts)
-
-	// When HPA is enabled for a component, the HPA controller will scale the Deployment up/down by changing Replicas
-	// We must keep this value as long as replicas >= 0.
-	// Current replicas will be 0 if the component was previously stopped (replicas set explicitly to 0)
-	// Do not override replicas if override is set
-	hs := deployComponent.GetHorizontalScaling()
-	override := deployComponent.GetReplicasOverride()
-	if hs != nil && override == nil {
-		if replicas := currentDeployment.Spec.Replicas; replicas != nil && *replicas > 0 {
-			desiredDeployment.Spec.Replicas = currentDeployment.Spec.Replicas
-		}
-	}
-
-	return desiredDeployment, err
+	return nil
 }
 
 func (deploy *Deployment) getDeploymentPodLabels(deployComponent v1.RadixCommonDeployComponent) map[string]string {
@@ -164,75 +192,6 @@ func (deploy *Deployment) getDeploymentAnnotations() map[string]string {
 	)
 }
 
-func (deploy *Deployment) setDesiredDeploymentProperties(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, desiredDeployment *appsv1.Deployment, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
-	appName, componentName := deploy.radixDeployment.Spec.AppName, deployComponent.GetName() //nolint:staticcheck
-
-	desiredDeployment.ObjectMeta.Name = deployComponent.GetName()
-	desiredDeployment.ObjectMeta.OwnerReferences = []metav1.OwnerReference{getOwnerReferenceOfDeployment(deploy.radixDeployment)}
-	desiredDeployment.ObjectMeta.Labels = deploy.getDeploymentLabels(deployComponent)
-	desiredDeployment.ObjectMeta.Annotations = deploy.getDeploymentAnnotations()
-
-	desiredDeployment.Spec.Selector.MatchLabels = radixlabels.ForComponentName(componentName)
-	desiredDeployment.Spec.Replicas = new(getDeployComponentReplicas(deployComponent))
-	desiredDeployment.Spec.RevisionHistoryLimit = getRevisionHistoryLimit(deployComponent)
-	desiredDeployment.Spec.Strategy = getDeploymentStrategy(deploy.cfg)
-	desiredDeployment.Spec.Template.ObjectMeta.Labels = deploy.getDeploymentPodLabels(deployComponent)
-	desiredDeployment.Spec.Template.ObjectMeta.Annotations = deploy.getDeploymentPodAnnotations(deployComponent)
-
-	desiredDeployment.Spec.Template.Spec.ImagePullSecrets = deploy.getDeploymentPodImagePullSecrets()
-	desiredDeployment.Spec.Template.Spec.SecurityContext = securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault))
-
-	desiredDeployment.Spec.Template.Spec.AutomountServiceAccountToken = new(false)
-	desiredDeployment.Spec.Template.Spec.ServiceAccountName = GetComponentServiceAccountName(deployComponent)
-	desiredDeployment.Spec.Template.Spec.Affinity = utils.GetAffinityForDeployComponent(ctx, deployComponent, appName, componentName)
-	desiredDeployment.Spec.Template.Spec.Tolerations = utils.GetDeploymentPodSpecTolerations(deployComponent)
-
-	desiredDeployment.Spec.Template.Spec.Volumes = volumes
-
-	options := []securitycontext.ContainerOption{
-		securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault),
-		securitycontext.WithReadOnlyRootFileSystem(deployComponent.GetReadOnlyFileSystem()),
-	}
-
-	if runAsUser := deployComponent.GetRunAsUser(); runAsUser != nil {
-		options = append(options, securitycontext.WithContainerRunAsUser(*runAsUser))
-	}
-
-	containerSecurityCtx := securitycontext.Container(options...)
-	desiredDeployment.Spec.Template.Spec.Containers[0].Image = deployComponent.GetImage()
-	desiredDeployment.Spec.Template.Spec.Containers[0].Ports = getContainerPorts(deployComponent)
-	desiredDeployment.Spec.Template.Spec.Containers[0].ImagePullPolicy = corev1.PullAlways
-	desiredDeployment.Spec.Template.Spec.Containers[0].SecurityContext = containerSecurityCtx
-	resources, err := utils.GetResourceRequirements(deployComponent)
-	if err != nil {
-		return err
-	}
-	desiredDeployment.Spec.Template.Spec.Containers[0].Resources = resources
-	desiredDeployment.Spec.Template.Spec.Containers[0].Command = deployComponent.GetCommand()
-	desiredDeployment.Spec.Template.Spec.Containers[0].Args = deployComponent.GetArgs()
-
-	desiredDeployment.Spec.Template.Spec.Containers[0].VolumeMounts = volumeMounts
-
-	if hc := deployComponent.GetHealthChecks(); hc != nil {
-		desiredDeployment.Spec.Template.Spec.Containers[0].ReadinessProbe = hc.ReadinessProbe.MapToCoreProbe()
-		desiredDeployment.Spec.Template.Spec.Containers[0].LivenessProbe = hc.LivenessProbe.MapToCoreProbe()
-		desiredDeployment.Spec.Template.Spec.Containers[0].StartupProbe = hc.StartupProbe.MapToCoreProbe()
-	} else {
-		readinessProbe := getDefaultReadinessProbeForComponent(deploy.cfg, deployComponent)
-		desiredDeployment.Spec.Template.Spec.Containers[0].ReadinessProbe = readinessProbe
-		desiredDeployment.Spec.Template.Spec.Containers[0].LivenessProbe = nil
-		desiredDeployment.Spec.Template.Spec.Containers[0].StartupProbe = nil
-	}
-
-	environmentVariables, err := GetEnvironmentVariablesForRadixOperator(ctx, deploy.kubeutil, deploy.cfg, appName, deploy.radixDeployment, deployComponent)
-	if err != nil {
-		return err
-	}
-	desiredDeployment.Spec.Template.Spec.Containers[0].Env = environmentVariables
-
-	return nil
-}
-
 func (deploy *Deployment) getRadixBranchAndCommitId() (string, string) {
 	const branchKey, commitIDKey = "radix-branch", "radix-commit"
 	rdLabels := deploy.radixDeployment.Labels
@@ -251,9 +210,15 @@ func isComponentStopped(deployComponent v1.RadixCommonDeployComponent) bool {
 	return replicas != nil && *replicas == 0
 }
 
-func getDeployComponentReplicas(deployComponent v1.RadixCommonDeployComponent) int32 {
+func getDeployComponentReplicas(deployComponent v1.RadixCommonDeployComponent, prevReplicas *int32) int32 {
 	if override := deployComponent.GetReplicasOverride(); override != nil {
 		return int32(*override)
+	}
+
+	// Keep the HPA-managed replica count when scaling is active, except when prevReplicas is 0
+	// (e.g. component was previously stopped via ReplicasOverride=0) so starting it again scales back up from spec.
+	if hs := deployComponent.GetHorizontalScaling(); hs != nil && prevReplicas != nil && *prevReplicas > 0 {
+		return *prevReplicas
 	}
 
 	componentReplicas := defaults.DefaultReplicas
@@ -297,24 +262,19 @@ func getDeploymentStrategy(cfg config.Config) appsv1.DeploymentStrategy {
 }
 
 func (deploy *Deployment) garbageCollectDeploymentsNoLongerInSpec(ctx context.Context) error {
-	deployments, err := deploy.kubeutil.ListDeployments(ctx, deploy.radixDeployment.GetNamespace())
-	if err != nil {
+	deployments := &appsv1.DeploymentList{}
+	if err := deploy.dynamicClient.List(ctx, deployments, client.InNamespace(deploy.radixDeployment.GetNamespace())); err != nil {
 		return err
 	}
 
-	for _, deployment := range deployments {
-		componentName, ok := RadixComponentNameFromComponentLabel(deployment)
+	for _, deployment := range deployments.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&deployment)
 		if !ok {
 			continue
 		}
 
-		if deploy.isEligibleForGarbageCollectComponent(componentName, deployment) {
-			propagationPolicy := metav1.DeletePropagationForeground
-			deleteOption := metav1.DeleteOptions{
-				PropagationPolicy: &propagationPolicy,
-			}
-			err = deploy.kubeclient.AppsV1().Deployments(deploy.radixDeployment.GetNamespace()).Delete(ctx, deployment.Name, deleteOption)
-			if err != nil {
+		if deploy.isEligibleForGarbageCollectComponent(componentName, &deployment) {
+			if err := deploy.dynamicClient.Delete(ctx, &deployment, client.PropagationPolicy(metav1.DeletePropagationForeground)); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -375,4 +335,31 @@ func getContainerPorts(deployComponent v1.RadixCommonDeployComponent) []corev1.C
 		ports = append(ports, containerPort)
 	}
 	return ports
+}
+
+func getComponentPodAntiAffinity(appName string, componentName string) *corev1.PodAntiAffinity {
+	return &corev1.PodAntiAffinity{
+		PreferredDuringSchedulingIgnoredDuringExecution: []corev1.WeightedPodAffinityTerm{
+			{
+				Weight: 1,
+				PodAffinityTerm: corev1.PodAffinityTerm{
+					LabelSelector: &metav1.LabelSelector{
+						MatchExpressions: []metav1.LabelSelectorRequirement{
+							{
+								Key:      kube.RadixAppLabel,
+								Operator: metav1.LabelSelectorOpIn,
+								Values:   []string{appName},
+							},
+							{
+								Key:      kube.RadixComponentLabel,
+								Operator: metav1.LabelSelectorOpIn,
+								Values:   []string{componentName},
+							},
+						},
+					},
+					TopologyKey: corev1.LabelHostname,
+				},
+			},
+		},
+	}
 }

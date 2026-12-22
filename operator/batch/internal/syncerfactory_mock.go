@@ -14,11 +14,9 @@ import (
 
 	batch "github.com/equinor/radix-operator/pkg/apis/batch"
 	config "github.com/equinor/radix-operator/pkg/apis/config"
-	kube "github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	versioned "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	gomock "go.uber.org/mock/gomock"
-	kubernetes "k8s.io/client-go/kubernetes"
+	client "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 // MockSyncerFactory is a mock of SyncerFactory interface.
@@ -46,9 +44,9 @@ func (m *MockSyncerFactory) EXPECT() *MockSyncerFactoryMockRecorder {
 }
 
 // CreateSyncer mocks base method.
-func (m *MockSyncerFactory) CreateSyncer(kubeclient kubernetes.Interface, kubeutil *kube.Kube, radixclient versioned.Interface, registration *v1.RadixRegistration, radixBatch *v1.RadixBatch, arg5 config.Config, options ...batch.SyncerOption) batch.Syncer {
+func (m *MockSyncerFactory) CreateSyncer(dynamicClient client.Client, registration *v1.RadixRegistration, radixBatch *v1.RadixBatch, arg3 config.Config, options ...batch.SyncerOption) batch.Syncer {
 	m.ctrl.T.Helper()
-	varargs := []any{kubeclient, kubeutil, radixclient, registration, radixBatch, arg5}
+	varargs := []any{dynamicClient, registration, radixBatch, arg3}
 	for _, a := range options {
 		varargs = append(varargs, a)
 	}
@@ -58,8 +56,8 @@ func (m *MockSyncerFactory) CreateSyncer(kubeclient kubernetes.Interface, kubeut
 }
 
 // CreateSyncer indicates an expected call of CreateSyncer.
-func (mr *MockSyncerFactoryMockRecorder) CreateSyncer(kubeclient, kubeutil, radixclient, registration, radixBatch, arg5 any, options ...any) *gomock.Call {
+func (mr *MockSyncerFactoryMockRecorder) CreateSyncer(dynamicClient, registration, radixBatch, arg3 any, options ...any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	varargs := append([]any{kubeclient, kubeutil, radixclient, registration, radixBatch, arg5}, options...)
+	varargs := append([]any{dynamicClient, registration, radixBatch, arg3}, options...)
 	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateSyncer", reflect.TypeOf((*MockSyncerFactory)(nil).CreateSyncer), varargs...)
 }

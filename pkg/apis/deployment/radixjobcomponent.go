@@ -52,7 +52,7 @@ func (c *jobComponentsBuilder) JobComponents(ctx context.Context) ([]v1.RadixDep
 		if !radixJobComponent.GetEnabledForEnvironmentConfig(environmentSpecificConfig) {
 			continue
 		}
-		deployJob, err := c.buildJobComponent(ctx, radixJobComponent, environmentSpecificConfig, c.defaultEnvVars)
+		deployJob, err := c.buildJobComponent(radixJobComponent, environmentSpecificConfig, c.defaultEnvVars)
 		if err != nil {
 			return nil, err
 		}
@@ -75,7 +75,7 @@ func (c *jobComponentsBuilder) getEnvironmentConfig(appJob v1.RadixJobComponent)
 	return nil
 }
 
-func (c *jobComponentsBuilder) buildJobComponent(ctx context.Context, radixJobComponent v1.RadixJobComponent, environmentSpecificConfig *v1.RadixJobComponentEnvironmentConfig, defaultEnvVars v1.EnvVarsMap) (*v1.RadixDeployJobComponent, error) {
+func (c *jobComponentsBuilder) buildJobComponent(radixJobComponent v1.RadixJobComponent, environmentSpecificConfig *v1.RadixJobComponentEnvironmentConfig, defaultEnvVars v1.EnvVarsMap) (*v1.RadixDeployJobComponent, error) {
 	componentName := radixJobComponent.Name
 	componentImage := c.componentImages[componentName]
 

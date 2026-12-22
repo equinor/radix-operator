@@ -4,6 +4,7 @@ metadata:
   name: testapp
   uid: 06f85c67-1b2e-11e9-8b32-460b5df101fc
 spec:
+  appID: 01JZATE0C4S08NN83882S41ZTG
   repository: "https://github.com/equinor/testapp"
   cloneURL: "git@github.com:equinor/testapp.git"
   adGroups: ["Tardis"]

@@ -91,7 +91,7 @@ func CreateRequireConfigurationItemValidator(required bool) validatorFunc {
 func createRequireUniqueAppIdValidator(client client.Client) validatorFunc {
 	return func(ctx context.Context, rr *radixv1.RadixRegistration) (string, error) {
 		if rr.Spec.AppID.IsZero() {
-			return "", nil // AppID is not required
+			return "", ErrAppIdIsRequired
 		}
 
 		existingRRs := radixv1.RadixRegistrationList{}

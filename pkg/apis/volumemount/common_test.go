@@ -1,15 +1,14 @@
 package volumemount
 
 import (
-	"github.com/equinor/radix-operator/pkg/apis/kube"
+	"context"
+
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	operatorUtils "github.com/equinor/radix-operator/pkg/apis/utils"
-	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
-	kedafake "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned/fake"
 	"github.com/stretchr/testify/suite"
-	"k8s.io/client-go/kubernetes"
-	"k8s.io/client-go/kubernetes/fake"
-	secretproviderfake "sigs.k8s.io/secrets-store-csi-driver/pkg/client/clientset/versioned/fake"
+	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type volumeMountTestScenario struct {
@@ -22,8 +21,7 @@ type volumeMountTestScenario struct {
 
 type testSuite struct {
 	suite.Suite
-	kubeClient kubernetes.Interface
-	kubeUtil   *kube.Kube
+	dynamicClient client.Client
 }
 
 func (s *testSuite) SetupTest() {
@@ -35,10 +33,26 @@ func (s *testSuite) SetupSubTest() {
 }
 
 func (s *testSuite) setupTest() {
-	kubeClient := fake.NewSimpleClientset()
-	radixClient := radixfake.NewSimpleClientset() // nolint:staticcheck // SA1019: Ignore linting deprecated fields
-	s.kubeClient = kubeClient
-	s.kubeUtil, _ = kube.New(kubeClient, radixClient, kedafake.NewSimpleClientset(), secretproviderfake.NewSimpleClientset())
+	s.dynamicClient = test.CreateClient()
+}
+
+func (s *testSuite) createEnvNamespace(appName, envName string) string {
+	ns := operatorUtils.GetEnvironmentNamespace(appName, envName)
+	err := s.dynamicClient.Create(context.Background(), &corev1.Namespace{Name: ns})
+	s.Require().NoError(client.IgnoreAlreadyExists(err))
+	return ns
+}
+
+func (s *testSuite) getPVC(namespace, name string) (*corev1.PersistentVolumeClaim, error) {
+	pvc := &corev1.PersistentVolumeClaim{}
+	err := s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: namespace, Name: name}, pvc)
+	return pvc, err
+}
+
+func (s *testSuite) getPV(name string) (*corev1.PersistentVolume, error) {
+	pv := &corev1.PersistentVolume{}
+	err := s.dynamicClient.Get(context.Background(), client.ObjectKey{Name: name}, pv)
+	return pv, err
 }
 
 func buildRd(appName string, environment string, componentName string, identityAzureClientId string, radixVolumeMounts []radixv1.RadixVolumeMount) *radixv1.RadixDeployment {

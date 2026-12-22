@@ -7,8 +7,12 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
+	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 func (deploy *Deployment) createOrUpdateService(ctx context.Context, deployComponent v1.RadixCommonDeployComponent) error {
@@ -17,40 +21,38 @@ func (deploy *Deployment) createOrUpdateService(ctx context.Context, deployCompo
 	if len(ports) == 0 {
 		return nil
 	}
-	service := getServiceConfig(deployComponent, deploy.radixDeployment, ports)
-	return deploy.kubeutil.ApplyService(ctx, namespace, service)
-}
-
-func getServiceConfig(component v1.RadixCommonDeployComponent, radixDeployment *v1.RadixDeployment, componentPorts []v1.ComponentPort) *corev1.Service {
-	ownerReference := []metav1.OwnerReference{
-		getOwnerReferenceOfDeployment(radixDeployment),
+	svc := &corev1.Service{
+		Name:      deployComponent.GetName(),
+		Namespace: namespace,
 	}
-
-	service := &corev1.Service{
-		Name: component.GetName(),
-		Labels: map[string]string{
-			kube.RadixAppLabel:       radixDeployment.Spec.AppName, //nolint:staticcheck
-			kube.RadixComponentLabel: component.GetName(),
-		},
-		OwnerReferences: ownerReference,
-		Spec: corev1.ServiceSpec{
-			Type:     corev1.ServiceTypeClusterIP,
-			Selector: map[string]string{kube.RadixComponentLabel: component.GetName()},
-			Ports:    utils.GetServicePorts(componentPorts),
-		},
-	}
-
-	return service
-}
-
-func (deploy *Deployment) garbageCollectServicesNoLongerInSpec(ctx context.Context) error {
-	services, err := deploy.kubeutil.ListServices(ctx, deploy.radixDeployment.GetNamespace())
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, svc, func() error {
+		svc.Labels = radixlabels.Merge(svc.Labels, map[string]string{
+			kube.RadixAppLabel:       deploy.radixDeployment.Spec.AppName, //nolint:staticcheck
+			kube.RadixComponentLabel: deployComponent.GetName(),
+		})
+		svc.Spec.Type = corev1.ServiceTypeClusterIP
+		svc.Spec.Selector = map[string]string{kube.RadixComponentLabel: deployComponent.GetName()}
+		svc.Spec.Ports = utils.GetServicePorts(ports)
+		svc.ObjectMeta.OwnerReferences = []metav1.OwnerReference{}
+		return controllerutil.SetControllerReference(deploy.radixDeployment, svc, deploy.dynamicClient.Scheme())
+	})
 	if err != nil {
 		return err
 	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", svc.Namespace).Str("service", svc.Name).Str("op", string(op)).Msg("reconcile component Service")
+	}
+	return nil
+}
 
-	for _, service := range services {
-		componentName, ok := RadixComponentNameFromComponentLabel(service)
+func (deploy *Deployment) garbageCollectServicesNoLongerInSpec(ctx context.Context) error {
+	services := &corev1.ServiceList{}
+	if err := deploy.dynamicClient.List(ctx, services, client.InNamespace(deploy.radixDeployment.GetNamespace())); err != nil {
+		return err
+	}
+
+	for _, service := range services.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&service)
 		if !ok {
 			continue
 		}
@@ -59,8 +61,8 @@ func (deploy *Deployment) garbageCollectServicesNoLongerInSpec(ctx context.Conte
 		if _, isBatchService := service.Labels[kube.RadixBatchNameLabel]; isBatchService {
 			continue // Batch job services are owned and garbage-collected by their RadixBatch resource
 		}
-		if deploy.isEligibleForGarbageCollectServiceForComponent(service, componentName) {
-			if err := deploy.kubeclient.CoreV1().Services(deploy.radixDeployment.GetNamespace()).Delete(ctx, service.Name, metav1.DeleteOptions{}); err != nil {
+		if deploy.isEligibleForGarbageCollectServiceForComponent(&service, componentName) {
+			if err := deploy.dynamicClient.Delete(ctx, &service); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}

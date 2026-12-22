@@ -2,6 +2,7 @@ package deployment
 
 import (
 	"context"
+	"fmt"
 	"maps"
 	"slices"
 	"sort"
@@ -14,29 +15,22 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
-// GetEnvironmentVariablesForRadixOperator Provides RADIX_* environment variables for Radix operator.
-// It requires service account having access to config map in default namespace.
-func GetEnvironmentVariablesForRadixOperator(ctx context.Context, kubeutil *kube.Kube, cfg config.Config, appName string, radixDeployment *v1.RadixDeployment, deployComponent v1.RadixCommonDeployComponent) ([]corev1.EnvVar, error) {
-	envVarsConfigMap, _, err := kubeutil.GetOrCreateEnvVarsConfigMapAndMetadataMap(ctx, radixDeployment.GetNamespace(), appName, deployComponent.GetName())
-	if err != nil {
-		return nil, err
-	}
-
-	return GetEnvironmentVariables(appName, cfg, radixDeployment, deployComponent, envVarsConfigMap), nil
-}
-
 // GetEnvironmentVariables builds the effective container environment variables for a component.
-func GetEnvironmentVariables(appName string, cfg config.Config, radixDeployment *v1.RadixDeployment, deployComponent v1.RadixCommonDeployComponent, envVarConfigMap *corev1.ConfigMap) []corev1.EnvVar {
+// It does not read or modify the env-vars config-map, which is created and updated by createOrUpdateVariablesConfigMap.
+func GetEnvironmentVariables(cfg config.Config, appName string, radixDeployment *v1.RadixDeployment, deployComponent v1.RadixCommonDeployComponent) []corev1.EnvVar {
 	var (
 		namespace          = radixDeployment.Namespace
 		currentEnvironment = radixDeployment.Spec.Environment
 	)
 
-	var envVars = getEnvVars(envVarConfigMap, deployComponent.GetEnvironmentVariables())
+	var envVars = getComponentEnvVars(kube.GetEnvVarsConfigMapName(deployComponent.GetName()), deployComponent.GetEnvironmentVariables())
 
 	envVars = appendDefaultEnvVars(envVars, cfg, currentEnvironment, namespace, appName, deployComponent)
 
@@ -50,48 +44,21 @@ func GetEnvironmentVariables(appName string, cfg config.Config, radixDeployment 
 	return envVars
 }
 
-func getEnvVars(envVarConfigMap *corev1.ConfigMap, deployComponentEnvVars v1.EnvVarsMap) []corev1.EnvVar {
-	envVarConfigMapName := envVarConfigMap.GetName()
+// getComponentEnvVars references every non-Radix env-var from the env-vars config-map, since they can be changed in Radix console.
+// A missing config-map key is intentionally not handled here: Kubernetes will not start the container until it is set.
+func getComponentEnvVars(envVarConfigMapName string, deployComponentEnvVars v1.EnvVarsMap) []corev1.EnvVar {
 	var resultEnvVars []corev1.EnvVar
-	usedConfigMapEnvVarNames := map[string]bool{}
 	// maps must be sorted to prevent random order of env variable in deployment
 	// during stop/start/restart of a single component to prevent restart of other components
-	for _, envVarName := range slices.Sorted(maps.Keys(envVarConfigMap.Data)) {
+	for _, envVarName := range slices.Sorted(maps.Keys(deployComponentEnvVars)) {
+		// RADIX_* env-vars are never stored in the config-map
 		if utils.IsRadixEnvVar(envVarName) {
+			resultEnvVars = append(resultEnvVars, corev1.EnvVar{Name: envVarName, Value: deployComponentEnvVars[envVarName]})
 			continue
 		}
 		resultEnvVars = append(resultEnvVars, createEnvVarWithConfigMapRef(envVarConfigMapName, envVarName))
-		usedConfigMapEnvVarNames[envVarName] = true
 	}
-
-	// add env-vars, not existing in config-map
-	for envVarName, envVarValue := range deployComponentEnvVars {
-		if _, ok := usedConfigMapEnvVarNames[envVarName]; !ok {
-			resultEnvVars = append(resultEnvVars, corev1.EnvVar{
-				Name:  envVarName,
-				Value: envVarValue,
-			})
-		}
-	}
-
 	return resultEnvVars
-}
-
-func removeFromConfigMapEnvVarsNotExistingInRadixconfig(envVarsMap v1.EnvVarsMap, envVarConfigMap *corev1.ConfigMap) {
-	envVarCmRefs := maps.Keys(envVarConfigMap.Data)
-	for envVarName := range envVarCmRefs {
-		if _, ok := envVarsMap[envVarName]; !ok {
-			delete(envVarConfigMap.Data, envVarName)
-		}
-	}
-}
-
-func removeFromConfigMapEnvVarsMetadataNotExistingInEnvVarsConfigMap(envVarConfigMap *corev1.ConfigMap, envVarMetadataMap map[string]kube.EnvVarMetadata) {
-	for envVarName := range envVarMetadataMap {
-		if _, ok := envVarConfigMap.Data[envVarName]; !ok {
-			delete(envVarMetadataMap, envVarName)
-		}
-	}
 }
 
 func createEnvVarWithConfigMapRef(envVarConfigMapName, envVarName string) corev1.EnvVar {
@@ -157,62 +124,99 @@ func getPortNumbersAndNamesString(ports []v1.ComponentPort) (string, string) {
 	return portNumbers.String(), portNames.String()
 }
 
-func (deploy *Deployment) createOrUpdateEnvironmentVariableConfigMaps(ctx context.Context, deployComponent v1.RadixCommonDeployComponent) error {
-	currentEnvVarsConfigMap, envVarsMetadataConfigMap, err := deploy.kubeutil.GetOrCreateEnvVarsConfigMapAndMetadataMap(ctx, deploy.radixDeployment.GetNamespace(), deploy.radixDeployment.Spec.AppName, deployComponent.GetName()) //nolint:staticcheck
+// createOrUpdateVariablesAndMetadataConfigMaps creates or updates the env-vars-metadata and env-vars config-maps for the component.
+// Metadata is updated first, as it decides which variables keep the value changed in Radix console.
+func (deploy *Deployment) createOrUpdateVariablesAndMetadataConfigMaps(ctx context.Context, deployComponent v1.RadixCommonDeployComponent) error {
+	metadata, err := deploy.createOrUpdateVariablesMetadataConfigMap(ctx, deployComponent)
 	if err != nil {
 		return err
 	}
-	desiredEnvVarsConfigMap := currentEnvVarsConfigMap.DeepCopy()
-	envVarsMetadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(ctx, envVarsMetadataConfigMap)
-	if err != nil {
-		return err
-	}
-
-	buildEnvVarsFromRadixConfig(ctx, deployComponent.GetEnvironmentVariables(), desiredEnvVarsConfigMap, envVarsMetadataMap)
-
-	err = deploy.kubeutil.ApplyConfigMap(ctx, deploy.radixDeployment.Namespace, currentEnvVarsConfigMap, desiredEnvVarsConfigMap)
-	if err != nil {
-		return err
-	}
-	return deploy.kubeutil.ApplyEnvVarsMetadataConfigMap(ctx, deploy.radixDeployment.Namespace, envVarsMetadataConfigMap, envVarsMetadataMap)
+	return deploy.createOrUpdateVariablesConfigMap(ctx, deployComponent, metadata)
 }
 
-func buildEnvVarsFromRadixConfig(ctx context.Context, radixConfigEnvVars v1.EnvVarsMap, envVarConfigMap *corev1.ConfigMap, envVarMetadataMap map[string]kube.EnvVarMetadata) {
-	if radixConfigEnvVars == nil {
-		log.Ctx(ctx).Debug().Msg("No environment variables are set for this RadixDeployment in radixconfig")
-		return
+// createOrUpdateVariablesMetadataConfigMap creates or updates the env-vars-metadata config-map for the component.
+// It must be called before createOrUpdateVariablesConfigMap, which needs the returned metadata to keep values changed in Radix console.
+func (deploy *Deployment) createOrUpdateVariablesMetadataConfigMap(ctx context.Context, deployComponent v1.RadixCommonDeployComponent) (map[string]kube.EnvVarMetadata, error) {
+	namespace := deploy.radixDeployment.GetNamespace()
+	appName := deploy.radixDeployment.Spec.AppName //nolint:staticcheck
+	componentName := deployComponent.GetName()
+
+	currentVarsConfigMap := &corev1.ConfigMap{}
+	if err := deploy.dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: kube.GetEnvVarsConfigMapName(componentName)}, currentVarsConfigMap); client.IgnoreNotFound(err) != nil {
+		return nil, fmt.Errorf("failed to get environment variables config-map for component %s: %w", componentName, err)
 	}
 
-	for envVarName, radixConfigEnvVarValue := range radixConfigEnvVars {
-		if utils.IsRadixEnvVar(envVarName) {
-			continue
+	var desiredMetadata map[string]kube.EnvVarMetadata
+	metadataConfigMap := &corev1.ConfigMap{Name: kube.GetEnvVarsMetadataConfigMapName(componentName), Namespace: namespace}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, metadataConfigMap, func() error {
+		metadataConfigMap.Labels = radixlabels.Merge(metadataConfigMap.Labels, kube.BuildRadixConfigEnvVarsMetadataConfigMap(appName, componentName).Labels)
+		currentMetadata, err := kube.GetEnvVarsMetadataFromConfigMap(metadataConfigMap)
+		if err != nil {
+			return err
 		}
-		envVarConfigMapValue, foundValueInEnvVarConfigMap := envVarConfigMap.Data[envVarName]
-		envVarMetadata, foundEnvVarMetadata := envVarMetadataMap[envVarName]
-
-		if !foundValueInEnvVarConfigMap || !foundEnvVarMetadata { // no such env-var, created or changed in Radix console
-			envVarConfigMap.Data[envVarName] = radixConfigEnvVarValue // use env-var from radixconfig
-			if foundEnvVarMetadata {                                  // exists metadata without config-map env-var
-				delete(envVarMetadataMap, envVarName) // remove this orphaned metadata
+		componentVars := deployComponent.GetEnvironmentVariables()
+		if componentVars == nil {
+			desiredMetadata = currentMetadata
+			return kube.SetEnvVarsMetadataMapToConfigMap(metadataConfigMap, desiredMetadata)
+		}
+		// metadata holds the RadixDeployment value for variables changed in Radix console
+		desiredMetadata = make(map[string]kube.EnvVarMetadata)
+		for name, value := range componentVars {
+			if !utils.IsRadixEnvVar(name) && isChangedInRadixConsole(name, currentVarsConfigMap.Data, currentMetadata) {
+				desiredMetadata[name] = kube.EnvVarMetadata{RadixConfigValue: value}
 			}
-			continue
 		}
-
-		if !foundEnvVarMetadata { // no metadata to update
-			continue
-		}
-
-		if strings.EqualFold(envVarConfigMapValue, envVarMetadata.RadixConfigValue) { // config-map env-var is the same as in metadata
-			delete(envVarMetadataMap, envVarName)                     // remove metadata (it is not necessary anymore)
-			envVarConfigMap.Data[envVarName] = radixConfigEnvVarValue // use env-var from radixconfig
-			continue
-		}
-
-		// save radixconfig env-var value to metadata
-		envVarMetadata.RadixConfigValue = radixConfigEnvVarValue
-		envVarMetadataMap[envVarName] = envVarMetadata
-		log.Ctx(ctx).Debug().Msgf("RadixConfig environment variable %s has been set or changed in Radix console", envVarName)
+		return kube.SetEnvVarsMetadataMapToConfigMap(metadataConfigMap, desiredMetadata)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("failed to create or update environment variables metadata config-map for component %s: %w", componentName, err)
 	}
-	removeFromConfigMapEnvVarsNotExistingInRadixconfig(radixConfigEnvVars, envVarConfigMap)
-	removeFromConfigMapEnvVarsMetadataNotExistingInEnvVarsConfigMap(envVarConfigMap, envVarMetadataMap)
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", namespace).Str("configmap", metadataConfigMap.Name).Str("op", string(op)).Msg("reconcile environment variables metadata ConfigMap")
+	}
+	return desiredMetadata, nil
+}
+
+// createOrUpdateVariablesConfigMap creates or updates the env-vars config-map for the component with the variables from the RadixDeployment.
+// Values changed in Radix console, as recorded in metadata, are kept.
+func (deploy *Deployment) createOrUpdateVariablesConfigMap(ctx context.Context, deployComponent v1.RadixCommonDeployComponent, metadata map[string]kube.EnvVarMetadata) error {
+	namespace := deploy.radixDeployment.GetNamespace()
+	appName := deploy.radixDeployment.Spec.AppName //nolint:staticcheck
+	componentName := deployComponent.GetName()
+
+	varsConfigMap := &corev1.ConfigMap{Name: kube.GetEnvVarsConfigMapName(componentName), Namespace: namespace}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, varsConfigMap, func() error {
+		varsConfigMap.Labels = radixlabels.Merge(varsConfigMap.Labels, kube.BuildRadixConfigEnvVarsConfigMap(appName, componentName).Labels)
+		componentVars := deployComponent.GetEnvironmentVariables()
+		if componentVars == nil {
+			return nil
+		}
+		desiredVars := make(map[string]string)
+		for name, value := range componentVars {
+			if utils.IsRadixEnvVar(name) {
+				continue
+			}
+			if isChangedInRadixConsole(name, varsConfigMap.Data, metadata) {
+				desiredVars[name] = varsConfigMap.Data[name]
+				continue
+			}
+			desiredVars[name] = value
+		}
+		varsConfigMap.Data = desiredVars
+		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create or update environment variables config-map for component %s: %w", componentName, err)
+	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", namespace).Str("configmap", varsConfigMap.Name).Str("op", string(op)).Msg("reconcile environment variables ConfigMap")
+	}
+	return nil
+}
+
+// isChangedInRadixConsole reports whether the variable has a value that differs from the RadixDeployment value recorded in metadata
+func isChangedInRadixConsole(name string, vars map[string]string, metadata map[string]kube.EnvVarMetadata) bool {
+	value, hasValue := vars[name]
+	varMetadata, hasMetadata := metadata[name]
+	return hasValue && hasMetadata && !strings.EqualFold(value, varMetadata.RadixConfigValue)
 }

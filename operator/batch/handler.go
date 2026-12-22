@@ -8,12 +8,11 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/batch"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
+	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/rs/zerolog/log"
 	"k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/record"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 var _ common.Handler = &handler{}
@@ -29,26 +28,20 @@ func WithSyncerFactory(factory internal.SyncerFactory) HandlerConfigOption {
 }
 
 type handler struct {
-	kubeclient    kubernetes.Interface
-	radixclient   radixclient.Interface
-	kubeutil      *kube.Kube
+	dynamicClient client.Client
 	syncerFactory internal.SyncerFactory
 	events        common.SyncEventRecorder
 	config        config.Config
 }
 
 func NewHandler(
-	kubeclient kubernetes.Interface,
-	kubeutil *kube.Kube,
-	radixclient radixclient.Interface,
+	dynamicClient client.Client,
 	eventRecorder record.EventRecorder,
 	config config.Config,
 	options ...HandlerConfigOption) common.Handler {
 
 	h := &handler{
-		kubeclient:    kubeclient,
-		kubeutil:      kubeutil,
-		radixclient:   radixclient,
+		dynamicClient: dynamicClient,
 		syncerFactory: internal.SyncerFactoryFunc(batch.NewSyncer),
 		events:        common.NewSyncEventRecorder(eventRecorder),
 		config:        config,
@@ -62,7 +55,8 @@ func NewHandler(
 }
 
 func (h *handler) Sync(ctx context.Context, namespace, name string) error {
-	radixBatch, err := h.radixclient.RadixV1().RadixBatches(namespace).Get(context.Background(), name, metav1.GetOptions{})
+	radixBatch := &radixv1.RadixBatch{}
+	err := h.dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, radixBatch)
 	if err != nil {
 		// The resource may no longer exist, in which case we stop
 		// processing.
@@ -80,7 +74,8 @@ func (h *handler) Sync(ctx context.Context, namespace, name string) error {
 		return nil
 	}
 
-	radixRegistration, err := h.radixclient.RadixV1().RadixRegistrations().Get(ctx, appName, metav1.GetOptions{})
+	radixRegistration := &radixv1.RadixRegistration{}
+	err = h.dynamicClient.Get(ctx, client.ObjectKey{Name: appName}, radixRegistration)
 	if err != nil {
 		// The Registration resource may no longer exist, in which case we stop
 		// processing.
@@ -94,7 +89,7 @@ func (h *handler) Sync(ctx context.Context, namespace, name string) error {
 
 	ctx = log.Ctx(ctx).With().Str("app_name", radixBatch.Labels[kube.RadixAppLabel]).Logger().WithContext(ctx)
 	syncBatch := radixBatch.DeepCopy()
-	syncer := h.syncerFactory.CreateSyncer(h.kubeclient, h.kubeutil, h.radixclient, radixRegistration, syncBatch, h.config)
+	syncer := h.syncerFactory.CreateSyncer(h.dynamicClient, radixRegistration, syncBatch, h.config)
 	err = syncer.OnSync(ctx)
 	if err != nil {
 		h.events.RecordSyncErrorEvent(syncBatch, err)

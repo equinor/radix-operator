@@ -8,14 +8,15 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/runtime"
-	k8stesting "k8s.io/client-go/testing"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/interceptor"
 )
 
 func TestJobAux_DeploymentSpec(t *testing.T) {
@@ -54,7 +55,7 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 	}
 
 	t.Run("merges base, overlay and runtime fields", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev", UID: "rd-uid", Generation: 3,
@@ -73,10 +74,10 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 			},
 		}
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
 		jobAuxDeploymentName := defaults.GetJobAuxKubeDeployName("my-job")
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), jobAuxDeploymentName, metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, jobAuxDeploymentName)
 		require.NoError(t, err)
 
 		expectedDeployLabels := radixlabels.Merge(
@@ -87,7 +88,9 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 		require.NotNil(t, got.Spec.Replicas)
 		assert.Equal(t, int32(1), *got.Spec.Replicas)
 		assert.Equal(t, map[string]string{kube.RadixDeploymentObservedGeneration: "3"}, got.Annotations)
-		assert.Equal(t, []metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, got.OwnerReferences)
+		expectedOwnerRef := getOwnerReferenceOfDeployment(rd)
+		expectedOwnerRef.BlockOwnerDeletion = new(true)
+		assert.Equal(t, []metav1.OwnerReference{expectedOwnerRef}, got.OwnerReferences)
 		assert.Nil(t, got.Spec.Template.Spec.Affinity, "job aux component must not use job's runtime config")
 
 		podLabels := got.Spec.Template.Labels
@@ -127,7 +130,7 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 	})
 
 	t.Run("omits imagePullSecrets when ExternalRegistryAuthSecret is empty", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev",
@@ -140,15 +143,15 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 		cfgNoPullSecret := cfg
 		cfgNoPullSecret.Common.ExternalRegistryAuthSecret = ""
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfgNoPullSecret)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfgNoPullSecret)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), defaults.GetJobAuxKubeDeployName("my-job"), metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, defaults.GetJobAuxKubeDeployName("my-job"))
 		require.NoError(t, err)
 		assert.Empty(t, got.Spec.Template.Spec.ImagePullSecrets)
 	})
 
 	t.Run("forwards only restart env var from job component and updates when added", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev",
@@ -164,19 +167,19 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 			},
 		}
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
 		jobAuxDeploymentName := defaults.GetJobAuxKubeDeployName("my-job")
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), jobAuxDeploymentName, metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, jobAuxDeploymentName)
 		require.NoError(t, err)
 		require.Len(t, got.Spec.Template.Spec.Containers, 1)
 		assert.Equal(t, []corev1.EnvVar{{Name: "BASE_ENV", Value: "from-base"}}, got.Spec.Template.Spec.Containers[0].Env)
 
 		// Add restart env var and verify job aux is updated while still excluding unrelated job env vars
 		rd.Spec.Jobs[0].EnvironmentVariables[defaults.RadixRestartEnvironmentVariable] = "2026-12-03T12:00:00Z"
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
-		got, err = kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), jobAuxDeploymentName, metav1.GetOptions{})
+		got, err = getDeployment(t, dynamicClient, rd.Namespace, jobAuxDeploymentName)
 		require.NoError(t, err)
 		require.Len(t, got.Spec.Template.Spec.Containers, 1)
 		assert.ElementsMatch(t, []corev1.EnvVar{
@@ -186,7 +189,7 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 	})
 
 	t.Run("uses component service account when Azure identity is configured and cleans it up when removed", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev",
@@ -200,38 +203,37 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 			},
 		}
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
 		jobAuxDeploymentName := defaults.GetJobAuxKubeDeployName("my-job")
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), jobAuxDeploymentName, metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, jobAuxDeploymentName)
 		require.NoError(t, err)
 		expectedSA := utils.GetComponentServiceAccountName("my-job")
 		assert.Equal(t, expectedSA, got.Spec.Template.Spec.ServiceAccountName)
 		assert.Equal(t, new(false), got.Spec.Template.Spec.AutomountServiceAccountToken)
 		assert.Equal(t, "true", got.Spec.Template.Labels["azure.workload.identity/use"])
-
-		_, err = kubeclient.CoreV1().ServiceAccounts(rd.Namespace).Get(t.Context(), expectedSA, metav1.GetOptions{})
+		err = dynamicClient.Get(t.Context(), client.ObjectKey{Namespace: rd.Namespace, Name: expectedSA}, &corev1.ServiceAccount{})
 		require.NoError(t, err)
 
 		// Remove Azure identity and verify JobAux switches back to default SA and component SA is garbage-collected
 		rd.Spec.Jobs[0].Identity = nil
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
-		got, err = kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), jobAuxDeploymentName, metav1.GetOptions{})
+		got, err = getDeployment(t, dynamicClient, rd.Namespace, jobAuxDeploymentName)
 		require.NoError(t, err)
 		assert.Equal(t, defaultServiceAccountName, got.Spec.Template.Spec.ServiceAccountName)
 		assert.NotContains(t, got.Spec.Template.Labels, "azure.workload.identity/use")
 
-		_, err = kubeclient.CoreV1().ServiceAccounts(rd.Namespace).Get(t.Context(), expectedSA, metav1.GetOptions{})
+		err = dynamicClient.Get(t.Context(), client.ObjectKey{Namespace: rd.Namespace, Name: expectedSA}, &corev1.ServiceAccount{})
 		assert.Error(t, err)
 	})
 }
 
 func TestJobAux_SecretRefs(t *testing.T) {
 	appName, environment, jobName := "app", "dev", "job"
-	tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
-	_, err := ApplyDeploymentWithSync(tu, client, kubeUtil, radixclient, kedaClient, prometheusclient, certClient,
+	_, err := ApplyDeploymentWithSync(dynamicClient,
 		utils.NewDeploymentBuilder().
 			WithRadixApplication(
 				utils.NewRadixApplicationBuilder().
@@ -254,7 +256,7 @@ func TestJobAux_SecretRefs(t *testing.T) {
 	require.NoError(t, err)
 
 	envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-	allDeployments, err := client.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+	allDeployments, err := listDeployments(t, dynamicClient, envNamespace)
 	require.NoError(t, err)
 	jobDeployments := getDeploymentsForRadixComponents(allDeployments.Items)
 	jobAuxDeployments := getDeploymentsForRadixJobAux(allDeployments.Items)
@@ -293,54 +295,55 @@ func TestJobAux_DeletedOnlyWhenSelectorMatchLabelsChange(t *testing.T) {
 	jobAuxDeploymentName := defaults.GetJobAuxKubeDeployName(jobName)
 
 	t.Run("kept when selector matchlabels are equal", func(t *testing.T) {
-		tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 
 		jobAuxDeleteCount := 0
-		kubeclient.PrependReactor("delete", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
-			deleteAction, ok := action.(k8stesting.DeleteAction)
-			if ok && deleteAction.GetName() == jobAuxDeploymentName {
-				jobAuxDeleteCount++
-			}
-			return false, nil, nil
+		dynamicClient = interceptor.NewClient(dynamicClient.(client.WithWatch), interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if obj.GetName() == jobAuxDeploymentName {
+					jobAuxDeleteCount++
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
 		})
 
-		_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, newDeploymentBuilder())
+		_, err := ApplyDeploymentWithSync(dynamicClient, newDeploymentBuilder())
 		require.NoError(t, err)
 
-		err = applyDeploymentUpdateWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, newDeploymentBuilder())
+		err = applyDeploymentUpdateWithSync(dynamicClient, newDeploymentBuilder())
 		require.NoError(t, err)
 
 		assert.Equal(t, 0, jobAuxDeleteCount)
 	})
 
 	t.Run("deleted when selector matchlabels do not match", func(t *testing.T) {
-		tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 
 		jobAuxDeleteCount := 0
-		kubeclient.PrependReactor("delete", "deployments", func(action k8stesting.Action) (bool, runtime.Object, error) {
-			deleteAction, ok := action.(k8stesting.DeleteAction)
-			if ok && deleteAction.GetName() == jobAuxDeploymentName {
-				jobAuxDeleteCount++
-			}
-			return false, nil, nil
+		dynamicClient = interceptor.NewClient(dynamicClient.(client.WithWatch), interceptor.Funcs{
+			Delete: func(ctx context.Context, c client.WithWatch, obj client.Object, opts ...client.DeleteOption) error {
+				if obj.GetName() == jobAuxDeploymentName {
+					jobAuxDeleteCount++
+				}
+				return c.Delete(ctx, obj, opts...)
+			},
 		})
 
-		_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, newDeploymentBuilder())
+		_, err := ApplyDeploymentWithSync(dynamicClient, newDeploymentBuilder())
 		require.NoError(t, err)
 
 		envNamespace := utils.GetEnvironmentNamespace(appName, environment)
-		jobAuxDeployment, err := kubeclient.AppsV1().Deployments(envNamespace).Get(context.Background(), jobAuxDeploymentName, metav1.GetOptions{})
+		jobAuxDeployment, err := getDeployment(t, dynamicClient, envNamespace, jobAuxDeploymentName)
 		require.NoError(t, err)
 		jobAuxDeployment.Spec.Selector.MatchLabels[kube.RadixAuxiliaryComponentLabel] = "other-job"
-		_, err = kubeclient.AppsV1().Deployments(envNamespace).Update(context.Background(), jobAuxDeployment, metav1.UpdateOptions{})
-		require.NoError(t, err)
+		require.NoError(t, dynamicClient.Update(context.Background(), jobAuxDeployment))
 
-		err = applyDeploymentUpdateWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, newDeploymentBuilder())
+		err = applyDeploymentUpdateWithSync(dynamicClient, newDeploymentBuilder())
 		require.NoError(t, err)
 
 		assert.Equal(t, 1, jobAuxDeleteCount)
 
-		jobAuxDeployment, err = kubeclient.AppsV1().Deployments(envNamespace).Get(context.Background(), jobAuxDeploymentName, metav1.GetOptions{})
+		jobAuxDeployment, err = getDeployment(t, dynamicClient, envNamespace, jobAuxDeploymentName)
 		require.NoError(t, err)
 		require.NotEmpty(t, jobAuxDeployment.Spec.Template.Labels[kube.RadixAppIDLabel])
 		expectedSelectorMatchLabels := radixlabels.Merge(

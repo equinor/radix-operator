@@ -8,16 +8,12 @@ import (
 	"strings"
 	"time"
 
-	certclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
-	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/volumemount"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	"github.com/rs/zerolog/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -28,11 +24,7 @@ type DeploymentSyncer interface {
 
 // Deployment Instance variables
 type Deployment struct {
-	kubeclient          kubernetes.Interface
-	radixclient         radixclient.Interface
-	kubeutil            *kube.Kube
 	dynamicClient       client.Client
-	certClient          certclient.Interface
 	registration        *v1.RadixRegistration
 	radixDeployment     *v1.RadixDeployment
 	auxResourceManagers []AuxiliaryResourceManager
@@ -43,13 +35,9 @@ type Deployment struct {
 var _ DeploymentSyncerFactory = DeploymentSyncerFactoryFunc(NewDeploymentSyncer)
 
 // NewDeploymentSyncer Constructor
-func NewDeploymentSyncer(kubeclient kubernetes.Interface, kubeutil *kube.Kube, radixclient radixclient.Interface, dynamicClient client.Client, certClient certclient.Interface, registration *v1.RadixRegistration, radixDeployment *v1.RadixDeployment, auxResourceManagers []AuxiliaryResourceManager, config config.Config) DeploymentSyncer {
+func NewDeploymentSyncer(dynamicClient client.Client, registration *v1.RadixRegistration, radixDeployment *v1.RadixDeployment, auxResourceManagers []AuxiliaryResourceManager, config config.Config) DeploymentSyncer {
 	return &Deployment{
-		kubeclient:          kubeclient,
-		radixclient:         radixclient,
-		kubeutil:            kubeutil,
 		dynamicClient:       dynamicClient,
-		certClient:          certClient,
 		registration:        registration,
 		radixDeployment:     radixDeployment,
 		auxResourceManagers: auxResourceManagers,
@@ -126,7 +114,7 @@ func (deploy *Deployment) syncStatus(ctx context.Context, reconcileErr error) er
 // trySetActiveCondition sets RadixDeployment condition to active if it is the latest, and sets all other RDs in the namespace to inactive.
 // It returns true if the RadixDeployment is active.
 func (deploy *Deployment) trySetActiveCondition(ctx context.Context) (bool, error) {
-	allRDs, err := deploy.kubeutil.ListRadixDeployments(ctx, deploy.radixDeployment.Namespace)
+	allRDs, err := deploy.listRadixDeployments(ctx)
 	if err != nil {
 		return false, fmt.Errorf("failed to list RadixDeployments: %w", err)
 	}
@@ -221,8 +209,16 @@ func (deploy *Deployment) syncAuxiliaryResources(ctx context.Context) error {
 	return nil
 }
 
+func (deploy *Deployment) listRadixDeployments(ctx context.Context) ([]*v1.RadixDeployment, error) {
+	list := &v1.RadixDeploymentList{}
+	if err := deploy.dynamicClient.List(ctx, list, client.InNamespace(deploy.radixDeployment.Namespace)); err != nil {
+		return nil, err
+	}
+	return slice.PointersOf(list.Items), nil
+}
+
 func (deploy *Deployment) updateStatus(ctx context.Context, changeStatusFunc func(currStatus *v1.RadixDeployStatus)) error {
-	updatedRD, err := updateRadixDeploymentStatus(ctx, deploy.radixclient, deploy.radixDeployment, changeStatusFunc)
+	updatedRD, err := updateRadixDeploymentStatus(ctx, deploy.dynamicClient, deploy.radixDeployment, changeStatusFunc)
 	if err != nil {
 		return err
 	}
@@ -244,7 +240,7 @@ func (deploy *Deployment) setOtherRDsToInactive(ctx context.Context, allRDs []*v
 		}
 
 		if rd.Status.Condition != v1.DeploymentInactive {
-			_, err := updateRadixDeploymentStatus(ctx, deploy.radixclient, rd, func(currStatus *v1.RadixDeployStatus) {
+			_, err := updateRadixDeploymentStatus(ctx, deploy.dynamicClient, rd, func(currStatus *v1.RadixDeployStatus) {
 				currStatus.Condition = v1.DeploymentInactive
 				currStatus.ActiveTo = getActiveFrom(prevRD)
 				currStatus.ActiveFrom = getActiveFrom(rd)
@@ -320,7 +316,7 @@ func (deploy *Deployment) garbageCollectComponentsNoLongerInSpec(ctx context.Con
 		return err
 	}
 
-	if err := volumemount.GarbageCollectVolumesNoLongerInSpec(ctx, deploy.kubeclient, deploy.registration.Name, deploy.radixDeployment); err != nil {
+	if err := volumemount.GarbageCollectVolumesNoLongerInSpec(ctx, deploy.dynamicClient, deploy.registration.Name, deploy.radixDeployment); err != nil {
 		return fmt.Errorf("failed to garbage collect persistent volumes or persistent volume claims: %w", err)
 	}
 
@@ -341,7 +337,7 @@ func (deploy *Deployment) maintainHistoryLimit(ctx context.Context, deploymentHi
 		return
 	}
 
-	deployments, err := deploy.kubeutil.ListRadixDeployments(ctx, deploy.radixDeployment.Namespace)
+	deployments, err := deploy.listRadixDeployments(ctx)
 	if err != nil {
 		log.Ctx(ctx).Warn().Err(err).Msg("Failed to list RadixDeployments")
 		return
@@ -367,19 +363,18 @@ func (deploy *Deployment) maintainHistoryLimit(ctx context.Context, deploymentHi
 			continue
 		}
 		log.Ctx(ctx).Info().Msgf("Removing deployment %s from %s", deployment.Name, deployment.Namespace)
-		err := deploy.radixclient.RadixV1().RadixDeployments(deploy.radixDeployment.Namespace).Delete(ctx, deployment.Name, metav1.DeleteOptions{})
-		if err != nil {
+		if err := deploy.dynamicClient.Delete(ctx, deployment); client.IgnoreNotFound(err) != nil {
 			log.Ctx(ctx).Warn().Err(err).Msgf("Failed to delete old RadixDeployment %s", deployment.Name)
 		}
 	}
 }
 
 func (deploy *Deployment) getRadixDeploymentsReferencedByJobs(ctx context.Context) (map[string]bool, error) {
-	radixBatches, err := deploy.kubeutil.ListRadixBatches(ctx, deploy.radixDeployment.Namespace)
-	if err != nil {
+	radixBatches := &v1.RadixBatchList{}
+	if err := deploy.dynamicClient.List(ctx, radixBatches, client.InNamespace(deploy.radixDeployment.Namespace)); err != nil {
 		return nil, err
 	}
-	radixDeploymentsReferencedByJobs := slice.Reduce(radixBatches, make(map[string]bool), func(acc map[string]bool, radixBatch *v1.RadixBatch) map[string]bool {
+	radixDeploymentsReferencedByJobs := slice.Reduce(radixBatches.Items, make(map[string]bool), func(acc map[string]bool, radixBatch v1.RadixBatch) map[string]bool {
 		acc[radixBatch.Spec.RadixDeploymentJobRef.Name] = true
 		return acc
 	})
@@ -388,19 +383,17 @@ func (deploy *Deployment) getRadixDeploymentsReferencedByJobs(ctx context.Contex
 
 // syncComponent reconciles the volumes of the component, and syncs its Deployment and related resources
 func (deploy *Deployment) syncComponent(ctx context.Context, component *v1.RadixDeployComponent) error {
-	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, component)
+	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.dynamicClient, deploy.registration.Name, deploy.radixDeployment, component)
 	if err != nil {
 		return fmt.Errorf("failed to reconcile volumes: %w", err)
 	}
 
-	err = deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, component)
-	if err != nil {
+	if err := deploy.createOrUpdateVariablesAndMetadataConfigMaps(ctx, component); err != nil {
 		return err
 	}
 
-	err = deploy.createOrUpdateServiceAccount(ctx, component)
-	if err != nil {
-		return fmt.Errorf("failed to create service account: %w", err)
+	if err := createOrUpdateServiceAccountForComponent(ctx, component, deploy); err != nil {
+		return err
 	}
 
 	err = deploy.reconcileDeployComponent(ctx, component, volumes, volumeMounts)
@@ -447,17 +440,17 @@ func (deploy *Deployment) syncComponent(ctx context.Context, component *v1.Radix
 // syncJob reconciles shared job resources (volumes, configmaps, service account, service monitor)
 // as well as the job scheduler and job aux components.
 func (deploy *Deployment) syncJob(ctx context.Context, job *v1.RadixDeployJobComponent) error {
-	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.kubeutil, deploy.registration.Name, deploy.radixDeployment, job)
+	volumes, volumeMounts, err := volumemount.ReconcileComponentVolumes(ctx, deploy.dynamicClient, deploy.registration.Name, deploy.radixDeployment, job)
 	if err != nil {
 		return fmt.Errorf("failed to reconcile volumes: %w", err)
 	}
 
-	if err := deploy.createOrUpdateEnvironmentVariableConfigMaps(ctx, job); err != nil {
+	if err := deploy.createOrUpdateVariablesAndMetadataConfigMaps(ctx, job); err != nil {
 		return err
 	}
 
-	if err := deploy.createOrUpdateServiceAccount(ctx, job); err != nil {
-		return fmt.Errorf("failed to create service account: %w", err)
+	if err := deploy.createOrUpdateServiceAccountForJobScheduler(ctx, job); err != nil {
+		return err
 	}
 
 	if err := deploy.createOrUpdateJobSchedulerDeployment(ctx, job); err != nil {
@@ -483,19 +476,18 @@ func (deploy *Deployment) syncJob(ctx context.Context, job *v1.RadixDeployJobCom
 	return nil
 }
 
-func getLabelSelectorForComponent(component v1.RadixCommonDeployComponent) string {
-	return fmt.Sprintf("%s=%s", kube.RadixComponentLabel, component.GetName())
-}
-
 // isLatestInTheEnvironment Checks if the deployment is the latest in the same namespace as specified in the deployment
 func (deploy *Deployment) isLatestInTheEnvironment(allRDs []*v1.RadixDeployment) bool {
 	return isLatest(deploy.radixDeployment, allRDs)
 }
 
-func updateRadixDeploymentStatus(ctx context.Context, client radixclient.Interface, rd *v1.RadixDeployment, changeStatusFunc func(currStatus *v1.RadixDeployStatus)) (*v1.RadixDeployment, error) {
+func updateRadixDeploymentStatus(ctx context.Context, dynamicClient client.Client, rd *v1.RadixDeployment, changeStatusFunc func(currStatus *v1.RadixDeployStatus)) (*v1.RadixDeployment, error) {
 	updateObj := rd.DeepCopy()
 	changeStatusFunc(&updateObj.Status)
-	return client.RadixV1().RadixDeployments(rd.GetNamespace()).UpdateStatus(ctx, updateObj, metav1.UpdateOptions{})
+	if err := dynamicClient.Status().Update(ctx, updateObj); err != nil {
+		return nil, err
+	}
+	return updateObj, nil
 }
 
 func sortRDsByActiveFromTimestampDesc(rds []*v1.RadixDeployment) []*v1.RadixDeployment {

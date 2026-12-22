@@ -53,13 +53,13 @@ func ForKubernetesDeploymentObservedGeneration(rd *radixv1.RadixDeployment) map[
 	return map[string]string{kube.RadixDeploymentObservedGeneration: strconv.Itoa(int(rd.ObjectMeta.Generation))}
 }
 
-// ForServiceAccountWithRadixIdentityClientId returns annotations for configuring a ServiceAccount with external identities,
-// e.g. for Azure Workload Identity: "azure.workload.identity/client-id": "11111111-2222-3333-4444-555555555555"
-func ForServiceAccountWithRadixIdentityClientId(identityClientId string) map[string]string {
-	if len(identityClientId) == 0 {
+// AzureWorkloadIdentityAnnotation returns annotations for configuring a ServiceAccount with Azure Workload Identity,
+// e.g. "azure.workload.identity/client-id": "11111111-2222-3333-4444-555555555555"
+func AzureWorkloadIdentityAnnotation(clientId string) map[string]string {
+	if len(clientId) == 0 {
 		return nil
 	}
-	return forAzureWorkloadIdentityClientId(identityClientId)
+	return map[string]string{azureWorkloadIdentityClientIdAnnotation: clientId}
 }
 
 // ForClusterAutoscalerSafeToEvict returns annotation used by cluster autoscaler to determine if a Pod
@@ -69,8 +69,4 @@ func ForServiceAccountWithRadixIdentityClientId(identityClientId string) map[str
 // Cluster Autoscaler docs: https://github.com/kubernetes/autoscaler/blob/master/cluster-autoscaler/FAQ.md#what-are-the-parameters-to-ca
 func ForClusterAutoscalerSafeToEvict(safeToEvict bool) map[string]string {
 	return map[string]string{clusterAutoscaleSafeToEvictAnnotation: fmt.Sprint(safeToEvict)}
-}
-
-func forAzureWorkloadIdentityClientId(clientId string) map[string]string {
-	return map[string]string{azureWorkloadIdentityClientIdAnnotation: clientId}
 }

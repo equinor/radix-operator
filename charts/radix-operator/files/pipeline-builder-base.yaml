@@ -3,6 +3,9 @@ metadata:
     cluster-autoscaler.kubernetes.io/safe-to-evict: "false"
     container.apparmor.security.beta.kubernetes.io/build: unconfined
 spec:
+  dnsPolicy: ClusterFirst
+  terminationGracePeriodSeconds: 30
+  schedulerName: default-scheduler
   securityContext:
     fsGroup: 1000
     runAsNonRoot: false
@@ -14,6 +17,8 @@ spec:
   - name: build
     image: ghcr.io/equinor/radix/buildkit-builder:latest
     imagePullPolicy: Always
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
     resources:
       limits:
         cpu: "2"
@@ -49,6 +54,8 @@ spec:
   - name: clone
     image: docker.io/alpine/git:latest
     imagePullPolicy: Always
+    terminationMessagePath: /dev/termination-log
+    terminationMessagePolicy: File
     command:
     - sh
     - -c
