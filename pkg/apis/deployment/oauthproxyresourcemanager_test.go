@@ -362,10 +362,14 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_UseClientSecretOrIdentity
 			if scenario.existingSa != nil {
 				s.NoError(s.dynamicClient.Create(context.Background(), scenario.existingSa.DeepCopy()), "Failed to create service account")
 			}
-			auxOAuthSecret, err := sut.buildOAuthProxySecret(appName, &scenario.rd.Spec.Components[0])
-			auxOAuthSecret.SetNamespace(scenario.rd.Namespace)
-			s.NoError(err, "Failed to build secret")
-			auxOAuthSecret.Data[defaults.OAuthClientSecretKeyName] = []byte("some-client-secret")
+			auxOAuthSecret := &corev1.Secret{
+				Name:      utils.GetAuxiliaryComponentSecretName(scenario.rd.Spec.Components[0].GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix),
+				Namespace: scenario.rd.Namespace,
+				Data: map[string][]byte{
+					defaults.OAuthCookieSecretKeyName: []byte("cookiesecret"),
+					defaults.OAuthClientSecretKeyName: []byte("some-client-secret"),
+				},
+			}
 			s.NoError(s.dynamicClient.Create(context.Background(), auxOAuthSecret), "Failed to create secret")
 
 			s.Require().NoError(sut.Sync(context.Background()))
@@ -922,6 +926,64 @@ func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxySecret_SecretKe
 			defaults.OAuthCookieSecretKeyName: []byte("cookiesecret"),
 			defaults.OAuthClientSecretKeyName: []byte("clientsecret")},
 		actualSecret.Data)
+}
+
+func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxySecret_ExistingSecretMissingKeysGenerated() {
+	appName, envName, componentName := "anyapp", "qa", "server"
+	envNs := utils.GetEnvironmentNamespace(appName, envName)
+	secretName := utils.GetAuxiliaryComponentSecretName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)
+
+	type scenario struct {
+		existingData       map[string][]byte
+		sessionStoreType   radixv1.SessionStoreType
+		expectRedisPwd     bool
+		expectedClientData []byte
+	}
+	scenarios := map[string]scenario{
+		"nil data generates cookie secret": {
+			existingData:     nil,
+			sessionStoreType: radixv1.SessionStoreCookie,
+		},
+		"missing cookie secret is generated and client secret kept": {
+			existingData:       map[string][]byte{defaults.OAuthClientSecretKeyName: []byte("clientsecret")},
+			sessionStoreType:   radixv1.SessionStoreCookie,
+			expectedClientData: []byte("clientsecret"),
+		},
+		"missing redis password is generated for system managed session store": {
+			existingData:     map[string][]byte{defaults.OAuthCookieSecretKeyName: []byte("cookiesecret")},
+			sessionStoreType: radixv1.SessionStoreSystemManaged,
+			expectRedisPwd:   true,
+		},
+	}
+
+	for name, ts := range scenarios {
+		s.Run(name, func() {
+			s.Require().NoError(s.dynamicClient.Create(context.Background(), &corev1.Secret{Name: secretName, Namespace: envNs, Data: ts.existingData}))
+
+			rr := utils.NewRegistrationBuilder().WithName(appName).BuildRR()
+			rd := utils.NewDeploymentBuilder().
+				WithAppName(appName).
+				WithEnvironment(envName).
+				WithComponent(utils.NewDeployComponentBuilder().WithName(componentName).WithPublicPort("http").WithPort("http", 8080).WithAuthentication(&radixv1.Authentication{OAuth2: &radixv1.OAuth2{SessionStoreType: ts.sessionStoreType}})).
+				BuildRD()
+			sut := NewOAuthProxyResourceManager(rd, rr, s.dynamicClient, s.cfg)
+			s.Require().NoError(sut.Sync(context.Background()))
+
+			actualSecret := &corev1.Secret{}
+			s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: envNs, Name: secretName}, actualSecret))
+			s.NotEmpty(actualSecret.Data[defaults.OAuthCookieSecretKeyName])
+			if cookieSecret, ok := ts.existingData[defaults.OAuthCookieSecretKeyName]; ok {
+				s.Equal(cookieSecret, actualSecret.Data[defaults.OAuthCookieSecretKeyName], "existing cookie secret must not be regenerated")
+			}
+			if ts.expectRedisPwd {
+				s.NotEmpty(actualSecret.Data[defaults.OAuthRedisPasswordKeyName])
+			} else {
+				s.NotContains(actualSecret.Data, defaults.OAuthRedisPasswordKeyName)
+			}
+			s.Equal(ts.expectedClientData, actualSecret.Data[defaults.OAuthClientSecretKeyName])
+			s.Empty(actualSecret.OwnerReferences, "secret must not be owned by the RadixDeployment")
+		})
+	}
 }
 
 func (s *OAuthProxyResourceManagerTestSuite) Test_Sync_OAuthProxy_ServiceCreated() {

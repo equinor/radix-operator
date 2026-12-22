@@ -24,7 +24,6 @@ import (
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
-	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/client-go/tools/cache"
@@ -417,42 +416,55 @@ func (o *oauthProxyResourceManager) createOrUpdateServiceAccount(ctx context.Con
 	return nil
 }
 
+// createOrUpdateSecret reconciles the oauth2 proxy secret.
+// The secret is intentionally not owned by the RadixDeployment, as it holds the user provided client secret
+// which must survive when the RadixDeployment is replaced.
 func (o *oauthProxyResourceManager) createOrUpdateSecret(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	secretName := utils.GetAuxiliaryComponentSecretName(component.GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix)
-	existingSecret := &corev1.Secret{}
-	err := o.dynamicClient.Get(ctx, client.ObjectKey{Namespace: o.rd.Namespace, Name: secretName}, existingSecret)
+	oauth2 := component.GetAuthentication().GetOAuth2()
+	secret := &corev1.Secret{
+		Name:      utils.GetAuxiliaryComponentSecretName(component.GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix),
+		Namespace: o.rd.Namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, o.dynamicClient, secret, func() error {
+		oauthutil.MergeAuxOAuthProxyComponentResourceLabels(secret, o.rd.Spec.AppName, component) //nolint:staticcheck
+		if secret.Type == "" {
+			secret.Type = corev1.SecretTypeOpaque
+		}
+		if secret.Data == nil {
+			secret.Data = make(map[string][]byte)
+		}
+
+		if len(secret.Data[defaults.OAuthCookieSecretKeyName]) == 0 {
+			cookieSecret, err := o.generateRandomSecretValue()
+			if err != nil {
+				return err
+			}
+			secret.Data[defaults.OAuthCookieSecretKeyName] = cookieSecret
+		}
+
+		if !oauth2.IsSessionStoreTypeRedis() {
+			delete(secret.Data, defaults.OAuthRedisPasswordKeyName)
+		}
+		if oauth2.IsSessionStoreTypeSystemManaged() && len(secret.Data[defaults.OAuthRedisPasswordKeyName]) == 0 {
+			redisPassword, err := o.generateRandomSecretValue()
+			if err != nil {
+				return err
+			}
+			secret.Data[defaults.OAuthRedisPasswordKeyName] = redisPassword
+		}
+
+		if oauth2.GetUseAzureIdentity() {
+			delete(secret.Data, defaults.OAuthClientSecretKeyName)
+		}
+		return nil
+	})
 	if err != nil {
-		if !kubeerrors.IsNotFound(err) {
-			return err
-		}
-		secret, err := o.buildOAuthProxySecret(o.rd.Spec.AppName, component) //nolint:staticcheck
-		if err != nil {
-			return err
-		}
-		secret.Namespace = o.rd.Namespace
-		return o.dynamicClient.Create(ctx, secret)
+		return fmt.Errorf("failed to reconcile oauth2 proxy secret for component %s: %w", component.GetName(), err)
 	}
-
-	secret := existingSecret.DeepCopy()
-	oauthutil.MergeAuxOAuthProxyComponentResourceLabels(secret, o.rd.Spec.AppName, component) //nolint:staticcheck
-
-	redisPassword, redisPasswordExists := secret.Data[defaults.OAuthRedisPasswordKeyName]
-	if redisPasswordExists && !component.GetAuthentication().GetOAuth2().IsSessionStoreTypeRedis() {
-		delete(secret.Data, defaults.OAuthRedisPasswordKeyName)
+	if op != controllerutil.OperationResultNone {
+		o.logger.Info().Str("namespace", secret.Namespace).Str("secret", secret.Name).Str("op", string(op)).Msg("reconcile oauth2 proxy Secret")
 	}
-	if component.GetAuthentication().GetOAuth2().IsSessionStoreTypeSystemManaged() &&
-		(!redisPasswordExists || len(redisPassword) == 0) {
-		redisPassword, err = o.generateRandomSecretValue()
-		if err != nil {
-			return err
-		}
-		secret.Data[defaults.OAuthRedisPasswordKeyName] = redisPassword
-	}
-
-	if _, ok := secret.Data[defaults.OAuthClientSecretKeyName]; ok && component.GetAuthentication().GetOAuth2().GetUseAzureIdentity() {
-		delete(secret.Data, defaults.OAuthClientSecretKeyName)
-	}
-	return o.dynamicClient.Update(ctx, secret)
+	return nil
 }
 
 func (o *oauthProxyResourceManager) createOrUpdateRbac(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
@@ -570,29 +582,6 @@ func (o *oauthProxyResourceManager) createOrUpdateAppReaderRbac(ctx context.Cont
 func (o *oauthProxyResourceManager) getRoleAndRoleBindingName(prefix, componentName string) string {
 	deploymentName := utils.GetAuxiliaryComponentDeploymentName(componentName, radixv1.OAuthProxyAuxiliaryComponentSuffix)
 	return fmt.Sprintf("%s-%s", prefix, deploymentName)
-}
-
-func (o *oauthProxyResourceManager) buildOAuthProxySecret(appName string, component radixv1.RadixCommonDeployComponent) (*corev1.Secret, error) {
-	secretName := utils.GetAuxiliaryComponentSecretName(component.GetName(), radixv1.OAuthProxyAuxiliaryComponentSuffix)
-	secret := &corev1.Secret{
-		Type: corev1.SecretTypeOpaque,
-		Name: secretName,
-		Data: make(map[string][]byte),
-	}
-	oauthutil.MergeAuxOAuthProxyComponentResourceLabels(secret, appName, component)
-	cookieSecret, err := o.generateRandomSecretValue()
-	if err != nil {
-		return nil, err
-	}
-	secret.Data[defaults.OAuthCookieSecretKeyName] = cookieSecret
-	if component.GetAuthentication().GetOAuth2().IsSessionStoreTypeSystemManaged() {
-		redisPassword, err := o.generateRandomSecretValue()
-		if err != nil {
-			return nil, err
-		}
-		secret.Data[defaults.OAuthRedisPasswordKeyName] = redisPassword
-	}
-	return secret, nil
 }
 
 func (o *oauthProxyResourceManager) generateRandomSecretValue() ([]byte, error) {
