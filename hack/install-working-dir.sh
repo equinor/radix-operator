@@ -135,6 +135,10 @@ jq \
   if .config.pipelineRunner.builder.image.tag and (.config.pipelineRunner.builder.image.repository | not)
   then .config.pipelineRunner.builder.image.repository = $builderRepository
   else . end
+  # Workaround: remove when the pipeline-runner uses runtime.pipelineBuilderTemplate.
+  # It still reads the deprecated builder config, where an unset CPU limit becomes 0 and fails job validation.
+  | .config.pipelineRunner.builder.resources.limits.cpu //= "2"
+  | .config.pipelineRunner.builder.seccompProfileLocalhostProfile //= "allow-buildah.json"
   | .image.repository = "\($registry)/radix-operator"
   | .image.tag = $tag
   | .radixWebhook.image.repository = "\($registry)/radix-webhook"
