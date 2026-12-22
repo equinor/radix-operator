@@ -2,6 +2,13 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.135.2](https://github.com/equinor/radix-operator/compare/v1.135.1..v1.135.2) - 2026-12-22
+
+### 🐛 Bug Fixes
+
+- Update nginx image to version 1.31.9-alpine3.24 in multiple configurations (#2155) - ([589a753](https://github.com/equinor/radix-operator/commit/589a753423226c69042caf44cbb6d84600d145d1)) by @ingeknudsen in [#2155](https://github.com/equinor/radix-operator/pull/2155)
+
+
 ## [1.135.1](https://github.com/equinor/radix-operator/compare/v1.135.0..v1.135.1) - 2026-12-18
 
 ### 🐛 Bug Fixes
