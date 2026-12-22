@@ -18,11 +18,9 @@
 {{- end }}
 
 {{- range .Values.config.webhook.allowedCloneURLs }}
-{{- $isGitHubSSH := hasPrefix "git@github.com:" . }}
-{{- $isOwnerOrRepo := or (hasSuffix "/" .) (hasSuffix ".git" .) }}
-{{- $hasOneSlash := eq (len (splitList "/" .)) 2 }}
-{{- if not (and $isGitHubSSH $isOwnerOrRepo $hasOneSlash) }}
-{{- fail (printf "config.webhook.allowedCloneURLs: invalid entry %q, expected git@github.com:<owner>/ or git@github.com:<owner>/<repo>.git" .) }}
+{{- /* Owner and repository names use the same characters as the cloneURL pattern in the RadixRegistration CRD */}}
+{{- if not (regexMatch `^git@github\.com:[\w-]+/([\w-]+\.git)?$` (toString .)) }}
+{{- fail (printf "config.webhook.allowedCloneURLs: invalid entry %q, expected git@github.com:<owner>/ or git@github.com:<owner>/<repo>.git" (toString .)) }}
 {{- end }}
 {{- end }}
 
