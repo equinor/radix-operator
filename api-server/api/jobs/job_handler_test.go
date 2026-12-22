@@ -11,8 +11,7 @@ import (
 	deploymentModels "github.com/equinor/radix-operator/api-server/api/deployments/models"
 	jobModels "github.com/equinor/radix-operator/api-server/api/jobs/models"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
-	operatorDefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
-	"github.com/equinor/radix-operator/pkg/apis/git"
+	pkgdefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
@@ -215,13 +214,13 @@ func (s *JobHandlerTestSuite) Test_GetApplicationJob_StepType() {
 		"explicit type pipeline-runner":         {step: radixv1.RadixJobStep{Name: "any", Type: radixv1.RadixJobStepTypePipelineRunner}, expectedType: jobModels.StepTypePipelineRunner},
 		"explicit type clone":                   {step: radixv1.RadixJobStep{Name: "any", Type: radixv1.RadixJobStepTypeClone}, expectedType: jobModels.StepTypeClone},
 		"explicit type build":                   {step: radixv1.RadixJobStep{Name: "any", Type: radixv1.RadixJobStepTypeBuild}, expectedType: jobModels.StepTypeBuild},
-		"explicit unknown type returns Unknown": {step: radixv1.RadixJobStep{Name: git.CloneConfigContainerName, Type: "any-unknown"}, expectedType: jobModels.StepTypeUnknown},
-		"no type, name clone-config":            {step: radixv1.RadixJobStep{Name: git.CloneConfigContainerName}, expectedType: jobModels.StepTypeCloneConfig},
-		"no type, name radix-pipeline":          {step: radixv1.RadixJobStep{Name: operatorDefaults.RadixPipelineJobPipelineContainerName}, expectedType: jobModels.StepTypePipelineRunner},
-		"no type, name clone":                   {step: radixv1.RadixJobStep{Name: git.CloneContainerName}, expectedType: jobModels.StepTypeClone},
-		"no type, name with clone prefix":       {step: radixv1.RadixJobStep{Name: git.CloneContainerName + "-other"}, expectedType: jobModels.StepTypeClone},
-		"no type, name build":                   {step: radixv1.RadixJobStep{Name: operatorDefaults.RadixPipelineJobBuildContainerName}, expectedType: jobModels.StepTypeBuild},
-		"no type, name with build prefix":       {step: radixv1.RadixJobStep{Name: operatorDefaults.RadixPipelineJobBuildContainerName + "-comp"}, expectedType: jobModels.StepTypeBuild},
+		"explicit unknown type returns Unknown": {step: radixv1.RadixJobStep{Name: pkgdefaults.CloneConfigContainerName, Type: "any-unknown"}, expectedType: jobModels.StepTypeUnknown},
+		"no type, name clone-config":            {step: radixv1.RadixJobStep{Name: pkgdefaults.CloneConfigContainerName}, expectedType: jobModels.StepTypeCloneConfig},
+		"no type, name radix-pipeline":          {step: radixv1.RadixJobStep{Name: pkgdefaults.RadixPipelineJobPipelineContainerName}, expectedType: jobModels.StepTypePipelineRunner},
+		"no type, name clone":                   {step: radixv1.RadixJobStep{Name: pkgdefaults.CloneContainerName}, expectedType: jobModels.StepTypeClone},
+		"no type, name with clone prefix":       {step: radixv1.RadixJobStep{Name: pkgdefaults.CloneContainerName + "-other"}, expectedType: jobModels.StepTypeClone},
+		"no type, name build":                   {step: radixv1.RadixJobStep{Name: pkgdefaults.RadixPipelineJobBuildContainerName}, expectedType: jobModels.StepTypeBuild},
+		"no type, name with build prefix":       {step: radixv1.RadixJobStep{Name: pkgdefaults.RadixPipelineJobBuildContainerName + "-comp"}, expectedType: jobModels.StepTypeBuild},
 		"no type, unknown name returns Unknown": {step: radixv1.RadixJobStep{Name: "unknown"}, expectedType: jobModels.StepTypeUnknown},
 	}
 

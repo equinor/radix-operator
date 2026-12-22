@@ -499,7 +499,7 @@ func Test_GetJob_AllProps(t *testing.T) {
 			WithJobComponents(utils.NewDeployJobComponentBuilder().
 				WithName(anyJobName).
 				WithTimeLimitSeconds(new(int64(123))).
-				WithRuntime(&v1.Runtime{Architecture: v1.RuntimeArchitectureArm64}).
+				WithRuntime(&v1.Runtime{Architecture: "arm64"}).
 				WithResource(map[string]string{"cpu": "50Mi", "memory": "250M"}, map[string]string{"cpu": "100Mi", "memory": "500M"}),
 				utils.NewDeployJobComponentBuilder().
 					WithName(anyJobName2).

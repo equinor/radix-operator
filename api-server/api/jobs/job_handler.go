@@ -17,8 +17,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/kubequery"
 	"github.com/equinor/radix-operator/api-server/api/utils/predicate"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
-	operatorDefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
-	"github.com/equinor/radix-operator/pkg/apis/git"
+	pkgdefault "github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	crdUtils "github.com/equinor/radix-operator/pkg/apis/utils"
@@ -213,7 +212,7 @@ func (jh JobHandler) getJobStepsFromRadixJob(ctx context.Context, job *radixv1.R
 		if jobStep.Ended != nil {
 			step.Ended = &jobStep.Ended.Time
 		}
-		if jobStep.Type == radixv1.RadixJobStepTypeBuild || strings.HasPrefix(step.Name, operatorDefaults.RadixPipelineJobBuildContainerName) {
+		if jobStep.Type == radixv1.RadixJobStepTypeBuild || strings.HasPrefix(step.Name, pkgdefault.RadixPipelineJobBuildContainerName) {
 			buildSteps = append(buildSteps, step)
 		} else {
 			steps = append(steps, step)
@@ -248,7 +247,7 @@ func (jh JobHandler) getSubPipelineTaskSteps(taskRun pipelinev1.TaskRun) []jobMo
 	pipelineRunName := taskRun.GetLabels()[defaults.TektonPipelineRunName]
 	taskName := taskRun.GetLabels()[defaults.TektonTaskName]
 	taskKubeName := taskRun.GetLabels()[defaults.TektonTaskKubeName]
-	pipelineName := taskRun.GetAnnotations()[operatorDefaults.PipelineNameAnnotation]
+	pipelineName := taskRun.GetAnnotations()[pkgdefault.PipelineNameAnnotation]
 
 	taskCondition_, ok := slice.FindFirst(taskRun.Status.Conditions, func(cond apis.Condition) bool { return cond.Type == apis.ConditionSucceeded })
 	if !ok {
@@ -440,13 +439,13 @@ func stepTypeOf(jobStep radixv1.RadixJobStep) jobModels.StepType {
 
 	// TODO: Remove when all RadixJobs have steps with Type property
 	switch {
-	case jobStep.Name == git.CloneConfigContainerName:
+	case jobStep.Name == pkgdefault.CloneConfigContainerName:
 		return jobModels.StepTypeCloneConfig
-	case jobStep.Name == operatorDefaults.RadixPipelineJobPipelineContainerName:
+	case jobStep.Name == pkgdefault.RadixPipelineJobPipelineContainerName:
 		return jobModels.StepTypePipelineRunner
-	case strings.HasPrefix(jobStep.Name, git.CloneContainerName):
+	case strings.HasPrefix(jobStep.Name, pkgdefault.CloneContainerName):
 		return jobModels.StepTypeClone
-	case strings.HasPrefix(jobStep.Name, operatorDefaults.RadixPipelineJobBuildContainerName):
+	case strings.HasPrefix(jobStep.Name, pkgdefault.RadixPipelineJobBuildContainerName):
 		return jobModels.StepTypeBuild
 	}
 

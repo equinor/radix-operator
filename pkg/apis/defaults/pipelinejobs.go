@@ -7,6 +7,12 @@ const (
 	// RadixPipelineJobBuildContainerName The container name of the Radix pipeline build job
 	RadixPipelineJobBuildContainerName = "build"
 
+	// CloneConfigContainerName Name of container for clone in the outer pipeline
+	CloneConfigContainerName = "clone-config"
+
+	// CloneContainerName Name of container
+	CloneContainerName = "clone"
+
 	// DefaultRadixConfigFileName Default name for the radix configuration file
 	DefaultRadixConfigFileName = "radixconfig.yaml"
 

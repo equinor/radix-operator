@@ -7,7 +7,6 @@ import (
 
 	"github.com/equinor/radix-operator/pipeline-runner/flags"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
-	"github.com/equinor/radix-operator/pkg/apis/git"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	pipelineJob "github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -16,6 +15,14 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
+
+const (
+	gitSSHKeyVolumeName    = "git-ssh-keys"
+	buildContextVolumeName = "build-context"
+	podLabelsVolumeName    = "pod-labels"
+	podLabelsFileName      = "labels"
+	workspaceDirectory     = "/workspace"
 )
 
 func (job *Job) createPipelineJob(ctx context.Context) error {
@@ -47,9 +54,8 @@ func (job *Job) getPipelineJobConfig() (*batchv1.Job, error) {
 		return nil, err
 	}
 
-	workspace := git.Workspace
-	containerArguments := job.getPipelineJobArguments(appName, jobName, workspace, radixConfigFullName, job.radixJob.Spec, pipeline)
-	initContainers := job.getInitContainersForRadixConfig(workspace)
+	containerArguments := job.getPipelineJobArguments(appName, jobName, radixConfigFullName, job.radixJob.Spec, pipeline)
+	// initContainers := job.getInitContainersForRadixConfig(workspace)
 
 	podTemplate, err := kubemerge.MergePodTemplate(job.cfg.Runtime.PipelineRunnerTemplate.Base, job.cfg.Runtime.PipelineRunnerTemplate.Overlay, corev1.PodTemplateSpec{
 		Labels: getPipelineJobPodLabels(jobName, appName, job.registration.Spec.AppID),
@@ -57,15 +63,66 @@ func (job *Job) getPipelineJobConfig() (*batchv1.Job, error) {
 			ImagePullSecrets:             imagePullSecrets,
 			ServiceAccountName:           defaults.PipelineServiceAccountName,
 			AutomountServiceAccountToken: new(true),
-			InitContainers:               initContainers,
-			Containers: []corev1.Container{
+			InitContainers: []corev1.Container{
 				{
-					Name:         defaults.RadixPipelineJobPipelineContainerName,
-					VolumeMounts: git.GetJobContainerVolumeMounts(workspace),
-					Args:         containerArguments,
+					Name: defaults.CloneConfigContainerName,
+					Env: []corev1.EnvVar{
+						{Name: "RADIX_CLONE_REPO", Value: job.registration.Spec.CloneURL},
+						{Name: "RADIX_CLONE_BRANCH", Value: job.registration.Spec.ConfigBranch},
+						{Name: "RADIX_CLONE_DIR", Value: workspaceDirectory},
+					},
+					VolumeMounts: []corev1.VolumeMount{
+						{
+							Name:      buildContextVolumeName,
+							MountPath: workspaceDirectory,
+						},
+						{
+							Name:      gitSSHKeyVolumeName,
+							MountPath: "/.ssh",
+							ReadOnly:  true,
+						},
+					},
 				},
 			},
-			Volumes: git.GetJobVolumes(),
+			Containers: []corev1.Container{
+				{
+					Name: defaults.RadixPipelineJobPipelineContainerName,
+					VolumeMounts: []corev1.VolumeMount{
+						{
+							Name:      buildContextVolumeName,
+							MountPath: workspaceDirectory,
+						},
+						{
+							Name:      podLabelsVolumeName,
+							MountPath: fmt.Sprintf("/%s", podLabelsVolumeName),
+						},
+					},
+					Args: containerArguments,
+				},
+			},
+			Volumes: []corev1.Volume{
+				{
+					Name: buildContextVolumeName,
+				},
+				{
+					Name: gitSSHKeyVolumeName,
+					Secret: &corev1.SecretVolumeSource{
+						SecretName:  defaults.GitPrivateKeySecretName,
+						DefaultMode: new(int32(256)),
+					},
+				},
+				{
+					Name: podLabelsVolumeName,
+					DownwardAPI: &corev1.DownwardAPIVolumeSource{
+						Items: []corev1.DownwardAPIVolumeFile{
+							{
+								Path:     podLabelsFileName,
+								FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.labels"},
+							},
+						},
+					},
+				},
+			},
 		},
 	})
 	if err != nil {
@@ -99,12 +156,7 @@ func getRadixConfigFullName(radixRegistration *radixv1.RadixRegistration) string
 	return radixConfigFullName
 }
 
-func (job *Job) getInitContainersForRadixConfig(workspace string) []corev1.Container {
-	rr := job.registration
-	return git.CloneInitContainersWithContainerName(rr.Spec.CloneURL, rr.Spec.ConfigBranch, "", workspace, git.CloneConfigContainerName)
-}
-
-func (job *Job) getPipelineJobArguments(appName, jobName, workspace, radixConfigFullName string, jobSpec radixv1.RadixJobSpec, pipeline *pipelineJob.Definition) []string {
+func (job *Job) getPipelineJobArguments(appName, jobName, radixConfigFullName string, jobSpec radixv1.RadixJobSpec, pipeline *pipelineJob.Definition) []string {
 
 	// Base arguments for all types of pipeline
 	args := []string{
@@ -113,7 +165,7 @@ func (job *Job) getPipelineJobArguments(appName, jobName, workspace, radixConfig
 		fmt.Sprintf("--%s=%s", flags.PipelineType, pipeline.Type),
 
 		// Used for tagging source of image
-		fmt.Sprintf("--%s=%s", flags.GitWorkspace, workspace),
+		fmt.Sprintf("--%s=%s", flags.GitWorkspace, workspaceDirectory),
 		fmt.Sprintf("--%s=%s", flags.RadixConfigFile, radixConfigFullName),
 		fmt.Sprintf("--%s=%v", flags.TriggeredFromWebhook, job.radixJob.Spec.TriggeredFromWebhook),
 

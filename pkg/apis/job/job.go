@@ -12,7 +12,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/applicationconfig"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
-	"github.com/equinor/radix-operator/pkg/apis/git"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/metrics"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -570,8 +569,8 @@ func getPipelineSteps(ctx context.Context, jobs []batchv1.Job, jobPods []corev1.
 }
 
 func (job *Job) getPreparePipelineSteps(jobPod *corev1.Pod) v1.RadixJobStep {
-	cloneContainerStatus := getContainerStatusByName(git.CloneConfigContainerName, jobPod.Status.InitContainerStatuses)
-	cloneConfigStep := getJobStep(jobPod.GetName(), git.CloneConfigContainerName, git.CloneConfigContainerName, v1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
+	cloneContainerStatus := getContainerStatusByName(defaults.CloneConfigContainerName, jobPod.Status.InitContainerStatuses)
+	cloneConfigStep := getJobStep(jobPod.GetName(), defaults.CloneConfigContainerName, defaults.CloneConfigContainerName, v1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
 	return cloneConfigStep
 }
 
@@ -607,7 +606,7 @@ func getJobStepsFromInitContainers(pod corev1.Pod, envName, componentName string
 	})
 	var steps []v1.RadixJobStep
 	for _, container := range pod.Spec.InitContainers {
-		if !strings.HasPrefix(container.Name, git.CloneContainerName) {
+		if !strings.HasPrefix(container.Name, defaults.CloneContainerName) {
 			continue
 		}
 

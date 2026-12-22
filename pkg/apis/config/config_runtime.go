@@ -46,6 +46,21 @@ type ArchitectureSpec struct {
 	JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
 }
 
+func (r RuntimeConfig) ResolveArchitecture(runtime *radixv1.Runtime) string {
+	selectedArch := r.DefaultArchitecture
+
+	if runtime != nil {
+		if runtime.NodeType != nil && *runtime.NodeType != "" {
+			selectedArch = r.NodeTypes[*runtime.NodeType].Architecture
+
+		} else if runtime.Architecture != "" {
+			selectedArch = runtime.Architecture
+		}
+	}
+
+	return selectedArch
+}
+
 func (r RuntimeConfig) ResolvePipelineBuilderTemplate(runtime *radixv1.Runtime) (corev1.PodTemplateSpec, error) {
 	targetTemplate, err := r.resolveTargetPipelineBuilderTemplate(runtime)
 	if err != nil {

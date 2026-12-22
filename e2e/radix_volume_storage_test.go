@@ -467,7 +467,7 @@ func setupVolumeTestApp(t *testing.T, c client.Client, appName, container string
 
 // volumeTestRuntime schedules the component on the architecture of the local kind node
 func volumeTestRuntime() *v1.Runtime {
-	return &v1.Runtime{Architecture: v1.RuntimeArchitecture(runtime.GOARCH)}
+	return &v1.Runtime{Architecture: runtime.GOARCH}
 }
 
 func volumeTestVolumeMount(container string) v1.RadixVolumeMount {

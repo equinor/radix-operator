@@ -9,7 +9,7 @@ import (
 // NodeType holds information about a node type attributes
 type NodeType struct {
 	// Architecture is the architecture of the node type
-	Architecture radixv1.RuntimeArchitecture `json:"architecture,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
 }
 
 const (
@@ -23,8 +23,8 @@ const (
 
 // Node types and their attributes supported by Radix
 var nodeTypes = map[string]NodeType{
-	"memory-optimized-2-v1": {Architecture: radixv1.RuntimeArchitectureAmd64},
-	"gpu-nvidia-1-v1":       {Architecture: radixv1.RuntimeArchitectureAmd64},
+	"memory-optimized-2-v1": {Architecture: "amd64"},
+	"gpu-nvidia-1-v1":       {Architecture: "amd64"},
 }
 
 // Deprecated: Remove after migration to the new config

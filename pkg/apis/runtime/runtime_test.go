@@ -20,9 +20,9 @@ func Test_GetArchitectureFromRuntime(t *testing.T) {
 	assert.Equal(t, "customarch", nodeArch, "use when runtime.architecture set")
 	assert.Truef(t, ok, "use when runtime.architecture set")
 	nodeArch, ok = runtime.GetArchitectureFromRuntime(&v1.Runtime{NodeType: new("memory-optimized-2-v1")})
-	assert.Equal(t, string(v1.RuntimeArchitectureAmd64), nodeArch, "use when runtime.nodeType set")
+	assert.Equal(t, "amd64", nodeArch, "use when runtime.nodeType set")
 	assert.True(t, ok, "use when runtime.nodeType set")
 	nodeArch, ok = runtime.GetArchitectureFromRuntime(&v1.Runtime{NodeType: new("gpu-nvidia-1-v1")})
-	assert.Equal(t, string(v1.RuntimeArchitectureAmd64), nodeArch, "use when runtime.nodeType set")
+	assert.Equal(t, "amd64", nodeArch, "use when runtime.nodeType set")
 	assert.True(t, ok, "use when runtime.nodeType set")
 }

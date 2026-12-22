@@ -29,12 +29,12 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 					Environment: envName,
 					Components: []radixv1.RadixDeployComponent{
 						{Name: "comp1", Image: "comp_image1"},
-						{Name: "comp2", Image: "comp_image2", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}},
+						{Name: "comp2", Image: "comp_image2", Runtime: &radixv1.Runtime{Architecture: "arm64"}},
 						{Name: "comp3", Image: "comp_image3"},
 					},
 					Jobs: []radixv1.RadixDeployJobComponent{
 						{Name: "job1", Image: "job_image1"},
-						{Name: "job2", Image: "job_image2", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}},
+						{Name: "job2", Image: "job_image2", Runtime: &radixv1.Runtime{Architecture: "arm64"}},
 						{Name: "job3", Image: "job_image3"},
 					},
 				},
@@ -59,10 +59,10 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 			CreatedByJob: jobName,
 			Components: []*ComponentSummary{
 				{Name: "comp1", Image: "comp_image1", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: defaults.DefaultNodeSelectorArchitecture}},
-				{Name: "comp2", Image: "comp_image2", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: string(radixv1.RuntimeArchitectureArm64)}},
+				{Name: "comp2", Image: "comp_image2", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: "arm64"}},
 				{Name: "comp3", Image: "comp_image3", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: defaults.DefaultNodeSelectorArchitecture}},
 				{Name: "job1", Image: "job_image1", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: defaults.DefaultNodeSelectorArchitecture}},
-				{Name: "job2", Image: "job_image2", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: string(radixv1.RuntimeArchitectureArm64)}},
+				{Name: "job2", Image: "job_image2", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: "arm64"}},
 				{Name: "job3", Image: "job_image3", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: defaults.DefaultNodeSelectorArchitecture}},
 			},
 		}
@@ -354,7 +354,7 @@ func Test_DeploymentBuilder_BuildDeployment(t *testing.T) {
 					Jobs: []radixv1.RadixDeployJobComponent{
 						{Name: "job1"},
 						{Name: "job2", Runtime: &radixv1.Runtime{
-							Architecture: radixv1.RuntimeArchitectureArm64,
+							Architecture: "arm64",
 						}},
 						{Name: "job3", Runtime: &radixv1.Runtime{
 							NodeType: new("some-node-type1"),
