@@ -2,6 +2,18 @@
 
 All notable changes to this project will be documented in this file.
 
+## [1.136.0](https://github.com/equinor/radix-operator/compare/v1.135.2..v1.136.0) - 2026-12-23
+
+### 🚀 Features
+
+- Enhance RadixEnvironment validation and immutability checks (#2146) - ([31f37e6](https://github.com/equinor/radix-operator/commit/31f37e6f6bdab07b5641cfc4cc953dd8c01831da)) by @ingeknudsen in [#2146](https://github.com/equinor/radix-operator/pull/2146)
+
+
+### 📚 Documentation
+
+- Changed Omnia Radix -> Radix (#2160) - ([8c61ee1](https://github.com/equinor/radix-operator/commit/8c61ee1ff041ab9cdac192e9b43b65a28470743d)) by @emirgens in [#2160](https://github.com/equinor/radix-operator/pull/2160)
+
+
 ## [1.135.2](https://github.com/equinor/radix-operator/compare/v1.135.1..v1.135.2) - 2026-12-22
 
 ### 🐛 Bug Fixes
