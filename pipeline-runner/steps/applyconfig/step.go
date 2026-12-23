@@ -349,7 +349,7 @@ func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, component
 			imagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, imageTag)
 			clusterTypeImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterType, imageTag))
 			clusterNameImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterName, imageTag))
-			buildContext := getBuildContext(pipelineInfo.GetGitWorkspace(), imageSource.Source) // TODO: Skip setting /workspace, just use raw value from user. buildkit builder will sanitize and prefix with /workspace
+			buildContext := getBuildContext(imageSource.Source)
 			dockerfile, err := getDockerfileRelativeToSourceContext(imageSource.Source)
 			if err != nil {
 				return fmt.Errorf("failed to build relative dockerfile for component %s in environment %s: %w", componentName, envName, err)
@@ -472,9 +472,12 @@ func mustBuildComponentForEnvironment(ctx context.Context, targetEnvironment mod
 	}, nil
 }
 
-func getBuildContext(workspace string, source radixv1.ComponentSource) string {
+func getBuildContext(source radixv1.ComponentSource) string {
 	sourceRoot := filepath.Join("/", source.Folder)
-	return fmt.Sprintf("%s/", filepath.Join(workspace, sourceRoot))
+	if sourceRoot == "/" {
+		return sourceRoot
+	}
+	return fmt.Sprintf("%s/", sourceRoot)
 }
 
 func getDockerfileRelativeToSourceContext(source radixv1.ComponentSource) (string, error) {

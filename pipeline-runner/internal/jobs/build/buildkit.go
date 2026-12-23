@@ -3,6 +3,7 @@ package build
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -24,6 +25,7 @@ const (
 	buildKitBuildSecretsPath        = "/build-secrets"
 	privateImageHubDockerAuthPath   = "/radix-private-image-hubs"
 	defaultExternalRegistryAuthPath = "/radix-default-external-registry-auth"
+	workspacePath                   = "/workspace"
 
 	buildContextVolumeName         = "build-context"
 	gitSSHKeyVolumeName            = "git-ssh-keys"
@@ -185,7 +187,7 @@ func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImag
 		"--cluster-name-tag", componentImage.ClusterNameImagePath,
 		"--secrets-path", buildKitBuildSecretsPath,
 		"--dockerfile", componentImage.Dockerfile,
-		"--context", componentImage.Context, // TODO: Ensure this is safe from command injection
+		"--context", getBuildContext(componentImage),
 		"--branch", c.args.GetGitRefOrDefault(),
 		"--git-commit-hash", gitCommitHash,
 		"--git-tags", gitTags,
@@ -220,6 +222,16 @@ func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImag
 	}
 
 	return args
+}
+
+func getBuildContext(componentImage pipeline.BuildComponentImage) string {
+	componentContextRoot := filepath.Join("/", componentImage.Context)
+	commandArgContext := filepath.Join(workspacePath, componentContextRoot)
+
+	if commandArgContext == "/" {
+		return commandArgContext
+	}
+	return fmt.Sprintf("%s/", commandArgContext)
 }
 
 func (c *buildKit) buildContainerEnv() []corev1.EnvVar {
@@ -267,7 +279,7 @@ func (c *buildKit) buildContainerVolumeMount(buildSecrets []string) []corev1.Vol
 	containerVolumeMount := []corev1.VolumeMount{
 		{
 			Name:      buildContextVolumeName,
-			MountPath: c.args.GitWorkspace,
+			MountPath: workspacePath,
 		},
 		{
 			Name:      privateImageHubVolumeName,
@@ -302,7 +314,7 @@ func (c *buildKit) cloneContainerVolumeMount() []corev1.VolumeMount {
 	return []corev1.VolumeMount{
 		{
 			Name:      buildContextVolumeName,
-			MountPath: c.args.GitWorkspace,
+			MountPath: workspacePath,
 		},
 		{
 			Name:      gitSSHKeyVolumeName,
@@ -316,7 +328,7 @@ func (c *buildKit) cloneContainerEnv(gitCommitHash string) []corev1.EnvVar {
 	return []corev1.EnvVar{
 		{Name: "RADIX_CLONE_REPO", Value: c.rr.Spec.CloneURL},
 		{Name: "RADIX_CLONE_BRANCH", Value: c.args.GetGitRefOrDefault()},
-		{Name: "RADIX_CLONE_DIR", Value: c.args.GitWorkspace},
+		{Name: "RADIX_CLONE_DIR", Value: workspacePath},
 		{Name: "RADIX_CLONE_COMMIT", Value: gitCommitHash},
 	}
 }

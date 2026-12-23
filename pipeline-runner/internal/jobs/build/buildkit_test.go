@@ -1,7 +1,10 @@
 package build_test
 
 import (
+	"fmt"
 	"path"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/equinor/radix-common/utils/slice"
@@ -72,12 +75,60 @@ func Test_BuildKit_JobSpec_UsesRuntimeBuilderTemplate(t *testing.T) {
 	assert.NotEmpty(t, podTemplate.Spec.Containers[0].Args, "build container from job spec should be merged with template container")
 }
 
+func Test_BuildKit_JobSpec_ContextArgIsNormalizedAndConfinedToWorkspace(t *testing.T) {
+	tests := map[string]struct {
+		context         string
+		expectedContext string
+	}{
+		"empty":                                 {context: "", expectedContext: "/workspace/"},
+		"dot":                                   {context: ".", expectedContext: "/workspace/"},
+		"dot slash":                             {context: "./", expectedContext: "/workspace/"},
+		"slash":                                 {context: "/", expectedContext: "/workspace/"},
+		"relative dir":                          {context: "app", expectedContext: "/workspace/app/"},
+		"relative dir with dot prefix":          {context: "./app", expectedContext: "/workspace/app/"},
+		"absolute dir":                          {context: "/app", expectedContext: "/workspace/app/"},
+		"trailing slash":                        {context: "app/", expectedContext: "/workspace/app/"},
+		"nested dir":                            {context: "app/src", expectedContext: "/workspace/app/src/"},
+		"duplicate slashes":                     {context: "//app//src//", expectedContext: "/workspace/app/src/"},
+		"dot segments":                          {context: "./app/./src/.", expectedContext: "/workspace/app/src/"},
+		"parent segment inside workspace":       {context: "app/../src", expectedContext: "/workspace/src/"},
+		"parent dir":                            {context: "..", expectedContext: "/workspace/"},
+		"parent dir with slash":                 {context: "../", expectedContext: "/workspace/"},
+		"multiple parent dirs":                  {context: "../../..", expectedContext: "/workspace/"},
+		"parent dir escape to sibling":          {context: "../etc", expectedContext: "/workspace/etc/"},
+		"absolute parent dir escape":            {context: "/../etc", expectedContext: "/workspace/etc/"},
+		"nested parent dir escape":              {context: "app/../../etc", expectedContext: "/workspace/etc/"},
+		"deep parent dir escape":                {context: "app/src/../../../../../etc/passwd", expectedContext: "/workspace/etc/passwd/"},
+		"parent dir escape to workspace prefix": {context: "../workspace-other", expectedContext: "/workspace/workspace-other/"},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			ci := pipeline.BuildComponentImage{ComponentName: "c1", EnvName: "c1env", Context: test.context}
+			sut := build.NewBuildKit(config.Config{}, model.PipelineArguments{AppName: "anyappname", JobName: "anyjobname"}, radixv1.RadixRegistration{})
+			job, err := sut.BuildJob(ci, nil, "anycommit", "", false, false)
+			require.NoError(t, err)
+			require.Len(t, job.Spec.Template.Spec.Containers, 1)
+
+			args := job.Spec.Template.Spec.Containers[0].Args
+			contextIdx := slices.Index(args, "--context")
+			require.GreaterOrEqual(t, contextIdx, 0, "missing --context arg")
+			require.Less(t, contextIdx+1, len(args), "missing value for --context arg")
+			actualContext := args[contextIdx+1]
+
+			assert.Equal(t, test.expectedContext, actualContext)
+			assert.True(t, strings.HasPrefix(actualContext, "/workspace/"), "--context %q must be inside /workspace/", actualContext)
+			assert.Equal(t, path.Clean(actualContext)+"/", actualContext, "--context %q must be normalized", actualContext)
+		})
+	}
+}
+
 func assertBuildKitJobSpec(t *testing.T, useBuildCache, refreshBuildCache, pushImage bool, buildSecrets []string, externalRegistrySecret string) {
 	const (
 		cloneURL      = "git_url_to_clone"
 		gitCommitHash = "commit_hash_to_checkout"
 		gitTags       = "tag1 tag2"
-		gitWorkspace  = "/some-workspace"
+		gitWorkspace  = "/workspace"
 		gitRefName    = "git-branch-to-clone"
 		appID         = "01F8Z5V9G1D3H4J5K6Q7R8S9T0"
 	)
@@ -91,7 +142,6 @@ func assertBuildKitJobSpec(t *testing.T, useBuildCache, refreshBuildCache, pushI
 		CommitID:     "anycommitid",
 		ImageTag:     "anyimagetag",
 		PushImage:    pushImage,
-		GitWorkspace: gitWorkspace,
 	}
 	cfg := config.Config{
 		Common: config.CommonConfig{
@@ -252,7 +302,7 @@ func assertBuildKitJobSpec(t *testing.T, useBuildCache, refreshBuildCache, pushI
 		"--cluster-name-tag", ci.ClusterNameImagePath,
 		"--secrets-path", "/build-secrets",
 		"--dockerfile", ci.Dockerfile,
-		"--context", ci.Context,
+		"--context", fmt.Sprintf("/workspace/%s/", ci.Context),
 		"--branch", args.GetGitRefOrDefault(),
 		"--git-commit-hash", gitCommitHash,
 		"--git-tags", gitTags,
