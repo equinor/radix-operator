@@ -35,11 +35,13 @@ type RadixEnvironmentList struct {
 
 // RadixEnvironmentSpec is the spec for an RE
 type RadixEnvironmentSpec struct {
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable"
 	AppName string `json:"appName"`
 	// +kubebuilder:validation:MinLength=1
 	// +kubebuilder:validation:MaxLength=63
 	// +kubebuilder:validation:Pattern=^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$
 	// +kubebuilder:validation:XValidation:rule="self != '' && self != 'app'",message="envName must not be empty or 'app'"
+	// +kubebuilder:validation:XValidation:rule="self == oldSelf",message="Value is immutable"
 	EnvName string `json:"envName"`
 
 	// Egress defines egress rules
