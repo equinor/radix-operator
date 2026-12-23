@@ -349,7 +349,7 @@ func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, component
 			imagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, imageTag)
 			clusterTypeImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterType, imageTag))
 			clusterNameImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterName, imageTag))
-			buildContext := getBuildContext(pipelineInfo.GetGitWorkspace(), imageSource.Source)
+			buildContext := getBuildContext(pipelineInfo.GetGitWorkspace(), imageSource.Source) // TODO: Skip setting /workspace, just use raw value from user. buildkit builder will sanitize and prefix with /workspace
 			dockerfile, err := getDockerfileRelativeToSourceContext(imageSource.Source)
 			if err != nil {
 				return fmt.Errorf("failed to build relative dockerfile for component %s in environment %s: %w", componentName, envName, err)

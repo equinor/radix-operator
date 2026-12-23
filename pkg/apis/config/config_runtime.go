@@ -88,7 +88,7 @@ func (r RuntimeConfig) resolveTargetPipelineBuilderTemplate(runtime *radixv1.Run
 			}
 			selectedArch = nodeType.Architecture
 		} else if runtime.Architecture != "" {
-			selectedArch = string(runtime.Architecture)
+			selectedArch = runtime.Architecture
 		}
 	}
 
