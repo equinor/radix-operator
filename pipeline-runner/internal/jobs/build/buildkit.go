@@ -185,7 +185,7 @@ func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImag
 		"--cluster-name-tag", componentImage.ClusterNameImagePath,
 		"--secrets-path", buildKitBuildSecretsPath,
 		"--dockerfile", componentImage.Dockerfile,
-		"--context", componentImage.Context,
+		"--context", componentImage.Context, // TODO: Ensure this is safe from command injection
 		"--branch", c.args.GetGitRefOrDefault(),
 		"--git-commit-hash", gitCommitHash,
 		"--git-tags", gitTags,
