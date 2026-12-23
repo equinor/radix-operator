@@ -57,6 +57,11 @@ func TestRadixRegistrationCloneURLValidation(t *testing.T) {
 			cloneURL:    "git@gitlab.com:equinor/radix-test.git",
 			shouldError: true,
 		},
+		{
+			name:        "invalid - owner not in allowedCloneURLs",
+			cloneURL:    "git@github.com:some-other-org/radix-test.git",
+			shouldError: true,
+		},
 	}
 
 	for _, tc := range testCases {

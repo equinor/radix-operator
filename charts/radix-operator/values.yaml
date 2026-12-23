@@ -130,6 +130,13 @@ config:
     certsDir: "/run/certs"
     extraDnsNames: []
 
+    # Repositories a RadixRegistration may use as cloneURL. An empty list disables the check.
+    # An entry ending with "/" allows every repository of that owner, any other entry allows exactly that repository.
+    # allowedCloneURLs:
+    #   - "git@github.com:my-org/"
+    #   - "git@github.com:someone/some-repo.git"
+    allowedCloneURLs: []
+
   apiServer:
     useProfiler: false
     logLevel: info
