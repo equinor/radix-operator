@@ -63,8 +63,8 @@ func (c *buildKit) BuildJob(componentImage pipeline.BuildComponentImage, buildSe
 				Env:          c.buildContainerEnv(),
 				VolumeMounts: c.buildContainerVolumeMount(buildSecrets),
 			}},
-			Volumes:          c.volumes(buildSecrets),
-			ImagePullSecrets: c.imagePullSecrets(),
+			Volumes:          c.podVolumes(buildSecrets),
+			ImagePullSecrets: c.podImagePullSecrets(),
 		},
 	})
 	if err != nil {
@@ -116,7 +116,7 @@ func (c *buildKit) podLabels() map[string]string {
 	)
 }
 
-func (c *buildKit) imagePullSecrets() []corev1.LocalObjectReference {
+func (c *buildKit) podImagePullSecrets() []corev1.LocalObjectReference {
 	var pullSecrets []corev1.LocalObjectReference
 
 	if c.cfg.Common.ExternalRegistryAuthSecret != "" {
@@ -126,7 +126,7 @@ func (c *buildKit) imagePullSecrets() []corev1.LocalObjectReference {
 	return pullSecrets
 }
 
-func (c *buildKit) volumes(buildSecrets []string) []corev1.Volume {
+func (c *buildKit) podVolumes(buildSecrets []string) []corev1.Volume {
 	volumes := []corev1.Volume{
 		{
 			Name: buildContextVolumeName,
