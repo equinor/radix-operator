@@ -46,6 +46,68 @@ type ArchitectureSpec struct {
 	JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
 }
 
+func (r RuntimeConfig) ResolveArchitecture(runtime *radixv1.Runtime) string {
+	selectedArch := r.DefaultArchitecture
+
+	if runtime != nil {
+		if runtime.NodeType != nil && *runtime.NodeType != "" {
+			selectedArch = r.NodeTypes[*runtime.NodeType].Architecture
+
+		} else if runtime.Architecture != "" {
+			selectedArch = runtime.Architecture
+		}
+	}
+
+	return selectedArch
+}
+
+func (r RuntimeConfig) ResolvePipelineBuilderTemplate(runtime *radixv1.Runtime) (corev1.PodTemplateSpec, error) {
+	targetTemplate, err := r.resolveTargetPipelineBuilderTemplate(runtime)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, err
+	}
+
+	merged, err := kubemerge.MergePodTemplate(r.PipelineBuilderTemplate.Base, r.PipelineBuilderTemplate.Overlay, targetTemplate)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, fmt.Errorf("failed to merge pipeline builder pod template: %w", err)
+	}
+
+	return merged, nil
+}
+
+func (r RuntimeConfig) resolveTargetPipelineBuilderTemplate(runtime *radixv1.Runtime) (corev1.PodTemplateSpec, error) {
+	selectedArch := r.DefaultArchitecture
+	if runtime != nil {
+		if runtime.NodeType != nil && *runtime.NodeType != "" {
+			nodeType, ok := r.NodeTypes[*runtime.NodeType]
+			if !ok {
+				return corev1.PodTemplateSpec{}, fmt.Errorf("node type %s not found in runtime node types", *runtime.NodeType)
+			}
+			if nodeType.Architecture == "" {
+				return corev1.PodTemplateSpec{}, fmt.Errorf("node type %s does not have an architecture specified", *runtime.NodeType)
+			}
+			selectedArch = nodeType.Architecture
+		} else if runtime.Architecture != "" {
+			selectedArch = runtime.Architecture
+		}
+	}
+
+	if selectedArch == "" && len(r.Architectures) > 0 {
+		return corev1.PodTemplateSpec{}, fmt.Errorf("no architecture specified and default architecture is not set")
+	}
+
+	if selectedArch == "" && len(r.Architectures) == 0 {
+		return corev1.PodTemplateSpec{}, nil
+	}
+
+	archTemplate, ok := r.Architectures[selectedArch]
+	if !ok {
+		return corev1.PodTemplateSpec{}, fmt.Errorf("architecture %s not found in runtime architectures", selectedArch)
+	}
+
+	return archTemplate.BuilderTemplate, nil
+}
+
 // ResolveJobTemplate resolves the complete PodTemplateSpec for a job by merging
 // JobTemplate.Base, JobTemplate.Overlay, and the target node type or architecture template.
 // Any container named WorkloadContainerName ("workload") is renamed to containerName.

@@ -3,32 +3,35 @@ package build
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"strings"
 	"time"
 
-	"github.com/equinor/radix-operator/pipeline-runner/internal/jobs/build/internal"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
+	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/runtime"
-	"github.com/equinor/radix-operator/pkg/apis/securitycontext"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/equinor/radix-operator/pkg/apis/utils/random"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 const (
-	buildKitRunVolumeName           = "build-kit-run"
-	buildKitRootVolumeName          = "build-kit-root"
-	buildKitHomeVolumeName          = "radix-image-builder-home"
-	buildKitHomePath                = "/home/build"
 	buildKitBuildSecretsPath        = "/build-secrets"
 	privateImageHubDockerAuthPath   = "/radix-private-image-hubs"
 	defaultExternalRegistryAuthPath = "/radix-default-external-registry-auth"
+	workspacePath                   = "/workspace"
+
+	buildContextVolumeName         = "build-context"
+	gitSSHKeyVolumeName            = "git-ssh-keys"
+	privateImageHubVolumeName      = "private-image-hubs"
+	externalRegistryAuthVolumeName = "external-registry-auth"
+	buildSecretsVolumeName         = "build-secrets"
 )
 
 // NewBuildKit returns a JobBuilder implementation for building components and jobs using radix-buildkit-builder (https://github.com/equinor/radix-buildkit-builder)
@@ -42,85 +45,82 @@ type buildKit struct {
 	rr   radixv1.RadixRegistration
 }
 
-func (c *buildKit) BuildJob(componentImage pipeline.BuildComponentImage, buildSecrets []string, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool) batchv1.Job {
-	return c.buildJob(componentImage, useBuildCache, refreshBuildCache, gitCommitHash, gitTags, buildSecrets)
-}
-
-func (c *buildKit) buildJob(componentImage pipeline.BuildComponentImage, useBuildCache, refreshBuildCache bool, gitCommitHash, gitTags string, buildSecrets []string) batchv1.Job {
-
-	props := &buildKitKubeJobProps{
-		cfg:               c.cfg,
-		pipelineArgs:      c.args,
-		componentImage:    componentImage,
-		cloneURL:          c.rr.Spec.CloneURL,
-		gitCommitHash:     gitCommitHash,
-		gitTags:           gitTags,
-		buildSecrets:      buildSecrets,
-		useBuildCache:     useBuildCache,
-		refreshBuildCache: refreshBuildCache,
-		appID:             c.rr.Spec.AppID,
+func (c *buildKit) BuildJob(componentImage pipeline.BuildComponentImage, buildSecrets []string, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool) (batchv1.Job, error) {
+	runtimeTemplate, err := c.cfg.Runtime.ResolvePipelineBuilderTemplate(componentImage.Runtime)
+	if err != nil {
+		return batchv1.Job{}, err
 	}
 
-	return internal.BuildKubeJob(props)
+	podTemplate, err := kubemerge.MergePodTemplate(runtimeTemplate, corev1.PodTemplateSpec{
+		Labels: c.podLabels(),
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{
+				Name:         defaults.PipelineBuilderCloneContainerName,
+				Env:          c.cloneContainerEnv(gitCommitHash),
+				VolumeMounts: c.cloneContainerVolumeMount(),
+			}},
+			Containers: []corev1.Container{{
+				Name:         defaults.PipelineBuilderContainerName,
+				Args:         c.buildContainerArgs(componentImage, gitCommitHash, gitTags, useBuildCache, refreshBuildCache, buildSecrets),
+				Env:          c.buildContainerEnv(),
+				VolumeMounts: c.buildContainerVolumeMount(buildSecrets),
+			}},
+			Volumes:          c.podVolumes(buildSecrets),
+			ImagePullSecrets: c.podImagePullSecrets(),
+		},
+	})
+	if err != nil {
+		return batchv1.Job{}, err
+	}
+
+	job := batchv1.Job{
+		Name:        c.jobName(componentImage),
+		Labels:      c.jobLabels(componentImage),
+		Annotations: c.jobAnnotations(),
+		Spec: batchv1.JobSpec{
+			BackoffLimit:            new(int32(0)),
+			TTLSecondsAfterFinished: new(int32(86400)),
+			Template:                podTemplate,
+		},
+	}
+	return job, nil
 }
 
-var _ internal.KubeJobProps = &buildKitKubeJobProps{}
-
-type buildKitKubeJobProps struct {
-	cfg               config.Config
-	pipelineArgs      model.PipelineArguments
-	componentImage    pipeline.BuildComponentImage
-	cloneURL          string
-	gitCommitHash     string
-	gitTags           string
-	buildSecrets      []string
-	useBuildCache     bool
-	refreshBuildCache bool
-	appID             radixv1.ULID
+func (c *buildKit) jobName(componentImage pipeline.BuildComponentImage) string {
+	hash := strings.ToLower(random.RandStringStrSeed(5, fmt.Sprintf("%s-%s-%s", c.args.JobName, componentImage.EnvName, componentImage.ComponentName)))
+	ts := time.Now().Format("20060102150405")
+	return fmt.Sprintf("radix-builder-%s-%s-%s", ts, c.args.ImageTag, hash)
 }
 
-func (c *buildKitKubeJobProps) JobName() string {
-	hash := strings.ToLower(random.RandStringStrSeed(5, fmt.Sprintf("%s-%s-%s", c.pipelineArgs.JobName, c.componentImage.EnvName, c.componentImage.ComponentName)))
-	return getJobName(time.Now(), c.pipelineArgs.ImageTag, hash)
+func (c *buildKit) jobLabels(componentImage pipeline.BuildComponentImage) map[string]string {
+	return map[string]string{
+		kube.RadixJobNameLabel:   c.args.JobName,
+		kube.RadixAppLabel:       c.args.AppName,
+		kube.RadixJobTypeLabel:   kube.RadixJobTypeBuild,
+		kube.RadixEnvLabel:       componentImage.EnvName,
+		kube.RadixComponentLabel: componentImage.ComponentName,
+	}
 }
 
-func (c *buildKitKubeJobProps) JobLabels() map[string]string {
-	return getCommonJobLabels(c.pipelineArgs.AppName, c.pipelineArgs.JobName, c.componentImage.EnvName, c.componentImage.ComponentName)
+func (c *buildKit) jobAnnotations() map[string]string {
+	return map[string]string{
+		kube.RadixBranchAnnotation:     c.args.Branch, //nolint:staticcheck
+		kube.RadixGitRefAnnotation:     c.args.GitRef,
+		kube.RadixGitRefTypeAnnotation: c.args.GitRefType,
+	}
 }
 
-func (c *buildKitKubeJobProps) JobAnnotations() map[string]string {
-	branch := c.pipelineArgs.Branch //nolint:staticcheck
-	return getCommonJobAnnotations(branch, c.pipelineArgs.GitRef, c.pipelineArgs.GitRefType)
+func (c *buildKit) podLabels() map[string]string {
+	return radixlabels.Merge(
+		radixlabels.ForApplicationName(c.args.AppName),
+		radixlabels.ForPipelineJobName(c.args.JobName),
+		radixlabels.ForApplicationID(c.rr.Spec.AppID),
+	)
 }
 
-func (c *buildKitKubeJobProps) PodLabels() map[string]string {
-	return getCommonPodLabels(c.pipelineArgs.JobName, c.pipelineArgs.AppName, c.appID)
-}
-
-func (c *buildKitKubeJobProps) PodAnnotations() map[string]string {
-	annotations := getCommonPodAnnotations()
-	annotations[fmt.Sprintf("container.apparmor.security.beta.kubernetes.io/%s", defaults.RadixPipelineJobBuildContainerName)] = "unconfined"
-	return annotations
-}
-
-func (c *buildKitKubeJobProps) PodTolerations() []corev1.Toleration {
-	return getCommonPodTolerations()
-}
-
-func (c *buildKitKubeJobProps) PodAffinity() *corev1.Affinity {
-	nodeArch := runtime.GetArchitectureFromRuntimeOrDefault(c.componentImage.Runtime)
-	return getCommonPodAffinity(nodeArch)
-}
-
-func (*buildKitKubeJobProps) PodSecurityContext() *corev1.PodSecurityContext {
-	return securitycontext.Pod(
-		securitycontext.WithPodFSGroup(1000),
-		securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault),
-		securitycontext.WithPodRunAsNonRoot(new(false)))
-}
-
-func (c *buildKitKubeJobProps) PodImagePullSecrets() []corev1.LocalObjectReference {
+func (c *buildKit) podImagePullSecrets() []corev1.LocalObjectReference {
 	var pullSecrets []corev1.LocalObjectReference
+
 	if c.cfg.Common.ExternalRegistryAuthSecret != "" {
 		pullSecrets = append(pullSecrets, corev1.LocalObjectReference{Name: c.cfg.Common.ExternalRegistryAuthSecret})
 	}
@@ -128,40 +128,30 @@ func (c *buildKitKubeJobProps) PodImagePullSecrets() []corev1.LocalObjectReferen
 	return pullSecrets
 }
 
-func (c *buildKitKubeJobProps) PodVolumes() []corev1.Volume {
-	volumes := getCommonPodVolumes()
-
-	volumes = append(volumes,
-		corev1.Volume{
-			Name: defaults.PrivateImageHubSecretName,
+func (c *buildKit) podVolumes(buildSecrets []string) []corev1.Volume {
+	volumes := []corev1.Volume{
+		{
+			Name: buildContextVolumeName,
+		},
+		{
+			Name: gitSSHKeyVolumeName,
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  defaults.GitPrivateKeySecretName,
+				DefaultMode: new(int32(256)),
+			},
+		},
+		{
+			Name: privateImageHubVolumeName,
 			Secret: &corev1.SecretVolumeSource{
 				SecretName: defaults.PrivateImageHubSecretName,
 			},
 		},
-		corev1.Volume{
-			Name: buildKitHomeVolumeName,
-			EmptyDir: &corev1.EmptyDirVolumeSource{
-				SizeLimit: resource.NewScaledQuantity(5, resource.Mega),
-			},
-		},
-		corev1.Volume{
-			Name: buildKitRunVolumeName,
-			EmptyDir: &corev1.EmptyDirVolumeSource{
-				SizeLimit: resource.NewScaledQuantity(100, resource.Giga), // buildah puts container overlays there, which can be as large as several gigabytes
-			},
-		},
-		corev1.Volume{
-			Name: buildKitRootVolumeName,
-			EmptyDir: &corev1.EmptyDirVolumeSource{
-				SizeLimit: resource.NewScaledQuantity(100, resource.Giga), // buildah puts container overlays there, which can be as large as several gigabytes
-			},
-		},
-	)
+	}
 
 	if len(c.cfg.Common.ExternalRegistryAuthSecret) > 0 {
 		volumes = append(volumes,
 			corev1.Volume{
-				Name: c.cfg.Common.ExternalRegistryAuthSecret,
+				Name: externalRegistryAuthVolumeName,
 				Secret: &corev1.SecretVolumeSource{
 					SecretName: c.cfg.Common.ExternalRegistryAuthSecret,
 				},
@@ -169,10 +159,10 @@ func (c *buildKitKubeJobProps) PodVolumes() []corev1.Volume {
 		)
 	}
 
-	if len(c.buildSecrets) > 0 {
+	if len(buildSecrets) > 0 {
 		volumes = append(volumes,
 			corev1.Volume{
-				Name: defaults.BuildSecretsName,
+				Name: buildSecretsVolumeName,
 				Secret: &corev1.SecretVolumeSource{
 					SecretName: defaults.BuildSecretsName,
 				},
@@ -183,26 +173,7 @@ func (c *buildKitKubeJobProps) PodVolumes() []corev1.Volume {
 	return volumes
 }
 
-func (c *buildKitKubeJobProps) PodInitContainers() []corev1.Container {
-	return getCommonPodInitContainers(c.cloneURL, c.pipelineArgs.GetGitRefOrDefault(), c.gitCommitHash, c.pipelineArgs.GitWorkspace, c.cfg.PipelineRunner.GitCloneImage.String())
-}
-
-func (c *buildKitKubeJobProps) PodContainers() []corev1.Container {
-	container := corev1.Container{
-		Name:            defaults.RadixPipelineJobBuildContainerName,
-		Image:           c.cfg.PipelineRunner.Builder.Image.String(),
-		ImagePullPolicy: corev1.PullAlways,
-		Args:            c.getPodContainerArgs(),
-		Env:             c.getPodContainerEnvVars(),
-		VolumeMounts:    c.getPodContainerVolumeMounts(),
-		SecurityContext: c.getPodContainerSecurityContext(),
-		Resources:       c.getPodContainerResources(),
-	}
-
-	return []corev1.Container{container}
-}
-
-func (c *buildKitKubeJobProps) getPodContainerArgs() []string {
+func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImage, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool, buildSecrets []string) []string {
 	args := []string{
 		"--registry", c.cfg.PipelineRunner.ContainerRegistry,
 		"--registry-username", "$(BUILDAH_USERNAME)",
@@ -210,32 +181,32 @@ func (c *buildKitKubeJobProps) getPodContainerArgs() []string {
 		"--cache-registry", c.cfg.PipelineRunner.CacheContainerRegistry,
 		"--cache-registry-username", "$(BUILDAH_CACHE_USERNAME)",
 		"--cache-registry-password", "$(BUILDAH_CACHE_PASSWORD)",
-		"--cache-repository", utils.GetImageCachePath(c.cfg.PipelineRunner.CacheContainerRegistry, c.pipelineArgs.AppName),
-		"--tag", c.componentImage.ImagePath,
-		"--cluster-type-tag", c.componentImage.ClusterTypeImagePath,
-		"--cluster-name-tag", c.componentImage.ClusterNameImagePath,
+		"--cache-repository", utils.GetImageCachePath(c.cfg.PipelineRunner.CacheContainerRegistry, c.args.AppName),
+		"--tag", componentImage.ImagePath,
+		"--cluster-type-tag", componentImage.ClusterTypeImagePath,
+		"--cluster-name-tag", componentImage.ClusterNameImagePath,
 		"--secrets-path", buildKitBuildSecretsPath,
-		"--dockerfile", c.componentImage.Dockerfile,
-		"--context", c.componentImage.Context,
-		"--branch", c.pipelineArgs.GetGitRefOrDefault(),
-		"--git-commit-hash", c.gitCommitHash,
-		"--git-tags", c.gitTags,
-		"--target-environments", c.componentImage.EnvName,
+		"--dockerfile", componentImage.Dockerfile,
+		"--context", getBuildContext(componentImage),
+		"--branch", c.args.GetGitRefOrDefault(),
+		"--git-commit-hash", gitCommitHash,
+		"--git-tags", gitTags,
+		"--target-environments", componentImage.EnvName,
 	}
 
-	if c.useBuildCache {
+	if useBuildCache {
 		args = append(args, "--use-cache")
 	}
 
-	if c.refreshBuildCache {
+	if refreshBuildCache {
 		args = append(args, "--refresh-cache")
 	}
 
-	if c.pipelineArgs.PushImage {
+	if c.args.PushImage {
 		args = append(args, "--push")
 	}
 
-	for _, secret := range c.buildSecrets {
+	for _, secret := range buildSecrets {
 		args = append(args, "--secret", secret)
 	}
 
@@ -253,34 +224,18 @@ func (c *buildKitKubeJobProps) getPodContainerArgs() []string {
 	return args
 }
 
-func (c *buildKitKubeJobProps) getPodContainerResources() corev1.ResourceRequirements {
-	return corev1.ResourceRequirements{
-		Requests: map[corev1.ResourceName]resource.Quantity{
-			corev1.ResourceCPU:    c.cfg.PipelineRunner.Builder.Resources.Requests.CPU,
-			corev1.ResourceMemory: c.cfg.PipelineRunner.Builder.Resources.Requests.Memory,
-		},
-		Limits: map[corev1.ResourceName]resource.Quantity{
-			corev1.ResourceCPU:    c.cfg.PipelineRunner.Builder.Resources.Limits.CPU,
-			corev1.ResourceMemory: c.cfg.PipelineRunner.Builder.Resources.Limits.Memory,
-		},
+func getBuildContext(componentImage pipeline.BuildComponentImage) string {
+	componentContextRoot := filepath.Join("/", componentImage.Context)
+	commandArgContext := filepath.Join(workspacePath, componentContextRoot)
+
+	if commandArgContext == "/" {
+		return commandArgContext
 	}
+	return fmt.Sprintf("%s/", commandArgContext)
 }
 
-func (c *buildKitKubeJobProps) getPodContainerSecurityContext() *corev1.SecurityContext {
-	return securitycontext.Container(
-		securitycontext.WithContainerDropAllCapabilities(),
-		securitycontext.WithContainerCapabilities([]corev1.Capability{"SETUID", "SETGID", "SETFCAP"}),
-		securitycontext.WithContainerSeccompProfile(corev1.SeccompProfile{
-			Type:             corev1.SeccompProfileTypeLocalhost,
-			LocalhostProfile: new(c.cfg.PipelineRunner.Builder.SeccompProfileLocalhostProfile),
-		}),
-		securitycontext.WithContainerRunAsNonRoot(new(false)),
-		securitycontext.WithReadOnlyRootFileSystem(new(true)),
-	)
-}
-
-func (c *buildKitKubeJobProps) getPodContainerEnvVars() []corev1.EnvVar {
-	envVars := []corev1.EnvVar{
+func (c *buildKit) buildContainerEnv() []corev1.EnvVar {
+	return []corev1.EnvVar{
 		{
 			Name: "BUILDAH_USERNAME",
 			ValueFrom: &corev1.EnvVarSource{
@@ -318,55 +273,62 @@ func (c *buildKitKubeJobProps) getPodContainerEnvVars() []corev1.EnvVar {
 			},
 		},
 	}
-
-	return envVars
 }
 
-func (c *buildKitKubeJobProps) getPodContainerVolumeMounts() []corev1.VolumeMount {
-	volumeMounts := getCommonPodContainerVolumeMounts(c.pipelineArgs.GitWorkspace)
-
-	volumeMounts = append(volumeMounts,
-		corev1.VolumeMount{
-			Name:      buildKitRunVolumeName, // buildah creates folder container overlays and secrets there
-			MountPath: "/run",
-			ReadOnly:  false,
+func (c *buildKit) buildContainerVolumeMount(buildSecrets []string) []corev1.VolumeMount {
+	containerVolumeMount := []corev1.VolumeMount{
+		{
+			Name:      buildContextVolumeName,
+			MountPath: workspacePath,
 		},
-		corev1.VolumeMount{
-			Name:      buildKitRootVolumeName, // Required by buildah
-			MountPath: "/root",
-			ReadOnly:  false,
-		},
-		corev1.VolumeMount{
-			Name:      defaults.PrivateImageHubSecretName,
+		{
+			Name:      privateImageHubVolumeName,
 			MountPath: privateImageHubDockerAuthPath,
 			ReadOnly:  true,
 		},
-		corev1.VolumeMount{
-			Name:      buildKitHomeVolumeName,
-			MountPath: buildKitHomePath, // Writable directory where buildah's auth.json file is stored
-			ReadOnly:  false,
-		},
-	)
+	}
 
 	if len(c.cfg.Common.ExternalRegistryAuthSecret) > 0 {
-		volumeMounts = append(volumeMounts,
+		containerVolumeMount = append(containerVolumeMount,
 			corev1.VolumeMount{
-				Name:      c.cfg.Common.ExternalRegistryAuthSecret,
+				Name:      externalRegistryAuthVolumeName,
 				MountPath: defaultExternalRegistryAuthPath,
 				ReadOnly:  true,
 			},
 		)
 	}
 
-	if len(c.buildSecrets) > 0 {
-		volumeMounts = append(volumeMounts,
+	if len(buildSecrets) > 0 {
+		containerVolumeMount = append(containerVolumeMount,
 			corev1.VolumeMount{
-				Name:      defaults.BuildSecretsName,
+				Name:      buildSecretsVolumeName,
 				MountPath: buildKitBuildSecretsPath,
 				ReadOnly:  true,
 			},
 		)
 	}
+	return containerVolumeMount
+}
 
-	return volumeMounts
+func (c *buildKit) cloneContainerVolumeMount() []corev1.VolumeMount {
+	return []corev1.VolumeMount{
+		{
+			Name:      buildContextVolumeName,
+			MountPath: workspacePath,
+		},
+		{
+			Name:      gitSSHKeyVolumeName,
+			MountPath: "/.ssh",
+			ReadOnly:  true,
+		},
+	}
+}
+
+func (c *buildKit) cloneContainerEnv(gitCommitHash string) []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "RADIX_CLONE_REPO", Value: c.rr.Spec.CloneURL},
+		{Name: "RADIX_CLONE_BRANCH", Value: c.args.GetGitRefOrDefault()},
+		{Name: "RADIX_CLONE_DIR", Value: workspacePath},
+		{Name: "RADIX_CLONE_COMMIT", Value: gitCommitHash},
+	}
 }

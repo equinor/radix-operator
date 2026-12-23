@@ -339,11 +339,9 @@ func (s *RadixJobTestSuite) TestObjectSynced_PipelineJobCreated() {
 
 		Name: "clone-config",
 		Env: []corev1.EnvVar{
-			{Name: "HOME", Value: "/home/clone"},
 			{Name: "RADIX_CLONE_REPO", Value: ""},
 			{Name: "RADIX_CLONE_BRANCH", Value: ""},
 			{Name: "RADIX_CLONE_DIR", Value: "/workspace"},
-			{Name: "RADIX_CLONE_COMMIT", Value: ""},
 		},
 		VolumeMounts: []corev1.VolumeMount{
 			{
@@ -356,17 +354,11 @@ func (s *RadixJobTestSuite) TestObjectSynced_PipelineJobCreated() {
 				MountPath: "/.ssh",
 				ReadOnly:  true,
 			},
-			{
-				Name:      "builder-home",
-				MountPath: "/home/clone",
-				ReadOnly:  false,
-			},
 		},
 	}
 
 	expectedVolumes := []corev1.Volume{
 		{Name: "build-context"},
-		{Name: "builder-home"},
 		{Name: "git-ssh-keys", Secret: &corev1.SecretVolumeSource{SecretName: "git-ssh-keys", DefaultMode: new(int32(256))}},
 		{Name: "pod-labels", DownwardAPI: &corev1.DownwardAPIVolumeSource{Items: []corev1.DownwardAPIVolumeFile{{Path: "labels", FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.labels"}}}}},
 	}

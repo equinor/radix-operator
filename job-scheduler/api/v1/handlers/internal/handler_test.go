@@ -755,7 +755,7 @@ func Test_MergeRuntime(t *testing.T) {
 		expectedRadixJobComponentConfig common.RadixJobComponentConfig
 	}{
 		"clear job Architecture when empty job runtime": {
-			defaultRadixJobComponentConfig:  common.RadixJobComponentConfig{Runtime: &common.Runtime{Architecture: string(radixv1.RuntimeArchitectureAmd64)}},
+			defaultRadixJobComponentConfig:  common.RadixJobComponentConfig{Runtime: &common.Runtime{Architecture: string("amd64")}},
 			radixJobComponentConfig:         common.RadixJobComponentConfig{Runtime: &common.Runtime{}},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{}},
 		},
@@ -766,7 +766,7 @@ func Test_MergeRuntime(t *testing.T) {
 		},
 		"preserves existing NodeType": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureAmd64),
+				Architecture: string("amd64"),
 			}},
 			radixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
 				NodeType: new("gpu-nodes"),
@@ -779,53 +779,53 @@ func Test_MergeRuntime(t *testing.T) {
 		"preserves existing Architecture if NodeType not set": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{}},
 			radixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 		},
 		"preserves job Architecture if NodeType not set": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureAmd64),
+				Architecture: string("amd64"),
 			}},
 			radixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 		},
 		"preserves job Architecture when there is no default runtime": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{},
 			radixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 		},
 		"sets job Architecture by default runtime": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 			radixJobComponentConfig: common.RadixJobComponentConfig{},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 		},
 		"no job Architecture if no default runtime and job runtime": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 			radixJobComponentConfig: common.RadixJobComponentConfig{},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 		},
 		"clears Architecture if both present after merge": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureAmd64),
+				Architecture: string("amd64"),
 			}},
 			radixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
 				NodeType: new("edge-nodes"),
@@ -837,18 +837,18 @@ func Test_MergeRuntime(t *testing.T) {
 		},
 		"clears default Architecture and NodeType if empty Runtime in job": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureAmd64),
+				Architecture: string("amd64"),
 			}},
 			radixJobComponentConfig:         common.RadixJobComponentConfig{Runtime: &common.Runtime{}},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{}},
 		},
 		"keeps default Architecture if nil Runtime in job": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 			radixJobComponentConfig: common.RadixJobComponentConfig{Runtime: nil},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 		},
 		"keeps default NodeType if nil Runtime in job": {
@@ -863,10 +863,10 @@ func Test_MergeRuntime(t *testing.T) {
 		"keeps job Architecture if nil default Runtime": {
 			defaultRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: nil},
 			radixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 			expectedRadixJobComponentConfig: common.RadixJobComponentConfig{Runtime: &common.Runtime{
-				Architecture: string(radixv1.RuntimeArchitectureArm64),
+				Architecture: string("arm64"),
 			}},
 		},
 		"keeps job NodeType if nil default Runtime": {

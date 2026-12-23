@@ -12,9 +12,9 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/applicationconfig"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
-	"github.com/equinor/radix-operator/pkg/apis/git"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/metrics"
+	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/configcodec"
 	"github.com/equinor/radix-operator/pkg/apis/utils/random"
@@ -529,7 +529,7 @@ func (job *Job) getJobSteps(ctx context.Context, pipelineJobs []batchv1.Job) ([]
 }
 
 func getOrchestratorStep(pod *corev1.Pod) v1.RadixJobStep {
-	containerName := defaults.RadixPipelineJobPipelineContainerName
+	containerName := defaults.PipelineRunnerOrchestratorContainerName
 	containerStatus := getContainerStatusForContainer(pod, containerName)
 	jobStep := getJobStep(pod.GetName(), containerName, containerName, v1.RadixJobStepTypePipelineRunner, nil, nil, containerStatus)
 	return jobStep
@@ -570,8 +570,8 @@ func getPipelineSteps(ctx context.Context, jobs []batchv1.Job, jobPods []corev1.
 }
 
 func (job *Job) getPreparePipelineSteps(jobPod *corev1.Pod) v1.RadixJobStep {
-	cloneContainerStatus := getContainerStatusByName(git.CloneConfigContainerName, jobPod.Status.InitContainerStatuses)
-	cloneConfigStep := getJobStep(jobPod.GetName(), git.CloneConfigContainerName, git.CloneConfigContainerName, v1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
+	cloneContainerStatus := getContainerStatusByName(defaults.PipelineRunnerCloneContainerName, jobPod.Status.InitContainerStatuses)
+	cloneConfigStep := getJobStep(jobPod.GetName(), defaults.PipelineRunnerCloneContainerName, defaults.PipelineRunnerCloneContainerName, v1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
 	return cloneConfigStep
 }
 
@@ -583,7 +583,7 @@ func getJobStepsFromContainers(pod corev1.Pod, envName, componentName string) []
 
 	var steps []v1.RadixJobStep
 	for _, container := range pod.Spec.Containers {
-		if !strings.HasPrefix(container.Name, defaults.RadixPipelineJobBuildContainerName) {
+		if !strings.HasPrefix(container.Name, defaults.PipelineBuilderContainerName) {
 			continue
 		}
 
@@ -591,7 +591,7 @@ func getJobStepsFromContainers(pod corev1.Pod, envName, componentName string) []
 
 		// TODO: Backward compatibility support for pipeline build jobs using dynamic container names (build-<component>-<environment>).
 		// Remove when all RadixJobs with deprecated build container names are in a completed state.
-		if strings.HasPrefix(container.Name, defaults.RadixPipelineJobBuildContainerName) && len(container.Name) > len(defaults.RadixPipelineJobBuildContainerName) {
+		if strings.HasPrefix(container.Name, defaults.PipelineBuilderContainerName) && len(container.Name) > len(defaults.PipelineBuilderContainerName) {
 			stepName = container.Name
 		}
 
@@ -607,7 +607,7 @@ func getJobStepsFromInitContainers(pod corev1.Pod, envName, componentName string
 	})
 	var steps []v1.RadixJobStep
 	for _, container := range pod.Spec.InitContainers {
-		if !strings.HasPrefix(container.Name, git.CloneContainerName) {
+		if !strings.HasPrefix(container.Name, defaults.PipelineBuilderCloneContainerName) {
 			continue
 		}
 
@@ -744,4 +744,20 @@ func (job *Job) deleteJobPodIfExistsAndNotCompleted(ctx context.Context, jobName
 	}
 	return nil
 
+}
+
+func (job *Job) findJobCondition(jobStatus batchv1.JobStatus) radixv1.RadixJobCondition {
+	switch {
+	case kube.IsJobFailed(jobStatus):
+		return radixv1.JobFailed
+	case kube.IsJobSucceeded(jobStatus):
+		if job.radixJob != nil && job.radixJob.Status.PipelineRunStatus != nil && job.radixJob.Status.PipelineRunStatus.Status != "" {
+			return job.radixJob.Status.PipelineRunStatus.Status
+		}
+		return radixv1.JobSucceeded
+	case kube.IsJobRunning(jobStatus):
+		return radixv1.JobRunning
+	default:
+		return radixv1.JobWaiting
+	}
 }

@@ -11,6 +11,287 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+func TestRuntimeConfig_ResolvePipelineBuilderTemplate(t *testing.T) {
+	newRuntimeConfig := func() config.RuntimeConfig {
+		return config.RuntimeConfig{
+			DefaultArchitecture: "amd64",
+			PipelineBuilderTemplate: config.RuntimeBaseOverlayPodConfig{
+				Base: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{
+						Labels:      map[string]string{"base": "true", "precedence": "base"},
+						Annotations: map[string]string{"base": "true"},
+					},
+					Spec: corev1.PodSpec{
+						NodeSelector: map[string]string{"base": "true"},
+						Containers: []corev1.Container{{
+							Name:  "builder",
+							Image: "base",
+							Env:   []corev1.EnvVar{{Name: "BASE", Value: "true"}},
+						}},
+					},
+				},
+				Overlay: corev1.PodTemplateSpec{
+					ObjectMeta: metav1.ObjectMeta{
+						Labels:      map[string]string{"overlay": "true", "precedence": "overlay"},
+						Annotations: map[string]string{"overlay": "true"},
+					},
+					Spec: corev1.PodSpec{
+						NodeSelector: map[string]string{"overlay": "true"},
+						Containers: []corev1.Container{{
+							Name:  "builder",
+							Image: "overlay",
+							Env:   []corev1.EnvVar{{Name: "OVERLAY", Value: "true"}},
+						}},
+					},
+				},
+			},
+			Architectures: map[string]config.ArchitectureSpec{
+				"amd64": {
+					BuilderTemplate: corev1.PodTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{
+							Labels: map[string]string{"architecture": "amd64"},
+						},
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{"architecture": "amd64"},
+							Containers: []corev1.Container{{
+								Name:  "builder",
+								Image: "amd64",
+								Env:   []corev1.EnvVar{{Name: "ARCHITECTURE", Value: "amd64"}},
+							}},
+						},
+					},
+				},
+				"arm64": {
+					BuilderTemplate: corev1.PodTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{
+							Labels: map[string]string{"architecture": "arm64"},
+						},
+						Spec: corev1.PodSpec{
+							NodeSelector: map[string]string{"architecture": "arm64"},
+							Containers: []corev1.Container{{
+								Name:  "builder",
+								Image: "arm64",
+								Env:   []corev1.EnvVar{{Name: "ARCHITECTURE", Value: "arm64"}},
+							}},
+						},
+					},
+				},
+			},
+			NodeTypes: map[string]config.NodeTypeConfig{
+				"gpu": {
+					Architecture: "arm64",
+					WorkloadTemplate: corev1.PodTemplateSpec{
+						ObjectMeta: metav1.ObjectMeta{Labels: map[string]string{"workload-only": "true"}},
+					},
+				},
+				"missing-arch": {},
+				"unknown-arch": {Architecture: "s390x"},
+			},
+		}
+	}
+
+	baseAndOverlay := corev1.PodTemplateSpec{
+		Labels:      map[string]string{"base": "true", "overlay": "true", "precedence": "overlay"},
+		Annotations: map[string]string{"base": "true", "overlay": "true"},
+		Spec: corev1.PodSpec{
+			NodeSelector: map[string]string{"base": "true", "overlay": "true"},
+			Containers: []corev1.Container{{
+				Name:  "builder",
+				Image: "overlay",
+				Env:   []corev1.EnvVar{{Name: "OVERLAY", Value: "true"}, {Name: "BASE", Value: "true"}},
+			}},
+		},
+	}
+	amd64Template := corev1.PodTemplateSpec{
+		Labels:      map[string]string{"base": "true", "overlay": "true", "precedence": "overlay", "architecture": "amd64"},
+		Annotations: map[string]string{"base": "true", "overlay": "true"},
+		Spec: corev1.PodSpec{
+			NodeSelector: map[string]string{"base": "true", "overlay": "true", "architecture": "amd64"},
+			Containers: []corev1.Container{{
+				Name:  "builder",
+				Image: "amd64",
+				Env:   []corev1.EnvVar{{Name: "ARCHITECTURE", Value: "amd64"}, {Name: "OVERLAY", Value: "true"}, {Name: "BASE", Value: "true"}},
+			}},
+		},
+	}
+	arm64Template := corev1.PodTemplateSpec{
+		Labels:      map[string]string{"base": "true", "overlay": "true", "precedence": "overlay", "architecture": "arm64"},
+		Annotations: map[string]string{"base": "true", "overlay": "true"},
+		Spec: corev1.PodSpec{
+			NodeSelector: map[string]string{"base": "true", "overlay": "true", "architecture": "arm64"},
+			Containers: []corev1.Container{{
+				Name:  "builder",
+				Image: "arm64",
+				Env:   []corev1.EnvVar{{Name: "ARCHITECTURE", Value: "arm64"}, {Name: "OVERLAY", Value: "true"}, {Name: "BASE", Value: "true"}},
+			}},
+		},
+	}
+	tests := map[string]struct {
+		runtime     *radixv1.Runtime
+		configure   func(*config.RuntimeConfig)
+		expected    corev1.PodTemplateSpec
+		expectedErr string
+	}{
+		"nil runtime selects default architecture": {
+			expected: amd64Template,
+		},
+		"runtime without architecture or node type selects default architecture": {
+			runtime:  &radixv1.Runtime{},
+			expected: amd64Template,
+		},
+		"explicit architecture selects matching builder template": {
+			runtime:  &radixv1.Runtime{Architecture: "arm64"},
+			expected: arm64Template,
+		},
+		"node type selects builder template for its architecture": {
+			runtime:  &radixv1.Runtime{NodeType: new("gpu")},
+			expected: arm64Template,
+		},
+		"node type takes precedence over explicit architecture": {
+			runtime:  &radixv1.Runtime{Architecture: "amd64", NodeType: new("gpu")},
+			expected: arm64Template,
+		},
+		"node type takes precedence over unknown explicit architecture": {
+			runtime:  &radixv1.Runtime{Architecture: "s390x", NodeType: new("gpu")},
+			expected: arm64Template,
+		},
+		"unknown node type returns error despite explicit architecture": {
+			runtime:     &radixv1.Runtime{Architecture: "amd64", NodeType: new("unknown")},
+			expectedErr: "node type unknown not found in runtime node types",
+		},
+		"node type without architecture returns error despite explicit architecture": {
+			runtime:     &radixv1.Runtime{Architecture: "amd64", NodeType: new("missing-arch")},
+			expectedErr: "node type missing-arch does not have an architecture specified",
+		},
+		"node type with unknown architecture returns error despite explicit architecture": {
+			runtime:     &radixv1.Runtime{Architecture: "amd64", NodeType: new("unknown-arch")},
+			expectedErr: "architecture s390x not found in runtime architectures",
+		},
+		"empty node type falls back to explicit architecture": {
+			runtime:  &radixv1.Runtime{Architecture: "arm64", NodeType: new("")},
+			expected: arm64Template,
+		},
+		"empty node type falls back to default architecture": {
+			runtime:  &radixv1.Runtime{NodeType: new("")},
+			expected: amd64Template,
+		},
+		"no architectures configured merges base and overlay": {
+			configure: func(cfg *config.RuntimeConfig) {
+				cfg.DefaultArchitecture = ""
+				cfg.Architectures = map[string]config.ArchitectureSpec{}
+			},
+			expected: baseAndOverlay,
+		},
+		"nil architectures merges base and overlay": {
+			configure: func(cfg *config.RuntimeConfig) {
+				cfg.DefaultArchitecture = ""
+				cfg.Architectures = nil
+			},
+			expected: baseAndOverlay,
+		},
+		"explicit architecture works without a default": {
+			configure: func(cfg *config.RuntimeConfig) {
+				cfg.DefaultArchitecture = ""
+			},
+			runtime:  &radixv1.Runtime{Architecture: "arm64"},
+			expected: arm64Template,
+		},
+		"node type works without a default": {
+			configure: func(cfg *config.RuntimeConfig) {
+				cfg.DefaultArchitecture = ""
+			},
+			runtime:  &radixv1.Runtime{NodeType: new("gpu")},
+			expected: arm64Template,
+		},
+		"missing default architecture returns error": {
+			configure: func(cfg *config.RuntimeConfig) {
+				cfg.DefaultArchitecture = ""
+			},
+			expectedErr: "no architecture specified and default architecture is not set",
+		},
+		"unknown explicit architecture returns error": {
+			runtime:     &radixv1.Runtime{Architecture: "s390x"},
+			expectedErr: "architecture s390x not found in runtime architectures",
+		},
+		"unknown default architecture returns error": {
+			configure: func(cfg *config.RuntimeConfig) {
+				cfg.DefaultArchitecture = "s390x"
+			},
+			expectedErr: "architecture s390x not found in runtime architectures",
+		},
+		"explicit architecture with no configured architectures returns error": {
+			configure: func(cfg *config.RuntimeConfig) {
+				cfg.DefaultArchitecture = ""
+				cfg.Architectures = nil
+			},
+			runtime:     &radixv1.Runtime{Architecture: "arm64"},
+			expectedErr: "architecture arm64 not found in runtime architectures",
+		},
+		"unknown node type returns error": {
+			runtime:     &radixv1.Runtime{NodeType: new("unknown")},
+			expectedErr: "node type unknown not found in runtime node types",
+		},
+		"node type without architecture returns error": {
+			runtime:     &radixv1.Runtime{NodeType: new("missing-arch")},
+			expectedErr: "node type missing-arch does not have an architecture specified",
+		},
+		"node type with unknown architecture returns error": {
+			runtime:     &radixv1.Runtime{NodeType: new("unknown-arch")},
+			expectedErr: "architecture s390x not found in runtime architectures",
+		},
+		"architecture without builder template returns empty target": {
+			configure: func(cfg *config.RuntimeConfig) {
+				arch := cfg.Architectures["amd64"]
+				arch.BuilderTemplate = corev1.PodTemplateSpec{}
+				cfg.Architectures["amd64"] = arch
+			},
+			expected: baseAndOverlay,
+		},
+	}
+
+	for name, tc := range tests {
+		t.Run(name, func(t *testing.T) {
+			cfg := newRuntimeConfig()
+			if tc.configure != nil {
+				tc.configure(&cfg)
+			}
+
+			actual, err := cfg.ResolvePipelineBuilderTemplate(tc.runtime)
+			if tc.expectedErr != "" {
+				require.Error(t, err)
+				assert.ErrorContains(t, err, tc.expectedErr)
+				assert.Equal(t, corev1.PodTemplateSpec{}, actual)
+				return
+			}
+
+			require.NoError(t, err)
+			assert.Equal(t, tc.expected, actual)
+		})
+	}
+
+	t.Run("returned template and source templates do not share state", func(t *testing.T) {
+		cfg := newRuntimeConfig()
+		base := cfg.PipelineBuilderTemplate.Base.DeepCopy()
+		overlay := cfg.PipelineBuilderTemplate.Overlay.DeepCopy()
+		architectureTemplate := cfg.Architectures["amd64"].BuilderTemplate
+		architecture := architectureTemplate.DeepCopy()
+
+		actual, err := cfg.ResolvePipelineBuilderTemplate(nil)
+		require.NoError(t, err)
+		assert.Equal(t, *base, cfg.PipelineBuilderTemplate.Base)
+		assert.Equal(t, *overlay, cfg.PipelineBuilderTemplate.Overlay)
+		assert.Equal(t, *architecture, cfg.Architectures["amd64"].BuilderTemplate)
+
+		actual.Labels["base"] = "changed"
+		actual.Labels["overlay"] = "changed"
+		actual.Labels["architecture"] = "changed"
+		actual.Spec.Containers[0].Env[0].Value = "changed"
+		assert.Equal(t, *base, cfg.PipelineBuilderTemplate.Base)
+		assert.Equal(t, *overlay, cfg.PipelineBuilderTemplate.Overlay)
+		assert.Equal(t, *architecture, cfg.Architectures["amd64"].BuilderTemplate)
+	})
+}
+
 func TestRuntimeConfig_ResolveJobTemplate(t *testing.T) {
 	baseJobTemplate := corev1.PodTemplateSpec{
 		Labels: map[string]string{

@@ -9,7 +9,7 @@ import (
 // NodeType holds information about a node type attributes
 type NodeType struct {
 	// Architecture is the architecture of the node type
-	Architecture radixv1.RuntimeArchitecture `json:"architecture,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
 }
 
 const (
@@ -23,14 +23,13 @@ const (
 
 // Node types and their attributes supported by Radix
 var nodeTypes = map[string]NodeType{
-	"memory-optimized-2-v1": {Architecture: radixv1.RuntimeArchitectureAmd64},
-	"gpu-nvidia-1-v1":       {Architecture: radixv1.RuntimeArchitectureAmd64},
+	"memory-optimized-2-v1": {Architecture: "amd64"},
+	"gpu-nvidia-1-v1":       {Architecture: "amd64"},
 }
 
-// Deprecated: Remove after migration to the new config
-// GetArchitectureFromRuntime returns architecture from Runtime.
+// getArchitectureFromRuntime returns architecture from Runtime.
 // If Runtime is nil or Runtime.Architecture is empty then defaults.DefaultNodeSelectorArchitecture is returned with false flag
-func GetArchitectureFromRuntime(runtime *radixv1.Runtime) (string, bool) {
+func getArchitectureFromRuntime(runtime *radixv1.Runtime) (string, bool) {
 	if nodeType := runtime.GetNodeType(); nodeType != nil {
 		if attrs, ok := nodeTypes[*nodeType]; ok {
 			return string(attrs.Architecture), true
@@ -46,6 +45,6 @@ func GetArchitectureFromRuntime(runtime *radixv1.Runtime) (string, bool) {
 // Deprecated: Remove after migration to the new config
 // GetArchitectureFromRuntimeOrDefault returns architecture from Runtime.
 func GetArchitectureFromRuntimeOrDefault(runtime *radixv1.Runtime) string {
-	architecture, _ := GetArchitectureFromRuntime(runtime)
+	architecture, _ := getArchitectureFromRuntime(runtime)
 	return architecture
 }

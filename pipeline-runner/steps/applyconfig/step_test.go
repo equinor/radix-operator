@@ -359,28 +359,28 @@ func (s *applyConfigTestSuite) Test_BuildComponentImages_AbsoluteDockerfileIsRel
 	type contextAndDockerfile struct{ Context, Dockerfile string }
 	expected := map[string]map[string]contextAndDockerfile{
 		envName: {
-			"comp-in-context":                         {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
-			"comp-outside-context":                    {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
-			"comp-root-context":                       {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
-			"comp-env-override-source-and-dockerfile": {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
-			"comp-env-override-dockerfile":            {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
-			"job-in-context":                          {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
-			"job-outside-context":                     {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
-			"job-root-context":                        {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
-			"job-env-override-source-and-dockerfile":  {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
-			"job-env-override-dockerfile":             {Context: "/some-workspace/client/", Dockerfile: "client.Dockerfile"},
+			"comp-in-context":                         {Context: "/client/", Dockerfile: "sub/client.Dockerfile"},
+			"comp-outside-context":                    {Context: "/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"comp-root-context":                       {Context: "/", Dockerfile: "docker/client.Dockerfile"},
+			"comp-env-override-source-and-dockerfile": {Context: "/client/", Dockerfile: "client.Dockerfile"},
+			"comp-env-override-dockerfile":            {Context: "/client/", Dockerfile: "client.Dockerfile"},
+			"job-in-context":                          {Context: "/client/", Dockerfile: "sub/client.Dockerfile"},
+			"job-outside-context":                     {Context: "/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"job-root-context":                        {Context: "/", Dockerfile: "docker/client.Dockerfile"},
+			"job-env-override-source-and-dockerfile":  {Context: "/client/", Dockerfile: "client.Dockerfile"},
+			"job-env-override-dockerfile":             {Context: "/client/", Dockerfile: "client.Dockerfile"},
 		},
 		otherEnvName: {
-			"comp-in-context":                         {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
-			"comp-outside-context":                    {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
-			"comp-root-context":                       {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
-			"comp-env-override-source-and-dockerfile": {Context: "/some-workspace/client2/", Dockerfile: "sub/client2.Dockerfile"},
-			"comp-env-override-dockerfile":            {Context: "/some-workspace/client/", Dockerfile: "../docker/client2.Dockerfile"},
-			"job-in-context":                          {Context: "/some-workspace/client/", Dockerfile: "sub/client.Dockerfile"},
-			"job-outside-context":                     {Context: "/some-workspace/client/", Dockerfile: "../docker/client.Dockerfile"},
-			"job-root-context":                        {Context: "/some-workspace/", Dockerfile: "docker/client.Dockerfile"},
-			"job-env-override-source-and-dockerfile":  {Context: "/some-workspace/client2/", Dockerfile: "sub/client2.Dockerfile"},
-			"job-env-override-dockerfile":             {Context: "/some-workspace/client/", Dockerfile: "../docker/client2.Dockerfile"},
+			"comp-in-context":                         {Context: "/client/", Dockerfile: "sub/client.Dockerfile"},
+			"comp-outside-context":                    {Context: "/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"comp-root-context":                       {Context: "/", Dockerfile: "docker/client.Dockerfile"},
+			"comp-env-override-source-and-dockerfile": {Context: "/client2/", Dockerfile: "sub/client2.Dockerfile"},
+			"comp-env-override-dockerfile":            {Context: "/client/", Dockerfile: "../docker/client2.Dockerfile"},
+			"job-in-context":                          {Context: "/client/", Dockerfile: "sub/client.Dockerfile"},
+			"job-outside-context":                     {Context: "/client/", Dockerfile: "../docker/client.Dockerfile"},
+			"job-root-context":                        {Context: "/", Dockerfile: "docker/client.Dockerfile"},
+			"job-env-override-source-and-dockerfile":  {Context: "/client2/", Dockerfile: "sub/client2.Dockerfile"},
+			"job-env-override-dockerfile":             {Context: "/client/", Dockerfile: "../docker/client2.Dockerfile"},
 		},
 	}
 
@@ -517,32 +517,32 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages() {
 	}
 	expectedBuildComponentImages := pipeline.EnvironmentBuildComponentImages{
 		envName1: []pipeline.BuildComponentImage{
-			buildComponentImageFunc(envName1, "component-1", "/some-workspace/client/", "client.Dockerfile"),
-			buildComponentImageFunc(envName1, "component-2", "/some-workspace/", "client.Dockerfile"),
-			buildComponentImageFunc(envName1, "component-3", "/some-workspace/client/", "Dockerfile"),
-			buildComponentImageFunc(envName1, "job-1", "/some-workspace/client/", "client.Dockerfile"),
-			buildComponentImageFunc(envName1, "job-2", "/some-workspace/", "client.Dockerfile"),
-			buildComponentImageFunc(envName1, "job-3", "/some-workspace/client/", "Dockerfile"),
+			buildComponentImageFunc(envName1, "component-1", "/client/", "client.Dockerfile"),
+			buildComponentImageFunc(envName1, "component-2", "/", "client.Dockerfile"),
+			buildComponentImageFunc(envName1, "component-3", "/client/", "Dockerfile"),
+			buildComponentImageFunc(envName1, "job-1", "/client/", "client.Dockerfile"),
+			buildComponentImageFunc(envName1, "job-2", "/", "client.Dockerfile"),
+			buildComponentImageFunc(envName1, "job-3", "/client/", "Dockerfile"),
 		},
 		envName2: []pipeline.BuildComponentImage{
-			buildComponentImageFunc(envName2, "component-1", "/some-workspace/client2/", "client.Dockerfile"),
-			buildComponentImageFunc(envName2, "component-2", "/some-workspace/client2/", "client.Dockerfile"),
-			buildComponentImageFunc(envName2, "component-3", "/some-workspace/client2/", "Dockerfile"),
-			buildComponentImageFunc(envName2, "component-4", "/some-workspace/client2/", "Dockerfile"),
-			buildComponentImageFunc(envName2, "job-1", "/some-workspace/client2/", "client.Dockerfile"),
-			buildComponentImageFunc(envName2, "job-2", "/some-workspace/client2/", "client.Dockerfile"),
-			buildComponentImageFunc(envName2, "job-3", "/some-workspace/client2/", "Dockerfile"),
-			buildComponentImageFunc(envName2, "job-4", "/some-workspace/client2/", "Dockerfile"),
+			buildComponentImageFunc(envName2, "component-1", "/client2/", "client.Dockerfile"),
+			buildComponentImageFunc(envName2, "component-2", "/client2/", "client.Dockerfile"),
+			buildComponentImageFunc(envName2, "component-3", "/client2/", "Dockerfile"),
+			buildComponentImageFunc(envName2, "component-4", "/client2/", "Dockerfile"),
+			buildComponentImageFunc(envName2, "job-1", "/client2/", "client.Dockerfile"),
+			buildComponentImageFunc(envName2, "job-2", "/client2/", "client.Dockerfile"),
+			buildComponentImageFunc(envName2, "job-3", "/client2/", "Dockerfile"),
+			buildComponentImageFunc(envName2, "job-4", "/client2/", "Dockerfile"),
 		},
 		envName3: []pipeline.BuildComponentImage{
-			buildComponentImageFunc(envName3, "component-1", "/some-workspace/client/", "client2.Dockerfile"),
-			buildComponentImageFunc(envName3, "component-2", "/some-workspace/", "client2.Dockerfile"),
-			buildComponentImageFunc(envName3, "component-3", "/some-workspace/client/", "client2.Dockerfile"),
-			buildComponentImageFunc(envName3, "component-4", "/some-workspace/", "client2.Dockerfile"),
-			buildComponentImageFunc(envName3, "job-1", "/some-workspace/client/", "client2.Dockerfile"),
-			buildComponentImageFunc(envName3, "job-2", "/some-workspace/", "client2.Dockerfile"),
-			buildComponentImageFunc(envName3, "job-3", "/some-workspace/client/", "client2.Dockerfile"),
-			buildComponentImageFunc(envName3, "job-4", "/some-workspace/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "component-1", "/client/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "component-2", "/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "component-3", "/client/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "component-4", "/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "job-1", "/client/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "job-2", "/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "job-3", "/client/", "client2.Dockerfile"),
+			buildComponentImageFunc(envName3, "job-4", "/", "client2.Dockerfile"),
 		},
 	}
 	s.ElementsMatch(maps.Keys(expectedBuildComponentImages), maps.Keys(pipelineInfo.BuildComponentImages))
@@ -607,46 +607,46 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_ExpectedRuntim
 		WithComponents(
 			utils.NewApplicationComponentBuilder().WithName("comp1-build"),
 			utils.NewApplicationComponentBuilder().WithName("comp2-build").WithRuntime(&radixv1.Runtime{Architecture: ""}),
-			utils.NewApplicationComponentBuilder().WithName("comp3-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}),
-			utils.NewApplicationComponentBuilder().WithName("comp4-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}),
-			utils.NewApplicationComponentBuilder().WithName("comp5-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).
+			utils.NewApplicationComponentBuilder().WithName("comp3-build").WithRuntime(&radixv1.Runtime{Architecture: "amd64"}),
+			utils.NewApplicationComponentBuilder().WithName("comp4-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}),
+			utils.NewApplicationComponentBuilder().WithName("comp5-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).
 				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{})),
-			utils.NewApplicationComponentBuilder().WithName("comp6-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).
-				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
-			utils.NewApplicationComponentBuilder().WithName("comp7-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).
-				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
+			utils.NewApplicationComponentBuilder().WithName("comp6-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).
+				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
+			utils.NewApplicationComponentBuilder().WithName("comp7-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).
+				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
 			utils.NewApplicationComponentBuilder().WithName("comp1-deploy").WithImage("any"),
 			utils.NewApplicationComponentBuilder().WithName("comp2-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: ""}),
-			utils.NewApplicationComponentBuilder().WithName("comp3-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}),
-			utils.NewApplicationComponentBuilder().WithName("comp4-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}),
-			utils.NewApplicationComponentBuilder().WithName("comp5-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).
+			utils.NewApplicationComponentBuilder().WithName("comp3-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "amd64"}),
+			utils.NewApplicationComponentBuilder().WithName("comp4-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}),
+			utils.NewApplicationComponentBuilder().WithName("comp5-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).
 				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{})),
-			utils.NewApplicationComponentBuilder().WithName("comp6-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).
-				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
-			utils.NewApplicationComponentBuilder().WithName("comp7-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).
-				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
+			utils.NewApplicationComponentBuilder().WithName("comp6-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).
+				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
+			utils.NewApplicationComponentBuilder().WithName("comp7-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).
+				WithEnvironmentConfig(utils.NewComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
 		).
 		WithJobComponents(
 			utils.NewApplicationJobComponentBuilder().WithName("job1-build").WithSchedulerPort(new(int32(9999))),
 			utils.NewApplicationJobComponentBuilder().WithName("job2-build").WithRuntime(&radixv1.Runtime{Architecture: ""}).WithSchedulerPort(new(int32(9999))),
-			utils.NewApplicationJobComponentBuilder().WithName("job3-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}).WithSchedulerPort(new(int32(9999))),
-			utils.NewApplicationJobComponentBuilder().WithName("job4-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))),
-			utils.NewApplicationJobComponentBuilder().WithName("job5-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))).
+			utils.NewApplicationJobComponentBuilder().WithName("job3-build").WithRuntime(&radixv1.Runtime{Architecture: "amd64"}).WithSchedulerPort(new(int32(9999))),
+			utils.NewApplicationJobComponentBuilder().WithName("job4-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))),
+			utils.NewApplicationJobComponentBuilder().WithName("job5-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))).
 				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{})),
-			utils.NewApplicationJobComponentBuilder().WithName("job6-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))).
-				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
-			utils.NewApplicationJobComponentBuilder().WithName("job7-build").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))).
-				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
+			utils.NewApplicationJobComponentBuilder().WithName("job6-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))).
+				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
+			utils.NewApplicationJobComponentBuilder().WithName("job7-build").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))).
+				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
 			utils.NewApplicationJobComponentBuilder().WithName("job1-deploy").WithImage("any").WithSchedulerPort(new(int32(9999))),
 			utils.NewApplicationJobComponentBuilder().WithName("job2-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: ""}).WithSchedulerPort(new(int32(9999))),
-			utils.NewApplicationJobComponentBuilder().WithName("job3-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}).WithSchedulerPort(new(int32(9999))),
-			utils.NewApplicationJobComponentBuilder().WithName("job4-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))),
-			utils.NewApplicationJobComponentBuilder().WithName("job5-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))).
+			utils.NewApplicationJobComponentBuilder().WithName("job3-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "amd64"}).WithSchedulerPort(new(int32(9999))),
+			utils.NewApplicationJobComponentBuilder().WithName("job4-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))),
+			utils.NewApplicationJobComponentBuilder().WithName("job5-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))).
 				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{})),
-			utils.NewApplicationJobComponentBuilder().WithName("job6-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))).
-				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
-			utils.NewApplicationJobComponentBuilder().WithName("job7-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}).WithSchedulerPort(new(int32(9999))).
-				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64})),
+			utils.NewApplicationJobComponentBuilder().WithName("job6-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))).
+				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment(envName).WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
+			utils.NewApplicationJobComponentBuilder().WithName("job7-deploy").WithImage("any").WithRuntime(&radixv1.Runtime{Architecture: "arm64"}).WithSchedulerPort(new(int32(9999))).
+				WithEnvironmentConfig(utils.NewJobComponentEnvironmentBuilder().WithEnvironment("otherenv").WithRuntime(&radixv1.Runtime{Architecture: "amd64"})),
 		).
 		BuildRA()
 
@@ -689,7 +689,7 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_ExpectedRuntim
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              envName,
-			Context:              "/some-workspace/",
+			Context:              "/",
 			Dockerfile:           "Dockerfile",
 			ImageName:            imageNameFunc(component),
 			ImagePath:            imagePathFunc(component),
@@ -702,18 +702,18 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_ExpectedRuntim
 		"dev": []pipeline.BuildComponentImage{
 			buildComponentImageFunc("comp1-build", nil),
 			buildComponentImageFunc("comp2-build", &radixv1.Runtime{}),
-			buildComponentImageFunc("comp3-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}),
-			buildComponentImageFunc("comp4-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}),
+			buildComponentImageFunc("comp3-build", &radixv1.Runtime{Architecture: "amd64"}),
+			buildComponentImageFunc("comp4-build", &radixv1.Runtime{Architecture: "arm64"}),
 			buildComponentImageFunc("comp5-build", &radixv1.Runtime{}),
-			buildComponentImageFunc("comp6-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}),
-			buildComponentImageFunc("comp7-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}),
+			buildComponentImageFunc("comp6-build", &radixv1.Runtime{Architecture: "amd64"}),
+			buildComponentImageFunc("comp7-build", &radixv1.Runtime{Architecture: "arm64"}),
 			buildComponentImageFunc("job1-build", nil),
 			buildComponentImageFunc("job2-build", &radixv1.Runtime{}),
-			buildComponentImageFunc("job3-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}),
-			buildComponentImageFunc("job4-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}),
+			buildComponentImageFunc("job3-build", &radixv1.Runtime{Architecture: "amd64"}),
+			buildComponentImageFunc("job4-build", &radixv1.Runtime{Architecture: "arm64"}),
 			buildComponentImageFunc("job5-build", &radixv1.Runtime{}),
-			buildComponentImageFunc("job6-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}),
-			buildComponentImageFunc("job7-build", &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}),
+			buildComponentImageFunc("job6-build", &radixv1.Runtime{Architecture: "amd64"}),
+			buildComponentImageFunc("job7-build", &radixv1.Runtime{Architecture: "arm64"}),
 		},
 	}
 	s.ElementsMatch(maps.Keys(expectedBuildComponentImages), maps.Keys(pipelineInfo.BuildComponentImages), "BuildComponentImages keys should match")
@@ -727,32 +727,32 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_ExpectedRuntim
 		"dev": pipeline.DeployComponentImages{
 			"comp1-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp1-build"), ImageTagName: "", Runtime: nil, Build: true},
 			"comp2-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp2-build"), ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: true},
-			"comp3-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp3-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: true},
-			"comp4-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp4-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: true},
+			"comp3-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp3-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: true},
+			"comp4-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp4-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: true},
 			"comp5-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp5-build"), ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: true},
-			"comp6-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp6-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: true},
-			"comp7-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp7-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: true},
+			"comp6-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp6-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: true},
+			"comp7-build":  pipeline.DeployComponentImage{ImagePath: imagePathFunc("comp7-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: true},
 			"comp1-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: nil, Build: false},
 			"comp2-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: false},
-			"comp3-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: false},
-			"comp4-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: false},
+			"comp3-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: false},
+			"comp4-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: false},
 			"comp5-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: false},
-			"comp6-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: false},
-			"comp7-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: false},
+			"comp6-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: false},
+			"comp7-deploy": pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: false},
 			"job1-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job1-build"), ImageTagName: "", Runtime: nil, Build: true},
 			"job2-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job2-build"), ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: true},
-			"job3-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job3-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: true},
-			"job4-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job4-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: true},
+			"job3-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job3-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: true},
+			"job4-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job4-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: true},
 			"job5-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job5-build"), ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: true},
-			"job6-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job6-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: true},
-			"job7-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job7-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: true},
+			"job6-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job6-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: true},
+			"job7-build":   pipeline.DeployComponentImage{ImagePath: imagePathFunc("job7-build"), ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: true},
 			"job1-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: nil, Build: false},
 			"job2-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: false},
-			"job3-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: false},
-			"job4-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: false},
+			"job3-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: false},
+			"job4-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: false},
 			"job5-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{}, Build: false},
-			"job6-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureAmd64}, Build: false},
-			"job7-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: radixv1.RuntimeArchitectureArm64}, Build: false},
+			"job6-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "amd64"}, Build: false},
+			"job7-deploy":  pipeline.DeployComponentImage{ImagePath: "any", ImageTagName: "", Runtime: &radixv1.Runtime{Architecture: "arm64"}, Build: false},
 		},
 	}
 	if !s.Len(pipelineInfo.DeployEnvironmentComponentImages, len(expectedDeployEnvironmentComponentImages), "DeployEnvironmentComponentImages length should match") {
@@ -871,14 +871,14 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_IgnoreDisabled
 	}
 	expectedBuildComponentImages := pipeline.EnvironmentBuildComponentImages{
 		envName: []pipeline.BuildComponentImage{
-			buildComponentImageFunc("client-component-1", "/some-workspace/client/", "client.Dockerfile"),
-			buildComponentImageFunc("client-component-2", "/some-workspace/client/", "client.Dockerfile"),
-			buildComponentImageFunc("client-component-4", "/some-workspace/client2/", "client.Dockerfile"),
-			buildComponentImageFunc("client-component-6", "/some-workspace/client3/", "client.Dockerfile"),
-			buildComponentImageFunc("calc-1", "/some-workspace/calc/", "calc.Dockerfile"),
-			buildComponentImageFunc("calc-2", "/some-workspace/calc/", "calc.Dockerfile"),
-			buildComponentImageFunc("calc-4", "/some-workspace/calc2/", "calc.Dockerfile"),
-			buildComponentImageFunc("calc-6", "/some-workspace/calc3/", "calc.Dockerfile"),
+			buildComponentImageFunc("client-component-1", "/client/", "client.Dockerfile"),
+			buildComponentImageFunc("client-component-2", "/client/", "client.Dockerfile"),
+			buildComponentImageFunc("client-component-4", "/client2/", "client.Dockerfile"),
+			buildComponentImageFunc("client-component-6", "/client3/", "client.Dockerfile"),
+			buildComponentImageFunc("calc-1", "/calc/", "calc.Dockerfile"),
+			buildComponentImageFunc("calc-2", "/calc/", "calc.Dockerfile"),
+			buildComponentImageFunc("calc-4", "/calc2/", "calc.Dockerfile"),
+			buildComponentImageFunc("calc-6", "/calc3/", "calc.Dockerfile"),
 		},
 	}
 	s.ElementsMatch(maps.Keys(expectedBuildComponentImages), maps.Keys(pipelineInfo.BuildComponentImages))
@@ -1001,7 +1001,7 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_BuildChangedCo
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              envName,
-			Context:              "/some-workspace/",
+			Context:              "/",
 			Dockerfile:           dockerfile,
 			ImageName:            imageNameFunc(component),
 			ImagePath:            imagePathFunc(component),
@@ -1122,7 +1122,7 @@ func (s *applyConfigTestSuite) Test_BuildAndDeployComponentImages_DetectComponen
 		return pipeline.BuildComponentImage{
 			ComponentName:        component,
 			EnvName:              envName,
-			Context:              "/some-workspace/",
+			Context:              "/",
 			Dockerfile:           "Dockerfile",
 			ImageName:            imageNameFunc(component),
 			ImagePath:            imagePathFunc(component),

@@ -286,7 +286,7 @@ func TestGetApplicationJob_SubPipelineSteps(t *testing.T) {
 						defaults.TektonTaskName:        "task1",
 						defaults.TektonTaskKubeName:    "task-kube1",
 					},
-					Annotations: map[string]string{operatorDefaults.PipelineNameAnnotation: "pipeline1"},
+					Annotations: map[string]string{operatorDefaults.SubPipelineNameAnnotation: "pipeline1"},
 					Status: pipelinev1.TaskRunStatus{
 						Status: duckv1.Status{Conditions: duckv1.Conditions{{Type: apis.ConditionSucceeded, Status: corev1.ConditionUnknown, Reason: string(pipelinev1.TaskRunReasonRunning)}}},
 						TaskRunStatusFields: pipelinev1.TaskRunStatusFields{Steps: []pipelinev1.StepState{
@@ -678,7 +678,7 @@ func TestGetTektonPipelineRunTaskStep(t *testing.T) {
 						defaults.TektonTaskName:        "task1",
 						defaults.TektonTaskKubeName:    "task-kube1",
 					},
-					Annotations: map[string]string{operatorDefaults.PipelineNameAnnotation: "pipeline1"},
+					Annotations: map[string]string{operatorDefaults.SubPipelineNameAnnotation: "pipeline1"},
 					Status: pipelinev1.TaskRunStatus{
 						Status: duckv1.Status{Conditions: duckv1.Conditions{{Type: apis.ConditionSucceeded, Status: corev1.ConditionFalse, Reason: string(pipelinev1.TaskRunReasonStepFailed), Message: "any message"}}},
 						TaskRunStatusFields: pipelinev1.TaskRunStatusFields{Steps: []pipelinev1.StepState{

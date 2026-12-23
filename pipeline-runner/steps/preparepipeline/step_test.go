@@ -722,7 +722,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 				assert.Equal(t, pipelinev1.ParamTypeObject, radixTaskParam.Type)
 				assert.Equal(t, radixPipelineParam, radixTaskParam)
 
-				assert.Equal(t, "task1", task.ObjectMeta.Annotations[operatorDefaults.PipelineTaskNameAnnotation])
+				assert.Equal(t, "task1", task.ObjectMeta.Annotations[operatorDefaults.SubPipelineTaskNameAnnotation])
 				assert.Equal(t, "step1", task.Spec.Steps[0].Name)
 				assert.Equal(t, "sidecar1", task.Spec.Sidecars[0].Name)
 				assert.Equal(t, "image1", task.Spec.StepTemplate.Image)

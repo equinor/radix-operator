@@ -42,11 +42,12 @@ func (m *MockJobsBuilder) EXPECT() *MockJobsBuilderMockRecorder {
 }
 
 // BuildJob mocks base method.
-func (m *MockJobsBuilder) BuildJob(componentImage pipeline.BuildComponentImage, buildSecrets []string, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool) v1.Job {
+func (m *MockJobsBuilder) BuildJob(componentImage pipeline.BuildComponentImage, buildSecrets []string, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool) (v1.Job, error) {
 	m.ctrl.T.Helper()
 	ret := m.ctrl.Call(m, "BuildJob", componentImage, buildSecrets, gitCommitHash, gitTags, useBuildCache, refreshBuildCache)
 	ret0, _ := ret[0].(v1.Job)
-	return ret0
+	ret1, _ := ret[1].(error)
+	return ret0, ret1
 }
 
 // BuildJob indicates an expected call of BuildJob.

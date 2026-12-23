@@ -1730,21 +1730,11 @@ type ComponentSource struct {
 	DockerfileName string
 }
 
-type RuntimeArchitecture string
-
-const (
-	// Deprecated: Remove after migration to the new config
-	RuntimeArchitectureAmd64 RuntimeArchitecture = "amd64"
-	// Deprecated: Remove after migration to the new config
-	RuntimeArchitectureArm64 RuntimeArchitecture = "arm64"
-)
-
 // Runtime defines the component or job's target runtime requirements
 type Runtime struct {
 	// CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.
-	// +kubebuilder:validation:Enum=amd64;arm64;""
 	// +optional
-	Architecture RuntimeArchitecture `json:"architecture,omitempty"`
+	Architecture string `json:"architecture,omitempty"`
 
 	// Defines the node type for the component. It is a values of the node-pool label and taint with key radix-nodetype, where component's or job's pods will be scheduled.
 	// More info: https://www.radix.equinor.com/radix-config#nodetype

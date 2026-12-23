@@ -499,7 +499,7 @@ func Test_GetJob_AllProps(t *testing.T) {
 			WithJobComponents(utils.NewDeployJobComponentBuilder().
 				WithName(anyJobName).
 				WithTimeLimitSeconds(new(int64(123))).
-				WithRuntime(&v1.Runtime{Architecture: v1.RuntimeArchitectureArm64}).
+				WithRuntime(&v1.Runtime{Architecture: "arm64"}).
 				WithResource(map[string]string{"cpu": "50Mi", "memory": "250M"}, map[string]string{"cpu": "100Mi", "memory": "500M"}),
 				utils.NewDeployJobComponentBuilder().
 					WithName(anyJobName2).
@@ -634,9 +634,7 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Created: podCreationTime.Time,
 			Status:  models.ReplicaStatus{Status: models.Succeeded},
 		}},
-		Runtime: &models.Runtime{
-			Architecture: "amd64",
-		},
+		Runtime: &models.Runtime{},
 	}, actual)
 
 	// Test job2 props - override props from RD jobComponent
@@ -658,9 +656,7 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Requests: models.Resources{CPU: "51Mi", Memory: "251M"},
 		},
 		DeploymentName: anyDeployment,
-		Runtime: &models.Runtime{
-			Architecture: "amd64",
-		},
+		Runtime:        &models.Runtime{},
 	}, actual)
 	// Test job3 props
 	responseChannel = environmentControllerTestUtils.ExecuteRequest("GET", fmt.Sprintf("/api/v1/applications/%s/environments/%s/jobcomponents/%s/jobs/%s", anyAppName, anyEnvironment, anyJobName2, "job3-batch1-job7"))
@@ -684,8 +680,7 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Status:  models.ReplicaStatus{Status: models.Succeeded},
 		}},
 		Runtime: &models.Runtime{
-			Architecture: "amd64",
-			NodeType:     nodeType1,
+			NodeType: nodeType1,
 		},
 	}, actual)
 }

@@ -1412,10 +1412,6 @@ spec:
                                 description: CPU architecture target for the component
                                   or job. When Architecture and NodeType are not defined,
                                   the Architecture defaults to amd64.
-                                enum:
-                                - amd64
-                                - arm64
-                                - ""
                                 type: string
                               nodeType:
                                 description: |-
@@ -2696,10 +2692,6 @@ spec:
                           description: CPU architecture target for the component or
                             job. When Architecture and NodeType are not defined, the
                             Architecture defaults to amd64.
-                          enum:
-                          - amd64
-                          - arm64
-                          - ""
                           type: string
                         nodeType:
                           description: |-
@@ -3732,10 +3724,6 @@ spec:
                                 description: CPU architecture target for the component
                                   or job. When Architecture and NodeType are not defined,
                                   the Architecture defaults to amd64.
-                                enum:
-                                - amd64
-                                - arm64
-                                - ""
                                 type: string
                               nodeType:
                                 description: |-
@@ -4307,10 +4295,6 @@ spec:
                           description: CPU architecture target for the component or
                             job. When Architecture and NodeType are not defined, the
                             Architecture defaults to amd64.
-                          enum:
-                          - amd64
-                          - arm64
-                          - ""
                           type: string
                         nodeType:
                           description: |-
