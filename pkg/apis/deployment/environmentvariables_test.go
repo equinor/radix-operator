@@ -1,11 +1,11 @@
 package deployment
 
 import (
-	"context"
+	"cmp"
+	"slices"
 	"strings"
 	"testing"
 
-	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/envvars"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -14,52 +14,112 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type testEnvProps struct {
 	dynamicClient client.Client
-	cfg           config.Config
 }
 
-func Test_getEnvVars(t *testing.T) {
-	const cmName = "env-vars-cm"
-	cmRef := func(name string) corev1.EnvVar { return createEnvVarWithConfigMapRef(cmName, name) }
+func Test_OnSync_EnvVarsInComponentDeployment(t *testing.T) {
+	configMapRef := func(configMapName, key string) corev1.EnvVar {
+		return corev1.EnvVar{Name: key, ValueFrom: &corev1.EnvVarSource{
+			ConfigMapKeyRef: &corev1.ConfigMapKeySelector{Name: configMapName, Key: key},
+		}}
+	}
+	secretRef := func(secretName, key string) corev1.EnvVar {
+		return corev1.EnvVar{Name: key, ValueFrom: &corev1.EnvVarSource{
+			SecretKeyRef: &corev1.SecretKeySelector{Name: secretName, Key: key},
+		}}
+	}
+	keyVaultSecretName := func(componentName, keyVaultName string) string {
+		return kube.GetAzureKeyVaultSecretRefSecretName(componentName, "deployment1", keyVaultName, corev1.SecretTypeOpaque)
+	}
 
 	scenarios := map[string]struct {
-		componentVars  v1.EnvVarsMap
-		expectedEnvVar []corev1.EnvVar
+		componentName   string
+		expectedEnvVars []corev1.EnvVar // in addition to the default env vars set on all components
 	}{
-		"component vars are referenced from config map, sorted by name": {
-			componentVars:  v1.EnvVarsMap{"d_key": "4", "a_key": "1", "c_key": "3", "b_key": "2"},
-			expectedEnvVar: []corev1.EnvVar{cmRef("a_key"), cmRef("b_key"), cmRef("c_key"), cmRef("d_key")},
+		"only default env vars when component has no config": {
+			componentName:   "comp-defaults",
+			expectedEnvVars: nil,
 		},
-		"no env vars when component has no vars": {
-			componentVars:  nil,
-			expectedEnvVar: nil,
+		"component vars are referenced from config map and RADIX_ vars are set by value": {
+			componentName: "comp-vars",
+			expectedEnvVars: []corev1.EnvVar{
+				configMapRef("env-vars-comp-vars", "A_KEY"),
+				configMapRef("env-vars-comp-vars", "B_KEY"),
+				configMapRef("env-vars-comp-vars", "C_KEY"),
+				configMapRef("env-vars-comp-vars", "D_KEY"),
+				{Name: defaults.RadixCommitHashEnvironmentVariable, Value: "abc123"},
+				{Name: defaults.RadixRestartEnvironmentVariable, Value: "2026-12-21T09:00:00Z"},
+			},
 		},
-		"radix vars are set by value": {
-			componentVars:  v1.EnvVarsMap{"VAR1": "rd1", "RADIX_GIT_COMMIT_HASH": "rd-hash"},
-			expectedEnvVar: []corev1.EnvVar{{Name: "RADIX_GIT_COMMIT_HASH", Value: "rd-hash"}, cmRef("VAR1")},
+		"ports and public domain names": {
+			componentName: "comp-ports",
+			expectedEnvVars: []corev1.EnvVar{
+				{Name: defaults.RadixPortsEnvironmentVariable, Value: "(8080 9090)"},
+				{Name: defaults.RadixPortNamesEnvironmentVariable, Value: "(http metrics)"},
+				{Name: defaults.PublicEndpointEnvironmentVariable, Value: "comp-ports-any-app-test.dev.radix.equinor.com"},
+				{Name: defaults.CanonicalEndpointEnvironmentVariable, Value: "comp-ports-any-app-test.AnyClusterName.dev.radix.equinor.com"},
+			},
+		},
+		"secrets are referenced from component secret": {
+			componentName: "comp-secrets",
+			expectedEnvVars: []corev1.EnvVar{
+				configMapRef("env-vars-comp-secrets", "VAR1"),
+				secretRef(utils.GetComponentSecretName("comp-secrets"), "SECRET1"),
+				secretRef(utils.GetComponentSecretName("comp-secrets"), "SECRET2"),
+			},
+		},
+		"secret refs are referenced from the secret of each Azure Key Vault": {
+			componentName: "comp-secretrefs",
+			expectedEnvVars: []corev1.EnvVar{
+				configMapRef("env-vars-comp-secretrefs", "VAR1"),
+				secretRef(utils.GetComponentSecretName("comp-secretrefs"), "SECRET1"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv1"), "SECRET_REF_1"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv1"), "SECRET_REF_2"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv1"), "SECRET_REF_3"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv1"), "KEY_REF_1"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv1"), "CERT_REF_1"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv2"), "SECRET_REF_21"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv2"), "KEY_REF_21"),
+				secretRef(keyVaultSecretName("comp-secretrefs", "kv2"), "CERT_REF_21"),
+			},
 		},
 	}
 
 	for name, scenario := range scenarios {
 		t.Run(name, func(t *testing.T) {
-			actual := getComponentEnvVars(cmName, scenario.componentVars)
-			assert.Equal(t, scenario.expectedEnvVar, actual)
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment]("testdata/rd-envvars.yaml")
+
+			env.sync(t, rr, rd)
+
+			expectedEnvVars := append([]corev1.EnvVar{
+				{Name: defaults.RadixAppEnvironmentVariable, Value: "any-app"},
+				{Name: defaults.EnvironmentnameEnvironmentVariable, Value: "test"},
+				{Name: defaults.RadixComponentEnvironmentVariable, Value: scenario.componentName},
+				{Name: envvars.ComponentClusterName, Value: testConfig.Common.ClusterName},
+				{Name: envvars.ComponentClusterType, Value: testConfig.Common.ClusterType},
+				{Name: envvars.ComponentContainerRegistry, Value: testConfig.PipelineRunner.ContainerRegistry},
+				{Name: envvars.ComponentDNSZone, Value: testConfig.Common.DNSZone},
+			}, scenario.expectedEnvVars...)
+			// Env vars must be sorted by name to prevent unnecessary restarts of the component
+			slices.SortFunc(expectedEnvVars, func(a, b corev1.EnvVar) int { return strings.Compare(a.Name, b.Name) })
+
+			depl := env.getDeployment(t, rd.Namespace, scenario.componentName)
+			container := getContainerByName(scenario.componentName, depl.Spec.Template.Spec.Containers)
+			require.NotNil(t, container)
+			assert.Equal(t, expectedEnvVars, container.Env)
 		})
 	}
 }
 
-func Test_createOrUpdateVariablesAndMetadataConfigMaps(t *testing.T) {
-	const appName, envName, componentName = "any-app", "dev", "any-component"
-	namespace := utils.GetEnvironmentNamespace(appName, envName)
-	expectedLabels := func(cmType kube.RadixConfigMapType) map[string]string {
-		return map[string]string{kube.RadixAppLabel: appName, kube.RadixComponentLabel: componentName, kube.RadixConfigMapTypeLabel: string(cmType)}
-	}
+func Test_OnSync_EnvVarsConfigMaps(t *testing.T) {
+	const appName = "any-app"
 
 	scenarios := map[string]struct {
 		existingVars     map[string]string
@@ -95,11 +155,16 @@ func Test_createOrUpdateVariablesAndMetadataConfigMaps(t *testing.T) {
 			expectedVars:     map[string]string{"VAR1": "console-val"},
 			expectedMetadata: map[string]kube.EnvVarMetadata{"VAR1": {RadixConfigValue: "old-val"}},
 		},
-		"removes variables not in component": {
-			existingVars:     map[string]string{"VAR1": "val1", "OBSOLETE": "x"},
-			componentVars:    v1.EnvVarsMap{"VAR1": "val1"},
-			expectedVars:     map[string]string{"VAR1": "val1"},
-			expectedMetadata: map[string]kube.EnvVarMetadata{},
+		"removes variables and metadata not in component": {
+			existingVars: map[string]string{"VAR1": "console-val", "OUTDATED_VAR1": "x"},
+			existingMetadata: map[string]kube.EnvVarMetadata{
+				"VAR1":          {RadixConfigValue: "old-val"},
+				"OUTDATED_VAR1": {RadixConfigValue: "old-val1"},
+				"OUTDATED_VAR2": {RadixConfigValue: "old-val2"},
+			},
+			componentVars:    v1.EnvVarsMap{"VAR1": "new-val", "VAR2": "val2"},
+			expectedVars:     map[string]string{"VAR1": "console-val", "VAR2": "val2"},
+			expectedMetadata: map[string]kube.EnvVarMetadata{"VAR1": {RadixConfigValue: "new-val"}},
 		},
 		"fixes wrong app label": {
 			existingVars:     map[string]string{"VAR1": "val1"},
@@ -112,424 +177,66 @@ func Test_createOrUpdateVariablesAndMetadataConfigMaps(t *testing.T) {
 
 	for name, scenario := range scenarios {
 		t.Run(name, func(t *testing.T) {
-			ctx := context.Background()
-			dynamicClient := test.CreateClient()
+			env := newKubeDeploymentTestEnv(t)
+			rr := test.Load[*v1.RadixRegistration]("testdata/rr.yaml")
+			rd := test.Load[*v1.RadixDeployment]("testdata/rd-component-and-job.yaml")
+			rd.Spec.Components[0].EnvironmentVariables = scenario.componentVars
+			rd.Spec.Jobs[0].EnvironmentVariables = scenario.componentVars
+			componentNames := []string{rd.Spec.Components[0].Name, rd.Spec.Jobs[0].Name}
+
 			if scenario.existingVars != nil {
-				varsCm := kube.BuildRadixConfigEnvVarsConfigMap(appName, componentName)
-				varsCm.Namespace = namespace
-				varsCm.Data = scenario.existingVars
-				metadataCm := kube.BuildRadixConfigEnvVarsMetadataConfigMap(appName, componentName)
-				metadataCm.Namespace = namespace
-				if scenario.existingMetadata != nil {
-					require.NoError(t, kube.SetEnvVarsMetadataMapToConfigMap(metadataCm, scenario.existingMetadata))
+				appLabel := cmp.Or(scenario.existingAppLabel, appName)
+				for _, componentName := range componentNames {
+					createEnvVarsConfigMaps(t, env.dynamicClient, rd.Namespace, appLabel, componentName, scenario.existingVars, scenario.existingMetadata)
 				}
-				if scenario.existingAppLabel != "" {
-					varsCm.Labels[kube.RadixAppLabel] = scenario.existingAppLabel
-					metadataCm.Labels[kube.RadixAppLabel] = scenario.existingAppLabel
-				}
-				require.NoError(t, dynamicClient.Create(ctx, varsCm))
-				require.NoError(t, dynamicClient.Create(ctx, metadataCm))
-			}
-			deploy := &Deployment{
-				radixDeployment: utils.ARadixDeployment().WithAppName(appName).WithEnvironment(envName).BuildRD(),
-				dynamicClient:   dynamicClient,
 			}
 
-			err := deploy.createOrUpdateVariablesAndMetadataConfigMaps(ctx, &v1.RadixDeployComponent{Name: componentName, EnvironmentVariables: scenario.componentVars})
-			require.NoError(t, err)
+			env.sync(t, rr, rd)
 
-			varsCm, metadataCm, actualMetadata, err := getEnvVarsConfigMapAndMetadataMap(ctx, dynamicClient, namespace, componentName)
-			require.NoError(t, err)
-			assert.Equal(t, scenario.expectedVars, varsCm.Data)
-			assert.Equal(t, scenario.expectedMetadata, actualMetadata)
-			assert.Equal(t, expectedLabels(kube.EnvVarsConfigMap), varsCm.Labels)
-			assert.Equal(t, expectedLabels(kube.EnvVarsMetadataConfigMap), metadataCm.Labels)
+			for _, componentName := range componentNames {
+				varsCm, metadataCm, actualMetadata, err := getEnvVarsConfigMapAndMetadataMap(t.Context(), env.dynamicClient, rd.Namespace, componentName)
+				require.NoError(t, err)
+				assert.Equal(t, scenario.expectedVars, varsCm.Data, componentName)
+				assert.Equal(t, scenario.expectedMetadata, actualMetadata, componentName)
+				assert.Equal(t, envVarsConfigMapLabels(appName, componentName, kube.EnvVarsConfigMap), varsCm.Labels, componentName)
+				assert.Equal(t, envVarsConfigMapLabels(appName, componentName, kube.EnvVarsMetadataConfigMap), metadataCm.Labels, componentName)
+			}
 		})
 	}
 }
 
-func Test_GetEnvironmentVariables(t *testing.T) {
-	appName := "any-app"
-	envName := "dev"
-	componentName := "any-component"
-
-	t.Run("static env vars are set", func(t *testing.T) {
-		testEnv := setupTestEnv(t)
-
-		rd := testEnv.applyRdComponent(t, appName, envName, componentName, func(componentBuilder utils.DeployComponentBuilder) {
-			componentBuilder.WithEnvironmentVariables(map[string]string{
-				"VAR1": "val1",
-			})
-		})
-
-		envVars := GetEnvironmentVariables(testEnv.cfg, appName, rd, &rd.Spec.Components[0])
-
-		resultEnvVarsMap := map[string]corev1.EnvVar{}
-		for _, envVar := range envVars {
-			resultEnvVarsMap[envVar.Name] = envVar
-		}
-
-		assert.Equal(t, appName, resultEnvVarsMap[defaults.RadixAppEnvironmentVariable].Value)
-		assert.Equal(t, envName, resultEnvVarsMap[defaults.EnvironmentnameEnvironmentVariable].Value)
-		assert.Equal(t, testEnv.cfg.Common.ClusterName, resultEnvVarsMap[envvars.ComponentClusterName].Value)
-		assert.Equal(t, testEnv.cfg.Common.ClusterType, resultEnvVarsMap[envvars.ComponentClusterType].Value)
-		assert.Equal(t, componentName, resultEnvVarsMap[defaults.RadixComponentEnvironmentVariable].Value)
-		assert.Equal(t, testEnv.cfg.PipelineRunner.ContainerRegistry, resultEnvVarsMap[envvars.ComponentContainerRegistry].Value)
-		assert.Equal(t, testEnv.cfg.Common.DNSZone, resultEnvVarsMap[envvars.ComponentDNSZone].Value)
-	})
-
-	t.Run("custom env vars from radix config", func(t *testing.T) {
-		testEnv := setupTestEnv(t)
-
-		rd := testEnv.applyRdComponent(t, appName, envName, componentName, func(componentBuilder utils.DeployComponentBuilder) {
-			componentBuilder.WithEnvironmentVariables(map[string]string{
-				"VAR1": "val1",
-				"VAR2": "val2",
-				"VAR3": "val3",
-			})
-		})
-
-		envVars := GetEnvironmentVariables(testEnv.cfg, appName, rd, &rd.Spec.Components[0])
-
-		resultEnvVarsMap := map[string]corev1.EnvVar{}
-		for _, envVar := range envVars {
-			resultEnvVarsMap[envVar.Name] = envVar
-		}
-
-		for _, name := range []string{"VAR1", "VAR2", "VAR3"} {
-			envVar, ok := resultEnvVarsMap[name]
-			assert.True(t, ok, "%s should be present in env vars", name)
-			require.NotNil(t, envVar.ValueFrom)
-			require.NotNil(t, envVar.ValueFrom.ConfigMapKeyRef)
-			assert.Equal(t, name, envVar.ValueFrom.ConfigMapKeyRef.Key)
-		}
-	})
-
-	t.Run("restart triggered env var is set by value in the component deployment", func(t *testing.T) {
-		testEnv := setupTestEnv(t)
-		const restartTimestamp = "2026-12-21T09:00:00Z"
-
-		testEnv.applyRdComponent(t, appName, envName, componentName, func(componentBuilder utils.DeployComponentBuilder) {
-			componentBuilder.WithEnvironmentVariables(map[string]string{
-				"VAR1":                                   "val1",
-				defaults.RadixRestartEnvironmentVariable: restartTimestamp,
-			})
-		})
-
-		deployment := &appsv1.Deployment{}
-		err := testEnv.dynamicClient.Get(context.Background(), client.ObjectKey{Namespace: utils.GetEnvironmentNamespace(appName, envName), Name: componentName}, deployment)
-		require.NoError(t, err)
-		require.Len(t, deployment.Spec.Template.Spec.Containers, 1)
-		assert.Contains(t, deployment.Spec.Template.Spec.Containers[0].Env, corev1.EnvVar{Name: defaults.RadixRestartEnvironmentVariable, Value: restartTimestamp})
-	})
-
-	t.Run("secrets are mapped as SecretKeyRef", func(t *testing.T) {
-		testEnv := setupTestEnv(t)
-
-		rd := testEnv.applyRdComponent(t, appName, envName, componentName, func(componentBuilder utils.DeployComponentBuilder) {
-			componentBuilder.
-				WithEnvironmentVariables(map[string]string{"VAR1": "val1"}).
-				WithSecrets([]string{"SECRET1", "SECRET2"})
-		})
-
-		envVars := GetEnvironmentVariables(testEnv.cfg, appName, rd, &rd.Spec.Components[0])
-
-		resultEnvVarsMap := map[string]corev1.EnvVar{}
-		for _, envVar := range envVars {
-			resultEnvVarsMap[envVar.Name] = envVar
-		}
-
-		expectedSecretName := utils.GetComponentSecretName(componentName)
-
-		for _, secretName := range []string{"SECRET1", "SECRET2"} {
-			secretEnvVar, ok := resultEnvVarsMap[secretName]
-			assert.True(t, ok, "%s should be present in env vars", secretName)
-			require.NotNil(t, secretEnvVar.ValueFrom)
-			require.NotNil(t, secretEnvVar.ValueFrom.SecretKeyRef)
-			assert.Equal(t, secretName, secretEnvVar.ValueFrom.SecretKeyRef.Key)
-			assert.Equal(t, expectedSecretName, secretEnvVar.ValueFrom.SecretKeyRef.LocalObjectReference.Name)
-		}
-
-		// Verify custom env var is still present alongside secrets
-		var1, ok := resultEnvVarsMap["VAR1"]
-		assert.True(t, ok, "VAR1 should be present in env vars")
-		require.NotNil(t, var1.ValueFrom)
-		require.NotNil(t, var1.ValueFrom.ConfigMapKeyRef)
-		assert.Equal(t, "VAR1", var1.ValueFrom.ConfigMapKeyRef.Key)
-	})
-}
-
-func Test_RemoveFromConfigMapEnvVarsNotExistingInRadixDeployment(t *testing.T) {
-	appName := "any-app"
-	envName := "dev"
-	namespace := utils.GetEnvironmentNamespace(appName, envName)
-	componentName := "any-component"
-	testEnv := setupTestEnv(t)
-
-	t.Run("Remove obsolete env-vars from config-maps", func(t *testing.T) {
-		err := testEnv.dynamicClient.Create(context.Background(), &corev1.ConfigMap{
-			Name:      kube.GetEnvVarsConfigMapName(componentName),
-			Namespace: namespace,
-			Data: map[string]string{
-				"VAR1":          "val1",
-				"OUTDATED_VAR1": "val1z",
-			},
-		})
-		require.NoError(t, err)
-
-		existingEnvVarsMetadataConfigMap := corev1.ConfigMap{Name: kube.GetEnvVarsMetadataConfigMapName(componentName), Namespace: namespace}
-		err = kube.SetEnvVarsMetadataMapToConfigMap(&existingEnvVarsMetadataConfigMap,
-			map[string]kube.EnvVarMetadata{
-				"VAR1":          {RadixConfigValue: "orig-val1"},
-				"OUTDATED_VAR1": {RadixConfigValue: "orig-val1a"},
-				"OUTDATED_VAR2": {RadixConfigValue: "orig-val2a"},
-			})
-		require.NoError(t, err)
-
-		err = testEnv.dynamicClient.Create(context.Background(), &existingEnvVarsMetadataConfigMap)
-		require.NoError(t, err)
-
-		testEnv.applyRdComponent(t, appName, envName, componentName, func(componentBuilder utils.DeployComponentBuilder) {
-			componentBuilder.WithEnvironmentVariables(map[string]string{
-				"VAR1": "new-val1",
-				"VAR2": "val2",
-				"VAR3": "val3",
-			})
-		})
-		envVarsConfigMap, envVarsMetadataConfigMap, _, err := getEnvVarsConfigMapAndMetadataMap(context.Background(), testEnv.dynamicClient, utils.GetEnvironmentNamespace(appName, envName), componentName)
-		assert.NoError(t, err)
-		assert.NotNil(t, envVarsConfigMap)
-		assert.NotNil(t, envVarsConfigMap.Data)
-		assert.Len(t, envVarsConfigMap.Data, 3)
-		assert.Equal(t, "val1", envVarsConfigMap.Data["VAR1"])
-		assert.Equal(t, "val2", envVarsConfigMap.Data["VAR2"])
-		assert.Equal(t, "val3", envVarsConfigMap.Data["VAR3"])
-		assert.Equal(t, "", envVarsConfigMap.Data["OUTDATED_VAR1"])
-		assert.NotNil(t, envVarsMetadataConfigMap)
-		assert.NotNil(t, envVarsMetadataConfigMap.Data)
-		resultEnvVarsMetadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(envVarsMetadataConfigMap)
-		assert.NoError(t, err)
-		assert.NotNil(t, resultEnvVarsMetadataMap)
-		assert.Len(t, resultEnvVarsMetadataMap, 1)
-		assert.NotEmpty(t, resultEnvVarsMetadataMap["VAR1"])
-		assert.Equal(t, "new-val1", resultEnvVarsMetadataMap["VAR1"].RadixConfigValue)
-		assert.Empty(t, resultEnvVarsMetadataMap["OUTDATED_VAR1"])
-		assert.Empty(t, resultEnvVarsMetadataMap["OUTDATED_VAR2"])
-	})
-}
-
-func Test_GetRadixSecretRefsAsEnvironmentVariables(t *testing.T) {
-	appName := "any-app"
-	envName := "dev"
-	componentName, jobName := "any-component", "any-job"
-	scenarios := []struct {
-		name                      string
-		secrets                   []string
-		envVars                   map[string]string
-		azureKeyVaults            []v1.RadixAzureKeyVault
-		expectedEnvVars           map[string]string
-		expectedSecrets           []string
-		expectedSecretRefsEnvVars []string
-	}{{
-		name: "Env vars with one Azure Key Vault of different types",
-		envVars: map[string]string{
-			"VAR1": "val1",
-			"VAR2": "val2",
-		},
-		secrets: []string{"SECRET1", "SECRET2"},
-		azureKeyVaults: []v1.RadixAzureKeyVault{
-			{
-				Name: "kv1",
-				Items: []v1.RadixAzureKeyVaultItem{
-					{Name: "secret1", EnvVar: "SECRET_REF_1"},
-					{Name: "secret1", EnvVar: "SECRET_REF_2"},
-					{Name: "secret3", EnvVar: "SECRET_REF_3", Type: new(v1.RadixAzureKeyVaultObjectTypeSecret)},
-					{Name: "key1", EnvVar: "KEY_REF_1", Type: new(v1.RadixAzureKeyVaultObjectTypeKey)},
-					{Name: "cert1", EnvVar: "CERT_REF_1", Type: new(v1.RadixAzureKeyVaultObjectTypeCert)},
-				},
-			},
-		},
-		expectedEnvVars: map[string]string{
-			"VAR1": "val1",
-			"VAR2": "val2",
-		},
-		expectedSecrets: []string{"SECRET1", "SECRET2"},
-		expectedSecretRefsEnvVars: []string{
-			"SECRET_REF_1",
-			"SECRET_REF_2",
-			"SECRET_REF_3",
-			"KEY_REF_1",
-			"CERT_REF_1",
-		},
-	},
-		{
-			name: "Multiple Azure Key Vault of different types",
-			azureKeyVaults: []v1.RadixAzureKeyVault{
-				{
-					Name: "kv1",
-					Items: []v1.RadixAzureKeyVaultItem{
-						{Name: "secret1", EnvVar: "SECRET_REF_1"},
-						{Name: "secret1", EnvVar: "SECRET_REF_2"},
-						{Name: "secret3", EnvVar: "SECRET_REF_3", Type: new(v1.RadixAzureKeyVaultObjectTypeSecret)},
-						{Name: "key1", EnvVar: "KEY_REF_1", Type: new(v1.RadixAzureKeyVaultObjectTypeKey)},
-						{Name: "cert1", EnvVar: "CERT_REF_1", Type: new(v1.RadixAzureKeyVaultObjectTypeCert)},
-					},
-				},
-				{
-					Name: "kv2",
-					Items: []v1.RadixAzureKeyVaultItem{
-						{Name: "secret1", EnvVar: "SECRET_REF_21"},
-						{Name: "secret1", EnvVar: "SECRET_REF_22"},
-						{Name: "secret3", EnvVar: "SECRET_REF_23", Type: new(v1.RadixAzureKeyVaultObjectTypeSecret)},
-						{Name: "key1", EnvVar: "KEY_REF_21", Type: new(v1.RadixAzureKeyVaultObjectTypeKey)},
-						{Name: "cert1", EnvVar: "CERT_REF_21", Type: new(v1.RadixAzureKeyVaultObjectTypeCert)},
-					},
-				},
-			},
-			expectedSecretRefsEnvVars: []string{
-				"SECRET_REF_1",
-				"SECRET_REF_2",
-				"SECRET_REF_3",
-				"KEY_REF_1",
-				"CERT_REF_1",
-				"SECRET_REF_21",
-				"SECRET_REF_22",
-				"SECRET_REF_23",
-				"KEY_REF_21",
-				"CERT_REF_21",
-			},
-		},
+func createEnvVarsConfigMaps(t *testing.T, dynamicClient client.Client, namespace, appLabel, componentName string, vars map[string]string, metadata map[string]kube.EnvVarMetadata) {
+	t.Helper()
+	varsCm := &corev1.ConfigMap{
+		Name:      kube.GetEnvVarsConfigMapName(componentName),
+		Namespace: namespace,
+		Labels:    envVarsConfigMapLabels(appLabel, componentName, kube.EnvVarsConfigMap),
+		Data:      vars,
 	}
+	require.NoError(t, dynamicClient.Create(t.Context(), varsCm))
 
-	t.Run("Get env vars, secrets and secret-refs for component", func(t *testing.T) {
-		for _, testCase := range scenarios {
-			t.Logf("Test case: %s", testCase.name)
-			testEnv := setupTestEnv(t)
-			testEnv.applyRdComponent(t, appName, envName, componentName, func(componentBuilder utils.DeployComponentBuilder) {
-				componentBuilder.
-					WithEnvironmentVariables(testCase.envVars).
-					WithSecrets(testCase.secrets).
-					WithSecretRefs(v1.RadixSecretRefs{AzureKeyVaults: testCase.azureKeyVaults})
-			})
-
-			resultEnvVarMap := make(map[string]corev1.EnvVar)
-			envVarsConfigMap, envVarsConfigMapMetadata, _, err := getEnvVarsConfigMapAndMetadataMap(context.Background(), testEnv.dynamicClient, utils.GetEnvironmentNamespace(appName, envName), componentName)
-			assert.NoError(t, err)
-			assert.NotNil(t, envVarsConfigMap)
-			assert.NotNil(t, envVarsConfigMapMetadata)
-			assert.Equal(t, appName, envVarsConfigMap.ObjectMeta.Labels[kube.RadixAppLabel])
-			assert.Equal(t, appName, envVarsConfigMapMetadata.ObjectMeta.Labels[kube.RadixAppLabel])
-			testedResultEnvVars := make(map[string]bool)
-			for envVarName, envVarVal := range testCase.expectedEnvVars {
-				assert.Equal(t, envVarVal, envVarsConfigMap.Data[envVarName])
-				testedResultEnvVars[envVarName] = true
-			}
-			for _, secretName := range testCase.expectedSecrets {
-				testedResultEnvVars[secretName] = true
-			}
-			for _, secretRefsEnvVar := range testCase.expectedSecretRefsEnvVars {
-				testedResultEnvVars[secretRefsEnvVar] = true
-			}
-			var notTestedEnvVars []string
-			for envVarName := range resultEnvVarMap {
-				if _, tested := testedResultEnvVars[envVarName]; !tested {
-					notTestedEnvVars = append(notTestedEnvVars, envVarName)
-				}
-			}
-			if len(notTestedEnvVars) > 0 {
-				assert.Fail(t, "Not expected env-vars and/or secrets:", strings.Join(notTestedEnvVars, ", "))
-			}
-		}
-	})
-
-	t.Run("Get env vars, secrets and secret-refs for job component", func(t *testing.T) {
-		for _, testCase := range scenarios {
-			t.Logf("Test case: %s", testCase.name)
-			testEnv := setupTestEnv(t)
-			testEnv.applyRdJobComponent(t, appName, envName, jobName, func(jobBuilder utils.DeployJobComponentBuilder) {
-				jobBuilder.
-					WithEnvironmentVariables(testCase.envVars).
-					WithSecrets(testCase.secrets).
-					WithSecretRefs(v1.RadixSecretRefs{AzureKeyVaults: testCase.azureKeyVaults})
-			})
-
-			resultEnvVarMap := make(map[string]corev1.EnvVar)
-
-			envVarsConfigMap, envVarsConfigMapMetadata, _, err := getEnvVarsConfigMapAndMetadataMap(context.Background(), testEnv.dynamicClient, utils.GetEnvironmentNamespace(appName, envName), jobName)
-			assert.NoError(t, err)
-			assert.NotNil(t, envVarsConfigMap)
-			assert.NotNil(t, envVarsConfigMapMetadata)
-			assert.Equal(t, appName, envVarsConfigMap.ObjectMeta.Labels[kube.RadixAppLabel])
-			assert.Equal(t, appName, envVarsConfigMapMetadata.ObjectMeta.Labels[kube.RadixAppLabel])
-			testedResultEnvVars := make(map[string]bool)
-			for envVarName, envVarVal := range testCase.expectedEnvVars {
-				assert.Equal(t, envVarVal, envVarsConfigMap.Data[envVarName])
-				testedResultEnvVars[envVarName] = true
-			}
-			for _, secretName := range testCase.expectedSecrets {
-				testedResultEnvVars[secretName] = true
-			}
-			for _, secretRefsEnvVar := range testCase.expectedSecretRefsEnvVars {
-				testedResultEnvVars[secretRefsEnvVar] = true
-			}
-			var notTestedEnvVars []string
-			for envVarName := range resultEnvVarMap {
-				if _, tested := testedResultEnvVars[envVarName]; !tested {
-					notTestedEnvVars = append(notTestedEnvVars, envVarName)
-				}
-			}
-			if len(notTestedEnvVars) > 0 {
-				assert.Fail(t, "Not expected env-vars and/or secrets:", strings.Join(notTestedEnvVars, ", "))
-			}
-		}
-	})
+	metadataCm := &corev1.ConfigMap{
+		Name:      kube.GetEnvVarsMetadataConfigMapName(componentName),
+		Namespace: namespace,
+		Labels:    envVarsConfigMapLabels(appLabel, componentName, kube.EnvVarsMetadataConfigMap),
+	}
+	if metadata != nil {
+		require.NoError(t, kube.SetEnvVarsMetadataMapToConfigMap(metadataCm, metadata))
+	}
+	require.NoError(t, dynamicClient.Create(t.Context(), metadataCm))
 }
 
-func (testEnv *testEnvProps) applyRdComponent(t *testing.T, appName string, envName string, componentName string, modify func(componentBuilder utils.DeployComponentBuilder)) *v1.RadixDeployment {
-	componentBuilder := utils.NewDeployComponentBuilder().
-		WithName(componentName).
-		WithPort("http", 8080).
-		WithPublicPort("http")
-	modify(componentBuilder)
-	radixDeployBuilder := utils.ARadixDeployment().
-		WithAppName(appName).
-		WithEnvironment(envName).
-		WithEmptyStatus().
-		WithComponents(componentBuilder)
-
-	rd, err := ApplyDeploymentWithSync(testEnv.dynamicClient, radixDeployBuilder)
-	assert.NoError(t, err)
-	return rd
-}
-
-func (testEnv *testEnvProps) applyRdJobComponent(t *testing.T, appName string, envName string, jobName string, modify func(job utils.DeployJobComponentBuilder)) *v1.RadixDeployment {
-	jobBuilder := utils.NewDeployJobComponentBuilder().
-		WithName(jobName)
-	modify(jobBuilder)
-	radixDeployBuilder := utils.ARadixDeployment().
-		WithAppName(appName).
-		WithEnvironment(envName).
-		WithEmptyStatus().
-		WithJobComponents(jobBuilder)
-
-	rd, err := ApplyDeploymentWithSync(testEnv.dynamicClient, radixDeployBuilder)
-	assert.NoError(t, err)
-	return rd
+func envVarsConfigMapLabels(appName, componentName string, configMapType kube.RadixConfigMapType) map[string]string {
+	return map[string]string{
+		kube.RadixAppLabel:           appName,
+		kube.RadixComponentLabel:     componentName,
+		kube.RadixConfigMapTypeLabel: string(configMapType),
+	}
 }
 
 func setupTestEnv(t *testing.T) *testEnvProps {
 	t.Helper()
 	return &testEnvProps{
 		dynamicClient: test.CreateClient(),
-		cfg: config.Config{
-			Common: config.CommonConfig{
-				DNSZone:     "test.radix.equinor.com",
-				ClusterName: testClusterName,
-				ClusterType: "development",
-			},
-			PipelineRunner: config.PipelineRunnerConfig{
-				ContainerRegistry: "testcr.azurecr.io",
-			},
-		},
 	}
 }

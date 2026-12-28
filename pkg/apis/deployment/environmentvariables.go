@@ -149,7 +149,13 @@ func (deploy *Deployment) createOrUpdateVariablesMetadataConfigMap(ctx context.C
 	var desiredMetadata map[string]kube.EnvVarMetadata
 	metadataConfigMap := &corev1.ConfigMap{Name: kube.GetEnvVarsMetadataConfigMapName(componentName), Namespace: namespace}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, metadataConfigMap, func() error {
-		metadataConfigMap.Labels = radixlabels.Merge(metadataConfigMap.Labels, kube.BuildRadixConfigEnvVarsMetadataConfigMap(appName, componentName).Labels)
+
+		metadataConfigMap.Labels = radixlabels.Merge(metadataConfigMap.Labels, map[string]string{
+			kube.RadixAppLabel:           appName,
+			kube.RadixComponentLabel:     componentName,
+			kube.RadixConfigMapTypeLabel: string(kube.EnvVarsMetadataConfigMap),
+		})
+
 		currentMetadata, err := kube.GetEnvVarsMetadataFromConfigMap(metadataConfigMap)
 		if err != nil {
 			return err
@@ -186,7 +192,11 @@ func (deploy *Deployment) createOrUpdateVariablesConfigMap(ctx context.Context, 
 
 	varsConfigMap := &corev1.ConfigMap{Name: kube.GetEnvVarsConfigMapName(componentName), Namespace: namespace}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, varsConfigMap, func() error {
-		varsConfigMap.Labels = radixlabels.Merge(varsConfigMap.Labels, kube.BuildRadixConfigEnvVarsConfigMap(appName, componentName).Labels)
+		varsConfigMap.Labels = radixlabels.Merge(varsConfigMap.Labels, map[string]string{
+			kube.RadixAppLabel:           appName,
+			kube.RadixComponentLabel:     componentName,
+			kube.RadixConfigMapTypeLabel: string(kube.EnvVarsConfigMap),
+		})
 		componentVars := deployComponent.GetEnvironmentVariables()
 		if componentVars == nil {
 			return nil
