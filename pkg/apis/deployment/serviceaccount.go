@@ -15,30 +15,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
-func (deploy *Deployment) createOrUpdateServiceAccountForJobScheduler(ctx context.Context, job *radixv1.RadixDeployJobComponent) error {
-	if !componentRequiresServiceAccount(job) {
-		return nil
-	}
-
-	sa := &corev1.ServiceAccount{
-		Name:      utils.GetComponentServiceAccountName(job.GetName()),
-		Namespace: deploy.radixDeployment.Namespace,
-	}
-	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, sa, func() error {
-		sa.Labels = radixlabels.Merge(sa.Labels, getComponentServiceAccountLabels(job.GetName()))
-		sa.Annotations = radixannotations.Merge(sa.Annotations, radixannotations.AzureWorkloadIdentityAnnotation(job.GetIdentity().GetAzure().GetClientId()))
-		return nil
-	})
-	if err != nil {
-		return fmt.Errorf("failed to create service account: %w", err)
-	}
-	if op != controllerutil.OperationResultNone {
-		log.Ctx(ctx).Info().Str("namespace", sa.Namespace).Str("serviceaccount", sa.Name).Str("op", string(op)).Msg("reconcile ServiceAccount")
-	}
-	return nil
-}
-
-func createOrUpdateServiceAccountForComponent(ctx context.Context, component *radixv1.RadixDeployComponent, deploy *Deployment) error {
+func (deploy *Deployment) createOrUpdateServiceAccountForJobOrComponent(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
 	if !componentRequiresServiceAccount(component) {
 		return nil
 	}
@@ -53,7 +30,7 @@ func createOrUpdateServiceAccountForComponent(ctx context.Context, component *ra
 		return nil
 	})
 	if err != nil {
-		return fmt.Errorf("failed to create service account: %w", err)
+		return fmt.Errorf("failed to create service account for %s: %w", component.GetName(), err)
 	}
 	if op != controllerutil.OperationResultNone {
 		log.Ctx(ctx).Info().Str("namespace", sa.Namespace).Str("serviceaccount", sa.Name).Str("op", string(op)).Msg("reconcile ServiceAccount")

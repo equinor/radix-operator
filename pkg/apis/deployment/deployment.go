@@ -392,7 +392,7 @@ func (deploy *Deployment) syncComponent(ctx context.Context, component *v1.Radix
 		return err
 	}
 
-	if err := createOrUpdateServiceAccountForComponent(ctx, component, deploy); err != nil {
+	if err := deploy.createOrUpdateServiceAccountForJobOrComponent(ctx, component); err != nil {
 		return err
 	}
 
@@ -449,7 +449,7 @@ func (deploy *Deployment) syncJob(ctx context.Context, job *v1.RadixDeployJobCom
 		return err
 	}
 
-	if err := deploy.createOrUpdateServiceAccountForJobScheduler(ctx, job); err != nil {
+	if err := deploy.createOrUpdateServiceAccountForJobOrComponent(ctx, job); err != nil {
 		return err
 	}
 
