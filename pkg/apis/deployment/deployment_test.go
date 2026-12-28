@@ -13,7 +13,7 @@ import (
 	"time"
 
 	cmv1 "github.com/cert-manager/cert-manager/pkg/apis/certmanager/v1"
-	v1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
+	certv1 "github.com/cert-manager/cert-manager/pkg/apis/meta/v1"
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
@@ -1973,6 +1973,7 @@ func Test_AddMultipleNewDeployments_CorrectStatuses(t *testing.T) {
 	assert.Equal(t, radixv1.DeploymentInactive, rd1.Status.Condition)
 	assert.Equal(t, radixv1.DeploymentInactive, rd2.Status.Condition)
 	assert.Equal(t, rd1.Status.ActiveTo, rd2.Status.ActiveFrom)
+	assert.WithinDuration(t, rd2.Status.ActiveTo.Time, rd3.Status.ActiveFrom.Time, time.Second)
 	assert.Equal(t, rd2.Status.ActiveTo, rd3.Status.ActiveFrom)
 	assert.Equal(t, radixv1.DeploymentActive, rd3.Status.Condition)
 	assert.True(t, !rd3.Status.ActiveFrom.IsZero())
@@ -2389,7 +2390,7 @@ func Test_ExternalDNS_ContainsAllResources(t *testing.T) {
 			DNSNames:    []string{fqdn},
 			Duration:    &metav1.Duration{Duration: testConfig.Common.CertificateAutomation.Issuers["digicert"].Duration},
 			RenewBefore: &metav1.Duration{Duration: testConfig.Common.CertificateAutomation.Issuers["digicert"].RenewBefore},
-			IssuerRef: v1.IssuerReference{
+			IssuerRef: certv1.IssuerReference{
 				Name:  testConfig.Common.CertificateAutomation.Issuers["digicert"].ClusterIssuerName,
 				Kind:  "ClusterIssuer",
 				Group: "cert-manager.io",
@@ -3130,7 +3131,7 @@ func getPortByName(name string, ports []corev1.ContainerPort) *corev1.ContainerP
 
 func getOwnerReferenceOfDeployment(radixDeployment *radixv1.RadixDeployment) metav1.OwnerReference {
 	return metav1.OwnerReference{
-		APIVersion: v1.SchemeGroupVersion.Identifier(),
+		APIVersion: radixv1.SchemeGroupVersion.Identifier(),
 		Kind:       radixv1.KindRadixDeployment,
 		Name:       radixDeployment.Name,
 		UID:        radixDeployment.UID,
