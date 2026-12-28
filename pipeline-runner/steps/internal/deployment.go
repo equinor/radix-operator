@@ -36,12 +36,12 @@ func ConstructForTargetEnvironment(ctx context.Context, pipelineInfo *model.Pipe
 	}
 	componentImages := pipelineInfo.DeployEnvironmentComponentImages[targetEnv.Environment]
 
-	deployComponents, err := deployment.GetRadixComponentsForEnv(ctx, pipelineInfo.RadixApplication, targetEnv.ActiveRadixDeployment, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployComponents, pipelineInfo.Cfg.Common.CertificateAutomation.DefaultIssuer)
+	deployComponents, err := deployment.GetRadixComponentsForEnv(pipelineInfo.RadixApplication, targetEnv.ActiveRadixDeployment, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployComponents, pipelineInfo.Cfg.Common.CertificateAutomation.DefaultIssuer)
 	if err != nil {
 		return nil, err
 	}
 
-	jobs, err := deployment.NewJobComponentsBuilder(pipelineInfo.RadixApplication, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployJobComponents).JobComponents(ctx)
+	jobs, err := deployment.NewJobComponentsBuilder(pipelineInfo.RadixApplication, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployJobComponents).JobComponents()
 	if err != nil {
 		return nil, err
 	}

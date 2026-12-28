@@ -1,7 +1,6 @@
 package deployment
 
 import (
-	"context"
 	stderrors "errors"
 	"fmt"
 
@@ -14,7 +13,7 @@ import (
 
 // JobComponentsBuilder builds RD job components for a given environment
 type JobComponentsBuilder interface {
-	JobComponents(ctx context.Context) ([]v1.RadixDeployJobComponent, error)
+	JobComponents() ([]v1.RadixDeployJobComponent, error)
 }
 
 type jobComponentsBuilder struct {
@@ -36,7 +35,7 @@ func NewJobComponentsBuilder(ra *v1.RadixApplication, env string, componentImage
 	}
 }
 
-func (c *jobComponentsBuilder) JobComponents(ctx context.Context) ([]v1.RadixDeployJobComponent, error) {
+func (c *jobComponentsBuilder) JobComponents() ([]v1.RadixDeployJobComponent, error) {
 	var jobs []v1.RadixDeployJobComponent
 	preservingDeployJobComponentMap := slice.Reduce(c.preservingDeployJobComponents, make(map[string]v1.RadixDeployJobComponent), func(acc map[string]v1.RadixDeployJobComponent, jobComponent v1.RadixDeployJobComponent) map[string]v1.RadixDeployJobComponent {
 		acc[jobComponent.GetName()] = jobComponent
