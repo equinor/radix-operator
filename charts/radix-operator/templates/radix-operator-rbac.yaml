@@ -86,7 +86,6 @@ rules:
   - replicasets
   verbs:
   - list # required to keep PersistentVolumeClaims used by ReplicaSets
-  - watch
 - apiGroups:
   - batch
   resources:
