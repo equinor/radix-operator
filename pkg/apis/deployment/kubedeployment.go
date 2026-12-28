@@ -47,7 +47,7 @@ func (deploy *Deployment) createOrUpdateDeployment(ctx context.Context, deployCo
 
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, depl, func() error {
 		runtime := deployComponent.GetRuntime()
-		runtimeTemplate, err := deploy.cfg.Runtime.ResolveTemplate(runtime, config.ComponentTemplateSelector(), deployComponent.GetName())
+		runtimeTemplate, err := deploy.cfg.Runtime.ResolveComponentTemplate(runtime, deployComponent.GetName())
 		if err != nil {
 			return err
 		}

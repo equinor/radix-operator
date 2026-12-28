@@ -46,19 +46,18 @@ type ArchitectureSpec struct {
 	JobTemplate       corev1.PodTemplateSpec `json:"jobTemplate"`
 }
 
-// ResolveJobTemplate resolves the complete PodTemplateSpec for a job by merging
-// JobTemplate.Base, JobTemplate.Overlay, and the target node type or architecture template.
+// ResolveComponentTemplate resolves the complete PodTemplateSpec for a component by merging
+// ComponentTemplate.Base, ComponentTemplate.Overlay, and the target node type or architecture template.
 // Any container named WorkloadContainerName ("workload") is renamed to containerName.
-func (r RuntimeConfig) ResolveTemplate(runtime *radixv1.Runtime, templateSelectorFunc templateSelectorFunc, containerName string) (corev1.PodTemplateSpec, error) {
-	cfgTemplate := templateSelectorFunc(r)
-
-	targetTemplate, err := r.resolveTargetTemplate(runtime, cfgTemplate.archSelectorFunc)
+func (r RuntimeConfig) ResolveComponentTemplate(runtime *radixv1.Runtime, containerName string) (corev1.PodTemplateSpec, error) {
+	targetTemplate, err := r.resolveTargetTemplate(runtime, func(arch ArchitectureSpec) corev1.PodTemplateSpec {
+		return arch.ComponentTemplate
+	})
 	if err != nil {
 		return corev1.PodTemplateSpec{}, err
 	}
 
-	configTemplate := cfgTemplate.podTemplateSelectorFunc()
-	merged, err := kubemerge.MergePodTemplate(configTemplate.Base, configTemplate.Overlay, targetTemplate)
+	merged, err := kubemerge.MergePodTemplate(r.ComponentTemplate.Base, r.ComponentTemplate.Overlay, targetTemplate)
 	if err != nil {
 		return corev1.PodTemplateSpec{}, fmt.Errorf("failed to merge job pod template: %w", err)
 	}
@@ -72,41 +71,32 @@ func (r RuntimeConfig) ResolveTemplate(runtime *radixv1.Runtime, templateSelecto
 	return merged, nil
 }
 
-type runtimeConfigTemplate struct {
-	podTemplateSelectorFunc podTemplateSelectorFunc
-	archSelectorFunc        archTemplateSelectorFunc
-}
-type templateSelectorFunc func(cfg RuntimeConfig) runtimeConfigTemplate
-type podTemplateSelectorFunc func() RuntimeBaseOverlayPodConfig
-type archTemplateSelectorFunc func(arch ArchitectureSpec) corev1.PodTemplateSpec
+// ResolveJobTemplate resolves the complete PodTemplateSpec for a job by merging
+// JobTemplate.Base, JobTemplate.Overlay, and the target node type or architecture template.
+// Any container named WorkloadContainerName ("workload") is renamed to containerName.
+func (r RuntimeConfig) ResolveJobTemplate(runtime *radixv1.Runtime, containerName string) (corev1.PodTemplateSpec, error) {
+	targetTemplate, err := r.resolveTargetTemplate(runtime, func(arch ArchitectureSpec) corev1.PodTemplateSpec {
+		return arch.JobTemplate
+	})
+	if err != nil {
+		return corev1.PodTemplateSpec{}, err
+	}
 
-func JobTemplateSelector() templateSelectorFunc {
-	return func(cfg RuntimeConfig) runtimeConfigTemplate {
-		return runtimeConfigTemplate{
-			podTemplateSelectorFunc: func() RuntimeBaseOverlayPodConfig {
-				return cfg.JobTemplate
-			},
-			archSelectorFunc: func(arch ArchitectureSpec) corev1.PodTemplateSpec {
-				return arch.JobTemplate
-			},
+	merged, err := kubemerge.MergePodTemplate(r.JobTemplate.Base, r.JobTemplate.Overlay, targetTemplate)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, fmt.Errorf("failed to merge job pod template: %w", err)
+	}
+
+	for i := range merged.Spec.Containers {
+		if merged.Spec.Containers[i].Name == WorkloadContainerName {
+			merged.Spec.Containers[i].Name = containerName
 		}
 	}
+
+	return merged, nil
 }
 
-func ComponentTemplateSelector() templateSelectorFunc {
-	return func(cfg RuntimeConfig) runtimeConfigTemplate {
-		return runtimeConfigTemplate{
-			podTemplateSelectorFunc: func() RuntimeBaseOverlayPodConfig {
-				return cfg.ComponentTemplate
-			},
-			archSelectorFunc: func(arch ArchitectureSpec) corev1.PodTemplateSpec {
-				return arch.ComponentTemplate
-			},
-		}
-	}
-}
-
-func (r RuntimeConfig) resolveTargetTemplate(runtime *radixv1.Runtime, archFunc archTemplateSelectorFunc) (corev1.PodTemplateSpec, error) {
+func (r RuntimeConfig) resolveTargetTemplate(runtime *radixv1.Runtime, archFunc func(arch ArchitectureSpec) corev1.PodTemplateSpec) (corev1.PodTemplateSpec, error) {
 	selectedArch := r.DefaultArchitecture
 	if runtime != nil {
 		if runtime.NodeType != nil && *runtime.NodeType != "" {

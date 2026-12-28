@@ -33,7 +33,7 @@ func TestComponentTemplateIncludesServerDefaults(t *testing.T) {
 	}
 	require.NoError(t, yaml.Unmarshal([]byte(cm.Data["configYaml"]), &cfg))
 
-	podTemplate, err := cfg.Runtime.ResolveTemplate(nil, config.ComponentTemplateSelector(), componentName)
+	podTemplate, err := cfg.Runtime.ResolveComponentTemplate(nil, componentName)
 	require.NoError(t, err)
 	selector := map[string]string{"app": componentName}
 	podTemplate.Labels = selector
