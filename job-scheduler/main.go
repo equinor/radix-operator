@@ -150,7 +150,7 @@ func initLogger(env *models.Env) {
 }
 
 func getKubeUtil() *kube.Kube {
-	kubeClient, radixClient, kedaClient, secretProviderClient, _, _ := utils.GetKubernetesClient()
+	kubeClient, radixClient, kedaClient, secretProviderClient, _ := utils.GetKubernetesClient()
 	kubeUtil, _ := kube.New(kubeClient, radixClient, kedaClient, secretProviderClient)
 	return kubeUtil
 }

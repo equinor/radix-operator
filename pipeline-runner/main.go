@@ -64,7 +64,7 @@ func main() {
 }
 
 func prepareRunner(ctx context.Context, pipelineArgs model.PipelineArguments) (*runner.PipelineRunner, error) {
-	kubeclient, radixClient, _, _, _, tektonClient := utils.GetKubernetesClient()
+	kubeclient, radixClient, _, _, tektonClient := utils.GetKubernetesClient()
 
 	cfg := k8sconfig.GetConfigOrDie()
 	cfg.WarningHandler = utils.ZerologWarningHandlerAdapter(log.Warn)
