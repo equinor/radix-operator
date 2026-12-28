@@ -35,10 +35,6 @@ func (deploy *Deployment) createOrUpdateScaledObject(ctx context.Context, deploy
 		return nil
 	}
 
-	if isComponentStopped(deployComponent) {
-		return nil
-	}
-
 	auths := deploy.getTriggerAuths(componentName, horizontalScaling)
 	for _, desiredAuth := range auths {
 		auth := &kedav1.TriggerAuthentication{
