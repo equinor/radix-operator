@@ -174,24 +174,26 @@ func (c *buildKit) podVolumes(buildSecrets []string) []corev1.Volume {
 }
 
 func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImage, gitCommitHash, gitTags string, useBuildCache, refreshBuildCache bool, buildSecrets []string) []string {
+	// Only the credential args may contain $(VAR_NAME) references.
+	// All other values must be escaped to prevent them from expanding env vars holding secrets.
 	args := []string{
-		"--registry", c.cfg.PipelineRunner.ContainerRegistry,
+		"--registry", escapeEnvVarReferences(c.cfg.PipelineRunner.ContainerRegistry),
 		"--registry-username", "$(BUILDAH_USERNAME)",
 		"--registry-password", "$(BUILDAH_PASSWORD)",
-		"--cache-registry", c.cfg.PipelineRunner.CacheContainerRegistry,
+		"--cache-registry", escapeEnvVarReferences(c.cfg.PipelineRunner.CacheContainerRegistry),
 		"--cache-registry-username", "$(BUILDAH_CACHE_USERNAME)",
 		"--cache-registry-password", "$(BUILDAH_CACHE_PASSWORD)",
-		"--cache-repository", utils.GetImageCachePath(c.cfg.PipelineRunner.CacheContainerRegistry, c.args.AppName),
-		"--tag", componentImage.ImagePath,
-		"--cluster-type-tag", componentImage.ClusterTypeImagePath,
-		"--cluster-name-tag", componentImage.ClusterNameImagePath,
+		"--cache-repository", escapeEnvVarReferences(utils.GetImageCachePath(c.cfg.PipelineRunner.CacheContainerRegistry, c.args.AppName)),
+		"--tag", escapeEnvVarReferences(componentImage.ImagePath),
+		"--cluster-type-tag", escapeEnvVarReferences(componentImage.ClusterTypeImagePath),
+		"--cluster-name-tag", escapeEnvVarReferences(componentImage.ClusterNameImagePath),
 		"--secrets-path", buildKitBuildSecretsPath,
-		"--dockerfile", componentImage.Dockerfile,
-		"--context", getBuildContext(componentImage),
-		"--branch", c.args.GetGitRefOrDefault(),
-		"--git-commit-hash", gitCommitHash,
-		"--git-tags", gitTags,
-		"--target-environments", componentImage.EnvName,
+		"--dockerfile", escapeEnvVarReferences(componentImage.Dockerfile),
+		"--context", escapeEnvVarReferences(getBuildContext(componentImage)),
+		"--branch", escapeEnvVarReferences(c.args.GetGitRefOrDefault()),
+		"--git-commit-hash", escapeEnvVarReferences(gitCommitHash),
+		"--git-tags", escapeEnvVarReferences(gitTags),
+		"--target-environments", escapeEnvVarReferences(componentImage.EnvName),
 	}
 
 	if useBuildCache {
@@ -207,7 +209,7 @@ func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImag
 	}
 
 	for _, secret := range buildSecrets {
-		args = append(args, "--secret", secret)
+		args = append(args, "--secret", escapeEnvVarReferences(secret))
 	}
 
 	// The order of auth-files matters when multiple are defined:
@@ -222,6 +224,12 @@ func (c *buildKit) buildContainerArgs(componentImage pipeline.BuildComponentImag
 	}
 
 	return args
+}
+
+// escapeEnvVarReferences escapes "$" as "$$" so that Kubernetes does not expand $(VAR_NAME) references in container args.
+// https://kubernetes.io/docs/tasks/inject-data-application/define-interdependent-environment-variables/
+func escapeEnvVarReferences(value string) string {
+	return strings.ReplaceAll(value, "$", "$$")
 }
 
 func getBuildContext(componentImage pipeline.BuildComponentImage) string {

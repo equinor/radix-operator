@@ -123,6 +123,60 @@ func Test_BuildKit_JobSpec_ContextArgIsNormalizedAndConfinedToWorkspace(t *testi
 	}
 }
 
+func Test_BuildKit_JobSpec_EscapesEnvVarReferencesInArgs(t *testing.T) {
+	const injection = "$(BUILDAH_PASSWORD)"
+	const escaped = "$$(BUILDAH_PASSWORD)"
+
+	cfg := config.Config{PipelineRunner: config.PipelineRunnerConfig{ContainerRegistry: "reg" + injection, CacheContainerRegistry: "cachereg" + injection}}
+	args := model.PipelineArguments{AppName: "anyappname", JobName: "anyjobname", GitRef: "feature/" + injection}
+	ci := pipeline.BuildComponentImage{
+		ComponentName:        "c1",
+		EnvName:              "env" + injection,
+		Context:              "ctx" + injection,
+		Dockerfile:           "Dockerfile" + injection,
+		ImagePath:            "image" + injection,
+		ClusterTypeImagePath: "clustertypeimage" + injection,
+		ClusterNameImagePath: "clusternameimage" + injection,
+	}
+
+	sut := build.NewBuildKit(cfg, args, radixv1.RadixRegistration{})
+	job, err := sut.BuildJob(ci, []string{"secret" + injection}, "commit"+injection, "tag"+injection, false, false)
+	require.NoError(t, err)
+	require.Len(t, job.Spec.Template.Spec.Containers, 1)
+	actualArgs := job.Spec.Template.Spec.Containers[0].Args
+
+	argValue := func(name string) string {
+		idx := slices.Index(actualArgs, name)
+		require.GreaterOrEqual(t, idx, 0, "missing %s arg", name)
+		require.Less(t, idx+1, len(actualArgs), "missing value for %s arg", name)
+		return actualArgs[idx+1]
+	}
+
+	expected := map[string]string{
+		"--registry":            "reg" + escaped,
+		"--cache-registry":      "cachereg" + escaped,
+		"--cache-repository":    utils.GetImageCachePath("cachereg"+escaped, args.AppName),
+		"--tag":                 "image" + escaped,
+		"--cluster-type-tag":    "clustertypeimage" + escaped,
+		"--cluster-name-tag":    "clusternameimage" + escaped,
+		"--dockerfile":          "Dockerfile" + escaped,
+		"--context":             "/workspace/ctx" + escaped + "/",
+		"--branch":              "feature/" + escaped,
+		"--git-commit-hash":     "commit" + escaped,
+		"--git-tags":            "tag" + escaped,
+		"--target-environments": "env" + escaped,
+		"--secret":              "secret" + escaped,
+	}
+	for name, expectedValue := range expected {
+		assert.Equal(t, expectedValue, argValue(name), "arg %s", name)
+	}
+
+	assert.Equal(t, "$(BUILDAH_USERNAME)", argValue("--registry-username"))
+	assert.Equal(t, "$(BUILDAH_PASSWORD)", argValue("--registry-password"))
+	assert.Equal(t, "$(BUILDAH_CACHE_USERNAME)", argValue("--cache-registry-username"))
+	assert.Equal(t, "$(BUILDAH_CACHE_PASSWORD)", argValue("--cache-registry-password"))
+}
+
 func assertBuildKitJobSpec(t *testing.T, useBuildCache, refreshBuildCache, pushImage bool, buildSecrets []string, externalRegistrySecret string) {
 	const (
 		cloneURL      = "git_url_to_clone"
