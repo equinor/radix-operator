@@ -5,7 +5,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 	"time"
 
@@ -133,45 +132,12 @@ func (s *syncerTestSuite) createSecret(namespace string, secret *corev1.Secret) 
 	return obj
 }
 
-func (s *syncerTestSuite) applyRadixDeploymentEnvVarsConfigMaps(rd *radixv1.RadixDeployment) map[string]*corev1.ConfigMap {
-	envVarConfigMapsMap := map[string]*corev1.ConfigMap{}
-	for _, deployComponent := range rd.Spec.Components {
-		envVarConfigMapsMap[deployComponent.GetName()] = s.ensurePopulatedEnvVarsConfigMaps(rd, &deployComponent)
-	}
-	for _, deployJobComponent := range rd.Spec.Jobs {
-		envVarConfigMapsMap[deployJobComponent.GetName()] = s.ensurePopulatedEnvVarsConfigMaps(rd, &deployJobComponent)
-	}
-	return envVarConfigMapsMap
-}
-
-func (s *syncerTestSuite) ensurePopulatedEnvVarsConfigMaps(rd *radixv1.RadixDeployment, deployComponent radixv1.RadixCommonDeployComponent) *corev1.ConfigMap {
-	cm := kube.BuildRadixConfigEnvVarsConfigMap(rd.Spec.AppName, deployComponent.GetName())
-	cm.Namespace = rd.GetNamespace()
-	cm.Data = map[string]string{}
-	for envVarName, envVarValue := range deployComponent.GetEnvironmentVariables() {
-		if strings.HasPrefix(envVarName, "RADIX_") {
-			continue
-		}
-		cm.Data[envVarName] = envVarValue
-	}
-	if err := s.dynamicClient.Create(context.Background(), cm); k8serrors.IsAlreadyExists(err) {
-		existing := &corev1.ConfigMap{}
-		s.Require().NoError(s.dynamicClient.Get(context.Background(), client.ObjectKeyFromObject(cm), existing))
-		existing.Data = cm.Data
-		existing.Labels = cm.Labels
-		s.Require().NoError(s.dynamicClient.Update(context.Background(), existing))
-		cm = existing
-	} else {
-		s.Require().NoError(err)
-	}
-
-	metaCM := kube.BuildRadixConfigEnvVarsMetadataConfigMap(rd.Spec.AppName, deployComponent.GetName())
-	metaCM.Namespace = rd.GetNamespace()
-	if err := s.dynamicClient.Create(context.Background(), metaCM); !k8serrors.IsAlreadyExists(err) {
-		s.Require().NoError(err)
-	}
-
-	return cm
+// syncRD reconciles the RadixDeployment to create the resources used by its jobs, e.g. the env-vars config-maps
+func (s *syncerTestSuite) syncRD(rd *radixv1.RadixDeployment) {
+	rr := test.Load[*radixv1.RadixRegistration]("testdata/rr.yaml")
+	s.createNamespace(rd.GetNamespace(), rr.GetName())
+	deploySyncer := deployment.NewDeploymentSyncer(s.dynamicClient, rr, rd, nil, config.Config{})
+	s.Require().NoError(deploySyncer.OnSync(s.T().Context()))
 }
 
 func (s *syncerTestSuite) SetupTest() {
@@ -432,7 +398,7 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 	}
 	batch = s.createBatch(namespace, batch)
 	rd = s.createRD(namespace, rd)
-	s.applyRadixDeploymentEnvVarsConfigMaps(rd)
+	s.syncRD(rd)
 
 	expectedPodSecurityContext := securitycontext.Pod(securitycontext.WithPodSeccompProfile(corev1.SeccompProfileTypeRuntimeDefault))
 	expectedContainerSecurityContext := securitycontext.Container(securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault))
@@ -564,8 +530,8 @@ func (s *syncerTestSuite) Test_BatchJobVariableOverridesComponentEnvVar() {
 			},
 		},
 	})
-	// Populate the env-vars ConfigMap so that UPDATE_SCOPE becomes a ConfigMapKeyRef env var
-	s.applyRadixDeploymentEnvVarsConfigMaps(rd)
+	// Sync the RadixDeployment to create the env-vars ConfigMap referenced by UPDATE_SCOPE
+	s.syncRD(rd)
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
@@ -1209,7 +1175,7 @@ func (s *syncerTestSuite) Test_BatchWithCustomImages() {
 	}
 	batch = s.createBatch(namespace, batch)
 	rd = s.createRD(namespace, rd)
-	s.applyRadixDeploymentEnvVarsConfigMaps(rd)
+	s.syncRD(rd)
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
@@ -2094,9 +2060,7 @@ func (s *syncerTestSuite) Test_JobWithAzureSecretRefs() {
 			},
 		},
 	})
-	rr := test.Load[*radixv1.RadixRegistration]("testdata/rr.yaml")
-	deploySyncer := deployment.NewDeploymentSyncer(s.dynamicClient, rr, rd, nil, config.Config{})
-	s.Require().NoError(deploySyncer.OnSync(context.Background()))
+	s.syncRD(rd)
 
 	sut := s.createSyncer(batch, config.Config{})
 	s.Require().NoError(sut.OnSync(context.Background()))
@@ -3525,7 +3489,7 @@ func (s *syncerTestSuite) Test_SafeToRestartAnnotation() {
 					},
 				},
 			})
-			s.applyRadixDeploymentEnvVarsConfigMaps(rd)
+			s.syncRD(rd)
 
 			cfg := config.Config{Operator: config.OperatorConfig{BatchSafeToRestartJobThreshold: tt.threshold}}
 			sut := s.createSyncer(batch, cfg)
