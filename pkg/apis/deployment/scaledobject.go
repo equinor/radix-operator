@@ -373,9 +373,6 @@ func (deploy *Deployment) getTriggerAuthentication(componentName, triggerName st
 			kube.RadixComponentLabel: componentName,
 			kube.RadixTriggerLabel:   triggerName,
 		},
-		OwnerReferences: []metav1.OwnerReference{
-			getOwnerReferenceOfDeployment(deploy.radixDeployment),
-		},
 		Spec: kedav1.TriggerAuthenticationSpec{
 			PodIdentity: &kedav1.AuthPodIdentity{
 				Provider:   "azure-workload",

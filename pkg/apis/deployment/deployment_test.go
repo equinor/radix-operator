@@ -3127,3 +3127,13 @@ func getPortByName(name string, ports []corev1.ContainerPort) *corev1.ContainerP
 	}
 	return nil
 }
+
+func getOwnerReferenceOfDeployment(radixDeployment *radixv1.RadixDeployment) metav1.OwnerReference {
+	return metav1.OwnerReference{
+		APIVersion: v1.SchemeGroupVersion.Identifier(),
+		Kind:       radixv1.KindRadixDeployment,
+		Name:       radixDeployment.Name,
+		UID:        radixDeployment.UID,
+		Controller: new(true),
+	}
+}

@@ -58,7 +58,10 @@ func TestJobAux_DeploymentSpec(t *testing.T) {
 		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
-			Name: "my-rd", Namespace: "my-app-dev", UID: "rd-uid", Generation: 3,
+			Name: "my-rd", 
+			Namespace: "my-app-dev", 
+			UID: "rd-uid", 
+			Generation: 3,
 			Spec: radixv1.RadixDeploymentSpec{
 				AppName:     "my-app", //nolint:staticcheck
 				Environment: "dev",
