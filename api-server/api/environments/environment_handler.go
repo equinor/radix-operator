@@ -45,13 +45,6 @@ func WithAccounts(accounts accounts.Accounts) EnvironmentHandlerOptions {
 	}
 }
 
-// WithEventHandler configures the eventHandler used by EnvironmentHandler
-func WithEventHandler(eventHandler events.EventHandler) EnvironmentHandlerOptions {
-	return func(eh *EnvironmentHandler) {
-		eh.eventHandler = eventHandler
-	}
-}
-
 // WithTLSValidator configures the tlsValidator used by EnvironmentHandler
 func WithTLSValidator(validator tlsvalidation.Validator) EnvironmentHandlerOptions {
 	return func(eh *EnvironmentHandler) {

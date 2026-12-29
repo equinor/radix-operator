@@ -499,10 +499,6 @@ func (deployJobComponent *RadixDeployJobComponent) GetIdentity() *Identity {
 	return deployJobComponent.Identity
 }
 
-func (deployJobComponent *RadixDeployJobComponent) GetNotifications() *Notifications {
-	return deployJobComponent.Notifications
-}
-
 func (deployJobComponent *RadixDeployJobComponent) GetReadOnlyFileSystem() *bool {
 	return deployJobComponent.ReadOnlyFileSystem
 }
@@ -529,17 +525,6 @@ func (deployJobComponent *RadixDeployJobComponent) GetRunAsUser() *int64 {
 
 func (deployJobComponent *RadixDeployJobComponent) HasZeroReplicas() bool {
 	return deployJobComponent.GetReplicas() != nil && *deployJobComponent.GetReplicas() == 0
-}
-
-// GetNrOfReplicas gets number of replicas component will run
-func (deployComponent *RadixDeployComponent) GetNrOfReplicas() int32 {
-	replicas := int32(1)
-	if deployComponent.HorizontalScaling != nil && deployComponent.HorizontalScaling.MinReplicas != nil {
-		replicas = *deployComponent.HorizontalScaling.MinReplicas
-	} else if deployComponent.Replicas != nil {
-		replicas = int32(*deployComponent.Replicas)
-	}
-	return replicas
 }
 
 // RadixDeployJobComponent defines a single job component within a RadixDeployment

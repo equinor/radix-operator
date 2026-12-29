@@ -50,12 +50,3 @@ type JobParameters struct {
 	// GitRefType When the pipeline job should be built from branch or tag specified in GitRef:
 	GitRefType string `json:"gitRefType,omitempty"`
 }
-
-// GetPushImageTag Represents boolean as 1 or 0
-func (param JobParameters) GetPushImageTag() string {
-	if param.PushImage {
-		return "1"
-	}
-
-	return "0"
-}

@@ -12,7 +12,6 @@ type RadixCommonEnvironmentConfig interface {
 	GetResources() ResourceRequirements
 	GetImageTagName() string
 	GetHorizontalScaling() *RadixHorizontalScaling
-	GetReplicas() *int
 	GetIdentity() *Identity
 	GetReadOnlyFileSystem() *bool
 	// GetMonitoring Gets monitoring setting
@@ -63,10 +62,6 @@ func (config *RadixEnvironmentConfig) GetImageTagName() string {
 
 func (config *RadixEnvironmentConfig) GetHorizontalScaling() *RadixHorizontalScaling {
 	return config.HorizontalScaling
-}
-
-func (config *RadixEnvironmentConfig) GetReplicas() *int {
-	return config.Replicas
 }
 
 func (config *RadixEnvironmentConfig) GetIdentity() *Identity {
@@ -139,10 +134,6 @@ func (config *RadixJobComponentEnvironmentConfig) GetImageTagName() string {
 
 func (config *RadixJobComponentEnvironmentConfig) GetHorizontalScaling() *RadixHorizontalScaling {
 	return nil
-}
-
-func (config *RadixJobComponentEnvironmentConfig) GetReplicas() *int {
-	return new(1)
 }
 
 func (config *RadixJobComponentEnvironmentConfig) GetIdentity() *Identity {

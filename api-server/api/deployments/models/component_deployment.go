@@ -674,28 +674,12 @@ func (job *ScheduledJobSummary) GetStarted() *time.Time {
 	return job.Started
 }
 
-func (job *ScheduledJobSummary) GetEnded() *time.Time {
-	return job.Ended
-}
-
-func (job *ScheduledJobSummary) GetStatus() string {
-	return string(job.Status)
-}
-
 func (job *ScheduledBatchSummary) GetCreated() *time.Time {
 	return job.Created
 }
 
 func (job *ScheduledBatchSummary) GetStarted() *time.Time {
 	return job.Started
-}
-
-func (job *ScheduledBatchSummary) GetEnded() *time.Time {
-	return job.Ended
-}
-
-func (job *ScheduledBatchSummary) GetStatus() string {
-	return string(job.Status)
 }
 
 func getReplicaStatusByPodStatus(podPhase corev1.PodPhase) ContainerStatus {

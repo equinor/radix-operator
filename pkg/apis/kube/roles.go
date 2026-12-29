@@ -6,13 +6,11 @@ import (
 	"fmt"
 	"maps"
 
-	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/defaults/k8s"
 	"github.com/rs/zerolog/log"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 )
@@ -174,41 +172,6 @@ func CreateReadSecretRole(appName, roleName string, secretNames []string, custom
 	return CreateAppRole(appName, roleName, customLabels, ReadSecretsRule(secretNames))
 }
 
-// ListRoles List roles
-func (kubeutil *Kube) ListRoles(ctx context.Context, namespace string) ([]*rbacv1.Role, error) {
-	return kubeutil.ListRolesWithSelector(ctx, namespace, "")
-}
-
-// ListRolesWithSelector List roles
-func (kubeutil *Kube) ListRolesWithSelector(ctx context.Context, namespace string, labelSelectorString string) ([]*rbacv1.Role, error) {
-	var roles []*rbacv1.Role
-
-	if kubeutil.RoleLister != nil {
-		selector, err := labels.Parse(labelSelectorString)
-		if err != nil {
-			return nil, err
-		}
-
-		roles, err = kubeutil.RoleLister.Roles(namespace).List(selector)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		list, err := kubeutil.kubeClient.RbacV1().Roles(namespace).List(
-			ctx,
-			metav1.ListOptions{
-				LabelSelector: labelSelectorString,
-			})
-		if err != nil {
-			return nil, err
-		}
-
-		roles = slice.PointersOf(list.Items)
-	}
-
-	return roles, nil
-}
-
 // GetRole Gets role
 func (kubeutil *Kube) GetRole(ctx context.Context, namespace, name string) (*rbacv1.Role, error) {
 	var role *rbacv1.Role
@@ -229,34 +192,6 @@ func (kubeutil *Kube) GetRole(ctx context.Context, namespace, name string) (*rba
 	return role, nil
 }
 
-// ListClusterRolesWithSelector List cluster roles
-func (kubeutil *Kube) ListClusterRolesWithSelector(ctx context.Context, labelSelectorString string) ([]*rbacv1.ClusterRole, error) {
-	var clusterRoles []*rbacv1.ClusterRole
-	selector, err := labels.Parse(labelSelectorString)
-	if err != nil {
-		return nil, err
-	}
-
-	if kubeutil.ClusterRoleLister != nil {
-		clusterRoles, err = kubeutil.ClusterRoleLister.List(selector)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		list, err := kubeutil.kubeClient.RbacV1().ClusterRoles().List(ctx,
-			metav1.ListOptions{
-				LabelSelector: labelSelectorString,
-			})
-		if err != nil {
-			return nil, err
-		}
-
-		clusterRoles = slice.PointersOf(list.Items)
-	}
-
-	return clusterRoles, nil
-}
-
 // DeleteRole Deletes a role in a namespace
 func (kubeutil *Kube) DeleteRole(ctx context.Context, namespace, name string) error {
 	_, err := kubeutil.GetRole(ctx, namespace, name)
@@ -270,33 +205,4 @@ func (kubeutil *Kube) DeleteRole(ctx context.Context, namespace, name string) er
 		return fmt.Errorf("failed to delete role object: %w", err)
 	}
 	return nil
-}
-
-// DeleteClusterRole Deletes a role in a namespace
-func (kubeutil *Kube) DeleteClusterRole(ctx context.Context, name string) error {
-	err := kubeutil.kubeClient.RbacV1().ClusterRoles().Delete(ctx, name, metav1.DeleteOptions{})
-	if err != nil && !errors.IsNotFound(err) {
-		return fmt.Errorf("failed to delete cluster role object: %w", err)
-	}
-	return nil
-}
-
-// GetClusterRole Gets cluster role
-func (kubeutil *Kube) GetClusterRole(ctx context.Context, name string) (*rbacv1.ClusterRole, error) {
-	var clusterRole *rbacv1.ClusterRole
-	var err error
-
-	if kubeutil.ClusterRoleLister != nil {
-		clusterRole, err = kubeutil.ClusterRoleLister.Get(name)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		clusterRole, err = kubeutil.kubeClient.RbacV1().ClusterRoles().Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return clusterRole, nil
 }

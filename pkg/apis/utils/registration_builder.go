@@ -20,14 +20,11 @@ type RegistrationBuilder interface {
 	WithCloneURL(string) RegistrationBuilder
 	WithOwner(string) RegistrationBuilder
 	WithCreator(string) RegistrationBuilder
-	WithEmptyStatus() RegistrationBuilder
 	WithConfigBranch(string) RegistrationBuilder
 	WithRadixConfigFullName(string) RegistrationBuilder
 	WithConfigurationItem(string) RegistrationBuilder
-	WithRadixRegistration(*v1.RadixRegistration) RegistrationBuilder
 	WithReaderAdGroups([]string) RegistrationBuilder
 	WithReaderAdUsers([]string) RegistrationBuilder
-	WithAnnotations(map[string]string) RegistrationBuilder
 	BuildRR() *v1.RadixRegistration
 }
 
@@ -42,29 +39,11 @@ type RegistrationBuilderStruct struct {
 	cloneURL            string
 	owner               string
 	creator             string
-	emptyStatus         bool
 	configBranch        string
 	radixConfigFullName string
 	configurationItem   string
 	readerAdGroups      []string
 	readerAdUsers       []string
-	annotations         map[string]string
-}
-
-// WithRadixRegistration Re-enginers a builder from a registration
-func (rb *RegistrationBuilderStruct) WithRadixRegistration(radixRegistration *v1.RadixRegistration) RegistrationBuilder {
-	rb.WithAppID(radixRegistration.Spec.AppID.String())
-	rb.WithName(radixRegistration.Name)
-	rb.WithCloneURL(radixRegistration.Spec.CloneURL)
-	rb.WithAdGroups(radixRegistration.Spec.AdGroups)
-	rb.WithAdUsers(radixRegistration.Spec.AdUsers)
-	rb.WithReaderAdGroups(radixRegistration.Spec.ReaderAdGroups)
-	rb.WithReaderAdUsers(radixRegistration.Spec.ReaderAdUsers)
-	rb.WithOwner(radixRegistration.Spec.Owner)
-	rb.WithCreator(radixRegistration.Spec.Creator)
-	rb.WithRadixConfigFullName(radixRegistration.Spec.RadixConfigFullName)
-	rb.WithConfigurationItem(radixRegistration.Spec.ConfigurationItem)
-	return rb
 }
 
 // WithUID Sets UID
@@ -133,12 +112,6 @@ func (rb *RegistrationBuilderStruct) WithReaderAdUsers(readerAdUsers []string) R
 	return rb
 }
 
-// WithEmptyStatus Indicates that the RR has no reconciled status
-func (rb *RegistrationBuilderStruct) WithEmptyStatus() RegistrationBuilder {
-	rb.emptyStatus = true
-	return rb
-}
-
 // WithConfigBranch Sets ConfigBranch
 func (rb *RegistrationBuilderStruct) WithConfigBranch(configBranch string) RegistrationBuilder {
 	rb.configBranch = configBranch
@@ -157,11 +130,6 @@ func (rb *RegistrationBuilderStruct) WithConfigurationItem(ci string) Registrati
 	return rb
 }
 
-func (rb *RegistrationBuilderStruct) WithAnnotations(annotations map[string]string) RegistrationBuilder {
-	rb.annotations = annotations
-	return rb
-}
-
 // BuildRR Builds the radix registration
 func (rb *RegistrationBuilderStruct) BuildRR() *v1.RadixRegistration {
 	cloneURL := rb.cloneURL
@@ -174,19 +142,15 @@ func (rb *RegistrationBuilderStruct) BuildRR() *v1.RadixRegistration {
 		appId = ulid.Make().String()
 	}
 
-	status := v1.RadixRegistrationStatus{}
-	if !rb.emptyStatus {
-		status = v1.RadixRegistrationStatus{
-			Reconciled: metav1.NewTime(time.Now().UTC()),
-		}
+	status := v1.RadixRegistrationStatus{
+		Reconciled: metav1.NewTime(time.Now().UTC()),
 	}
 
 	radixRegistration := &v1.RadixRegistration{
-		APIVersion:  v1.SchemeGroupVersion.Identifier(),
-		Kind:        v1.KindRadixRegistration,
-		Name:        rb.name,
-		UID:         rb.uid,
-		Annotations: rb.annotations,
+		APIVersion: v1.SchemeGroupVersion.Identifier(),
+		Kind:       v1.KindRadixRegistration,
+		Name:       rb.name,
+		UID:        rb.uid,
 		Spec: v1.RadixRegistrationSpec{
 			AppID:               v1.ULID{ULID: ulid.MustParse(appId)},
 			CloneURL:            cloneURL,

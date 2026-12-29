@@ -4,16 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
-	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/defaults/k8s"
 	"github.com/rs/zerolog/log"
-	corev1 "k8s.io/api/core/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/types"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 )
@@ -33,11 +29,6 @@ func GetRolebindingToClusterRoleForSubjects(appName, roleName string, subjects [
 // GetRolebindingToClusterRoleForSubjectsWithLabels Get role binding object for list of subjects with labels set
 func GetRolebindingToClusterRoleForSubjectsWithLabels(roleName string, subjects []rbacv1.Subject, labels map[string]string) *rbacv1.RoleBinding {
 	return getRoleBindingForSubjects(roleName, k8s.KindClusterRole, subjects, labels)
-}
-
-// GetRolebindingToRoleForSubjectsWithLabels Get role binding object for list of subjects with labels set
-func GetRolebindingToRoleForSubjectsWithLabels(roleName string, subjects []rbacv1.Subject, labels map[string]string) *rbacv1.RoleBinding {
-	return getRoleBindingForSubjects(roleName, k8s.KindRole, subjects, labels)
 }
 
 // GetRolebindingToRoleForServiceAccountWithLabels Get role binding object
@@ -173,53 +164,6 @@ func (kubeutil *Kube) ApplyClusterRoleBinding(ctx context.Context, clusterrolebi
 	return nil
 }
 
-// ApplyClusterRoleBindingToServiceAccount Creates cluster-role-binding as a link between cluster role and service account
-func (kubeutil *Kube) ApplyClusterRoleBindingToServiceAccount(ctx context.Context, roleName string, serviceAccount *corev1.ServiceAccount, ownerReference []metav1.OwnerReference) error {
-	rolebinding := &rbacv1.ClusterRoleBinding{
-		APIVersion:      rbacv1.SchemeGroupVersion.Identifier(),
-		Kind:            k8s.KindClusterRoleBinding,
-		Name:            fmt.Sprintf("%s-%s", serviceAccount.Namespace, serviceAccount.Name),
-		OwnerReferences: ownerReference,
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: rbacv1.GroupName,
-			Kind:     k8s.KindClusterRole,
-			Name:     roleName,
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      rbacv1.ServiceAccountKind,
-				Name:      serviceAccount.Name,
-				Namespace: serviceAccount.Namespace,
-			},
-		},
-	}
-	return kubeutil.ApplyClusterRoleBinding(ctx, rolebinding)
-}
-
-// ApplyRoleBindingToServiceAccount Creates role-binding as a link between role and service account
-func (kubeutil *Kube) ApplyRoleBindingToServiceAccount(ctx context.Context, roleKind, roleName, namespace string, serviceAccount *corev1.ServiceAccount, ownerReference []metav1.OwnerReference) error {
-	rolebinding := &rbacv1.RoleBinding{
-		APIVersion:      rbacv1.SchemeGroupVersion.Identifier(),
-		Kind:            k8s.KindRoleBinding,
-		Name:            fmt.Sprintf("%s-%s-%s", roleName, strings.ToLower(roleKind), serviceAccount.Name),
-		Namespace:       namespace,
-		OwnerReferences: ownerReference,
-		RoleRef: rbacv1.RoleRef{
-			APIGroup: rbacv1.GroupName,
-			Kind:     roleKind,
-			Name:     roleName,
-		},
-		Subjects: []rbacv1.Subject{
-			{
-				Kind:      rbacv1.ServiceAccountKind,
-				Name:      serviceAccount.Name,
-				Namespace: serviceAccount.Namespace,
-			},
-		},
-	}
-	return kubeutil.ApplyRoleBinding(ctx, namespace, rolebinding)
-}
-
 // GetRoleBinding Gets rolebinding
 func (kubeutil *Kube) GetRoleBinding(ctx context.Context, namespace, name string) (*rbacv1.RoleBinding, error) {
 	var role *rbacv1.RoleBinding
@@ -240,83 +184,6 @@ func (kubeutil *Kube) GetRoleBinding(ctx context.Context, namespace, name string
 	return role, nil
 }
 
-// ListRoleBindings Lists role bindings from cache or from cluster
-func (kubeutil *Kube) ListRoleBindings(ctx context.Context, namespace string) ([]*rbacv1.RoleBinding, error) {
-	return kubeutil.ListRoleBindingsWithSelector(ctx, namespace, "")
-}
-
-// ListRoleBindingsWithSelector Lists role bindings from cache or from cluster using a selector
-func (kubeutil *Kube) ListRoleBindingsWithSelector(ctx context.Context, namespace string, labelSelectorString string) ([]*rbacv1.RoleBinding, error) {
-	var roleBindings []*rbacv1.RoleBinding
-
-	if kubeutil.RoleBindingLister != nil {
-		selector, err := labels.Parse(labelSelectorString)
-		if err != nil {
-			return nil, err
-		}
-
-		roleBindings, err = kubeutil.RoleBindingLister.RoleBindings(namespace).List(selector)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		listOptions := metav1.ListOptions{
-			LabelSelector: labelSelectorString,
-		}
-
-		list, err := kubeutil.kubeClient.RbacV1().RoleBindings(namespace).List(ctx, listOptions)
-		if err != nil {
-			return nil, err
-		}
-
-		roleBindings = slice.PointersOf(list.Items)
-	}
-
-	return roleBindings, nil
-}
-
-// ListClusterRoleBindingsWithSelector List cluster roles
-func (kubeutil *Kube) ListClusterRoleBindingsWithSelector(ctx context.Context, labelSelectorString string) ([]*rbacv1.ClusterRoleBinding, error) {
-	var clusterRoleBindings []*rbacv1.ClusterRoleBinding
-	if kubeutil.ClusterRoleBindingLister != nil {
-		selector, err := labels.Parse(labelSelectorString)
-		if err != nil {
-			return nil, err
-		}
-		clusterRoleBindings, err = kubeutil.ClusterRoleBindingLister.List(selector)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		listOptions := metav1.ListOptions{
-			LabelSelector: labelSelectorString,
-		}
-		list, err := kubeutil.kubeClient.RbacV1().ClusterRoleBindings().List(ctx, listOptions)
-		if err != nil {
-			return nil, err
-		}
-
-		clusterRoleBindings = slice.PointersOf(list.Items)
-	}
-
-	return clusterRoleBindings, nil
-}
-
-// DeleteClusterRoleBinding Deletes a clusterrolebinding
-func (kubeutil *Kube) DeleteClusterRoleBinding(ctx context.Context, name string) error {
-	_, err := kubeutil.GetClusterRoleBinding(ctx, name)
-	if err != nil && errors.IsNotFound(err) {
-		return nil
-	} else if err != nil {
-		return fmt.Errorf("failed to get clusterrolebinding object: %w", err)
-	}
-	err = kubeutil.kubeClient.RbacV1().ClusterRoleBindings().Delete(ctx, name, metav1.DeleteOptions{})
-	if err != nil {
-		return fmt.Errorf("failed to delete clusterrolebinding object: %w", err)
-	}
-	return nil
-}
-
 // DeleteRoleBinding Deletes a rolebinding in a namespace
 func (kubeutil *Kube) DeleteRoleBinding(ctx context.Context, namespace, name string) error {
 	_, err := kubeutil.GetRoleBinding(ctx, namespace, name)
@@ -330,24 +197,4 @@ func (kubeutil *Kube) DeleteRoleBinding(ctx context.Context, namespace, name str
 		return fmt.Errorf("failed to delete rolebinding object: %w", err)
 	}
 	return nil
-}
-
-// GetClusterRoleBinding Gets cluster role binding
-func (kubeutil *Kube) GetClusterRoleBinding(ctx context.Context, name string) (*rbacv1.ClusterRoleBinding, error) {
-	var clusterRoleBinding *rbacv1.ClusterRoleBinding
-	var err error
-
-	if kubeutil.ClusterRoleBindingLister != nil {
-		clusterRoleBinding, err = kubeutil.ClusterRoleBindingLister.Get(name)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		clusterRoleBinding, err = kubeutil.kubeClient.RbacV1().ClusterRoleBindings().Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return clusterRoleBinding, nil
 }

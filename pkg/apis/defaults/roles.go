@@ -31,9 +31,6 @@ const (
 	// RadixApplicationReaderRadixDNSAliasRoleNamePrefix Role of to get RadixDNSAliases for application reader
 	RadixApplicationReaderRadixDNSAliasRoleNamePrefix = "radix-platform-user-rda-reader"
 
-	// PlatformUserRoleName Name of platform user cluster role
-	PlatformUserRoleName = "radix-platform-user"
-
 	// RadixJobSchedulerRoleName Name of the cluster role with RBAC for radix-job-scheduler service account
 	RadixJobSchedulerRoleName = "radix-job-scheduler"
 

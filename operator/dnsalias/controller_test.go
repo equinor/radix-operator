@@ -6,10 +6,10 @@ import (
 
 	"github.com/equinor/radix-operator/operator/common"
 	"github.com/equinor/radix-operator/operator/dnsalias"
-	"github.com/equinor/radix-operator/operator/dnsalias/internal"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	_ "github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/stretchr/testify/suite"
 	"go.uber.org/mock/gomock"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -49,7 +49,7 @@ func (s *controllerTestSuite) Test_RadixDNSAliasEvents() {
 		componentName1 = "server1"
 		componentName2 = "server2"
 	)
-	alias := internal.BuildRadixDNSAlias(appName1, componentName1, envName1, aliasName)
+	alias := buildRadixDNSAlias(appName1, componentName1, envName1, aliasName)
 
 	// Adding a RadixDNSAlias should trigger sync
 	s.Handler.EXPECT().Sync(gomock.Any(), "", aliasName).DoAndReturn(s.SyncedChannelCallback()).Times(1)
@@ -81,4 +81,15 @@ func (s *controllerTestSuite) Test_RadixDNSAliasEvents() {
 	err = s.RadixClient.RadixV1().RadixDNSAliases().Delete(context.Background(), alias.GetName(), metav1.DeleteOptions{})
 	s.Require().NoError(err)
 	s.WaitForNotSynced("Sync should not be called when deleting RadixDNSAlias")
+}
+
+func buildRadixDNSAlias(appName, componentName, envName, alias string) *radixv1.RadixDNSAlias {
+	return &radixv1.RadixDNSAlias{
+		Name:   alias,
+		Labels: labels.Merge(labels.ForApplicationName(appName), labels.ForComponentName(componentName)),
+		Spec: radixv1.RadixDNSAliasSpec{
+			AppName:     appName,
+			Environment: envName,
+			Component:   componentName,
+		}}
 }

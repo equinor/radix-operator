@@ -12,44 +12,31 @@ type DeployComponentBuilder interface {
 	WithPorts([]v1.ComponentPort) DeployComponentBuilder
 	WithEnvironmentVariable(string, string) DeployComponentBuilder
 	WithEnvironmentVariables(map[string]string) DeployComponentBuilder
-	// Deprecated: For backwards compatibility WithPublic is still supported, new code should use WithPublicPort instead
-	WithPublic(bool) DeployComponentBuilder
 	WithPublicPort(string) DeployComponentBuilder
 	WithMonitoring(bool) DeployComponentBuilder
 	WithMonitoringConfig(v1.MonitoringConfig) DeployComponentBuilder
 	WithAlwaysPullImageOnDeploy(bool) DeployComponentBuilder
 	WithReplicas(*int) DeployComponentBuilder
 	WithReplicasOverride(*int) DeployComponentBuilder
-	WithResourceRequestsOnly(map[string]string) DeployComponentBuilder
 	WithResource(map[string]string, map[string]string) DeployComponentBuilder
 	WithVolumeMounts(...v1.RadixVolumeMount) DeployComponentBuilder
-	WithHealthChecks(startupProbe, readynessProbe, livenessProbe *v1.RadixProbe) DeployComponentBuilder
 	WithSecrets([]string) DeployComponentBuilder
 	WithSecretRefs(v1.RadixSecretRefs) DeployComponentBuilder
 	WithDNSAppAlias(bool) DeployComponentBuilder
-	// Deprecated: For backwards compatibility WithDNSExternalAliases is still supported, new code should use WithPublicPort instead
-	WithDNSExternalAliases(...string) DeployComponentBuilder
 	WithExternalDNS(...v1.RadixDeployExternalDNS) DeployComponentBuilder
 	WithHorizontalScaling(scaling *v1.RadixHorizontalScaling) DeployComponentBuilder
-	WithRunAsNonRoot(bool) DeployComponentBuilder
 	WithAuthentication(*v1.Authentication) DeployComponentBuilder
 	WithIdentity(*v1.Identity) DeployComponentBuilder
-	WithReadOnlyFileSystem(*bool) DeployComponentBuilder
 	WithRuntime(*v1.Runtime) DeployComponentBuilder
-	WithCommand(command []string) DeployComponentBuilder
-	WithArgs(args []string) DeployComponentBuilder
 	WithRunAsUser(*int64) DeployComponentBuilder
 	BuildComponent() v1.RadixDeployComponent
 }
 
 type deployComponentBuilder struct {
-	name                 string
-	runAsNonRoot         bool
-	image                string
-	ports                []v1.ComponentPort
-	environmentVariables map[string]string
-	// Deprecated: For backwards comptibility public is still supported, new code should use publicPort instead
-	public                  bool
+	name                    string
+	image                   string
+	ports                   []v1.ComponentPort
+	environmentVariables    map[string]string
 	publicPort              string
 	monitoring              bool
 	monitoringConfig        v1.MonitoringConfig
@@ -59,40 +46,18 @@ type deployComponentBuilder struct {
 	secrets                 []string
 	secretRefs              v1.RadixSecretRefs
 	dnsAppAlias             bool
-	// Deprecated: For backwards compatibility externalAppAlias is still supported, new code should use externalDNS instead
-	externalAppAlias   []string
-	externalDNS        []v1.RadixDeployExternalDNS
-	resources          v1.ResourceRequirements
-	horizontalScaling  *v1.RadixHorizontalScaling
-	volumeMounts       []v1.RadixVolumeMount
-	authentication     *v1.Authentication
-	identity           *v1.Identity
-	readOnlyFileSystem *bool
-	runtime            *v1.Runtime
-	healthChecks       *v1.RadixHealthChecks
-	command            []string
-	args               []string
-	runAsUser          *int64
+	externalDNS             []v1.RadixDeployExternalDNS
+	resources               v1.ResourceRequirements
+	horizontalScaling       *v1.RadixHorizontalScaling
+	volumeMounts            []v1.RadixVolumeMount
+	authentication          *v1.Authentication
+	identity                *v1.Identity
+	runtime                 *v1.Runtime
+	runAsUser               *int64
 }
 
 func (dcb *deployComponentBuilder) WithVolumeMounts(volumeMounts ...v1.RadixVolumeMount) DeployComponentBuilder {
 	dcb.volumeMounts = volumeMounts
-	return dcb
-}
-
-func (dcb *deployComponentBuilder) WithHealthChecks(startupProbe, readynessProbe, livenessProbe *v1.RadixProbe) DeployComponentBuilder {
-	dcb.healthChecks = &v1.RadixHealthChecks{
-		LivenessProbe:  livenessProbe,
-		ReadinessProbe: readynessProbe,
-		StartupProbe:   startupProbe,
-	}
-	return dcb
-}
-
-func (dcb *deployComponentBuilder) WithResourceRequestsOnly(request map[string]string) DeployComponentBuilder {
-	dcb.resources = v1.ResourceRequirements{
-		Requests: request,
-	}
 	return dcb
 }
 
@@ -119,12 +84,6 @@ func (dcb *deployComponentBuilder) WithDNSAppAlias(createDNSAppAlias bool) Deplo
 	return dcb
 }
 
-// Deprecated: For backwards compatibility it is still supported, new code should use WithExternalDNS instead
-func (dcb *deployComponentBuilder) WithDNSExternalAliases(alias ...string) DeployComponentBuilder {
-	dcb.externalAppAlias = alias
-	return dcb
-}
-
 func (dcb *deployComponentBuilder) WithExternalDNS(externalDNS ...v1.RadixDeployExternalDNS) DeployComponentBuilder {
 	dcb.externalDNS = externalDNS
 	return dcb
@@ -148,12 +107,6 @@ func (dcb *deployComponentBuilder) WithPorts(ports []v1.ComponentPort) DeployCom
 	for i := range ports {
 		dcb.WithPort(ports[i].Name, ports[i].Port)
 	}
-	return dcb
-}
-
-// Deprecated: For backwards comptibility WithPublic is still supported, new code should use WithPublicPort instead
-func (dcb *deployComponentBuilder) WithPublic(public bool) DeployComponentBuilder {
-	dcb.public = public
 	return dcb
 }
 
@@ -210,11 +163,6 @@ func (dcb *deployComponentBuilder) WithHorizontalScaling(scaling *v1.RadixHorizo
 	return dcb
 }
 
-func (dcb *deployComponentBuilder) WithRunAsNonRoot(runAsNonRoot bool) DeployComponentBuilder {
-	dcb.runAsNonRoot = runAsNonRoot
-	return dcb
-}
-
 func (dcb *deployComponentBuilder) WithAuthentication(authentication *v1.Authentication) DeployComponentBuilder {
 	dcb.authentication = authentication
 	return dcb
@@ -225,23 +173,8 @@ func (dcb *deployComponentBuilder) WithIdentity(identity *v1.Identity) DeployCom
 	return dcb
 }
 
-func (dcb *deployComponentBuilder) WithReadOnlyFileSystem(readOnlyFileSystem *bool) DeployComponentBuilder {
-	dcb.readOnlyFileSystem = readOnlyFileSystem
-	return dcb
-}
-
 func (dcb *deployComponentBuilder) WithRuntime(runtime *v1.Runtime) DeployComponentBuilder {
 	dcb.runtime = runtime
-	return dcb
-}
-
-func (dcb *deployComponentBuilder) WithCommand(command []string) DeployComponentBuilder {
-	dcb.command = command
-	return dcb
-}
-
-func (dcb *deployComponentBuilder) WithArgs(args []string) DeployComponentBuilder {
-	dcb.args = args
 	return dcb
 }
 
@@ -255,7 +188,6 @@ func (dcb *deployComponentBuilder) BuildComponent() v1.RadixDeployComponent {
 		Image:                   dcb.image,
 		Name:                    dcb.name,
 		Ports:                   dcb.ports,
-		Public:                  dcb.public, //nolint:staticcheck
 		PublicPort:              dcb.publicPort,
 		Monitoring:              dcb.monitoring,
 		MonitoringConfig:        dcb.monitoringConfig,
@@ -265,19 +197,14 @@ func (dcb *deployComponentBuilder) BuildComponent() v1.RadixDeployComponent {
 		SecretRefs:              dcb.secretRefs,
 		EnvironmentVariables:    dcb.environmentVariables,
 		DNSAppAlias:             dcb.dnsAppAlias,
-		DNSExternalAlias:        dcb.externalAppAlias, //nolint:staticcheck
 		ExternalDNS:             dcb.externalDNS,
 		Resources:               dcb.resources,
-		HealthChecks:            dcb.healthChecks,
 		HorizontalScaling:       dcb.horizontalScaling,
 		VolumeMounts:            dcb.volumeMounts,
 		AlwaysPullImageOnDeploy: dcb.alwaysPullImageOnDeploy,
 		Authentication:          dcb.authentication,
 		Identity:                dcb.identity,
-		ReadOnlyFileSystem:      dcb.readOnlyFileSystem,
 		Runtime:                 dcb.runtime,
-		Command:                 dcb.command,
-		Args:                    dcb.args,
 		RunAsUser:               dcb.runAsUser,
 	}
 }
