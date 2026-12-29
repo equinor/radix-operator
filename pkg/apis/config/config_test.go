@@ -370,6 +370,7 @@ func TestParse_HappyPath(t *testing.T) {
 			CertsDir:                           "/run/certs",
 			ExtraDNSNames:                      []string{"helloworld.example.svc"},
 			ValidatingWebhookConfigurationName: "radix-webhook-configuration",
+			AllowedCloneURLs:                   []string{"git@github.com:my-org/", "git@github.com:someone/some-repo.git"},
 		},
 		ApiServer: config.ApiServerConfig{
 			Port:               3002,

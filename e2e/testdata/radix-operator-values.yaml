@@ -60,6 +60,11 @@ config:
       name: some-name
       namespace: some-namespace
 
+  webhook:
+    # RadixRegistrations created by the e2e tests must use a cloneURL allowed here.
+    allowedCloneURLs:
+      - "git@github.com:equinor/"
+
   # Mirrors the radix-flux override; "{{ARCH}}" is replaced with the host architecture at install time.
   runtime:
     pipelineRunnerTemplate:

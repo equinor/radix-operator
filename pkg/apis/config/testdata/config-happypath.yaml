@@ -267,6 +267,9 @@ webhook:
   certsDir: "/run/certs"
   extraDnsNames: ["helloworld.example.svc"]
   validatingWebhookConfigurationName: radix-webhook-configuration
+  allowedCloneURLs:
+    - "git@github.com:my-org/"
+    - "git@github.com:someone/some-repo.git"
 
 apiServer:
   port: 3002

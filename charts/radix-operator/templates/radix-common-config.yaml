@@ -17,6 +17,13 @@
 {{- end }}
 {{- end }}
 
+{{- range .Values.config.webhook.allowedCloneURLs }}
+{{- /* Owner and repository names use the same characters as the cloneURL pattern in the RadixRegistration CRD */}}
+{{- if not (regexMatch `^git@github\.com:[\w-]+/([\w-]+\.git)?$` (toString .)) }}
+{{- fail (printf "config.webhook.allowedCloneURLs: invalid entry %q, expected git@github.com:<owner>/ or git@github.com:<owner>/<repo>.git" (toString .)) }}
+{{- end }}
+{{- end }}
+
 apiVersion: v1
 kind: ConfigMap
 metadata:

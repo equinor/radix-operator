@@ -219,3 +219,90 @@ func TestNamespaceUsableValidator(t *testing.T) {
 		})
 	}
 }
+
+func TestAllowedCloneURLsValidator(t *testing.T) {
+	const (
+		allowedOwner      = "git@github.com:equinor/"
+		allowedRepository = "git@github.com:someone/some-repo.git"
+	)
+
+	testScenarios := []struct {
+		name             string
+		allowedCloneURLs []string
+		cloneURL         string
+		expectedError    error
+	}{
+		{
+			name:             "empty allowlist disables the check",
+			allowedCloneURLs: nil,
+			cloneURL:         "git@github.com:anyone/app.git",
+			expectedError:    nil,
+		},
+		{
+			name:             "repository of allowed owner is allowed",
+			allowedCloneURLs: []string{allowedOwner},
+			cloneURL:         "git@github.com:equinor/app.git",
+			expectedError:    nil,
+		},
+		{
+			name:             "owner is matched case-insensitively",
+			allowedCloneURLs: []string{allowedOwner},
+			cloneURL:         "git@github.com:Equinor/app.git",
+			expectedError:    nil,
+		},
+		{
+			name:             "owner that only starts with an allowed owner is rejected",
+			allowedCloneURLs: []string{allowedOwner},
+			cloneURL:         "git@github.com:equinor-evil/app.git",
+			expectedError:    radixregistration.ErrCloneUrlNotAllowed,
+		},
+		{
+			name:             "entry without trailing slash is not matched as a prefix",
+			allowedCloneURLs: []string{"git@github.com:equinor"},
+			cloneURL:         "git@github.com:equinor-evil/app.git",
+			expectedError:    radixregistration.ErrCloneUrlNotAllowed,
+		},
+		{
+			name:             "empty entry matches nothing",
+			allowedCloneURLs: []string{""},
+			cloneURL:         "git@github.com:anyone/app.git",
+			expectedError:    radixregistration.ErrCloneUrlNotAllowed,
+		},
+		{
+			name:             "allowed repository is allowed",
+			allowedCloneURLs: []string{allowedOwner, allowedRepository},
+			cloneURL:         allowedRepository,
+			expectedError:    nil,
+		},
+		{
+			name:             "repository is matched case-insensitively",
+			allowedCloneURLs: []string{allowedOwner, allowedRepository},
+			cloneURL:         "git@github.com:Someone/Some-Repo.git",
+			expectedError:    nil,
+		},
+		{
+			name:             "other repository of the same owner as an allowed repository is rejected",
+			allowedCloneURLs: []string{allowedOwner, allowedRepository},
+			cloneURL:         "git@github.com:someone/other-repo.git",
+			expectedError:    radixregistration.ErrCloneUrlNotAllowed,
+		},
+	}
+
+	for _, ts := range testScenarios {
+		t.Run(ts.name, func(t *testing.T) {
+			c := cfg
+			c.Webhook.AllowedCloneURLs = ts.allowedCloneURLs
+			validator := radixregistration.CreateOnlineValidator(test.CreateClient(), c)
+			rr := test.Load[*radixv1.RadixRegistration]("testdata/radixregistration.yaml")
+			rr.Spec.CloneURL = ts.cloneURL
+
+			_, err := validator.Validate(t.Context(), rr)
+
+			if ts.expectedError == nil {
+				assert.NoError(t, err)
+			} else {
+				assert.ErrorIs(t, err, ts.expectedError)
+			}
+		})
+	}
+}
