@@ -81,6 +81,11 @@ func (deploy *Deployment) garbageCollectPodDisruptionBudgetsNoLongerInSpec(ctx c
 
 	// Iterate existing PDBs. Check if any of them belong to components which no longer exist
 	for _, pdb := range pdbs {
+		// Job PDBs are removed by GC with their Job.
+		if pdb.Labels[kube.IsJobPodDisruptionBudgetLabel] == "true" {
+			continue
+		}
+
 		componentName, ok := RadixComponentNameFromComponentLabel(pdb)
 		if !ok {
 			return fmt.Errorf("could not determine component name from labels in pdb %s", utils.GetPDBName(string(componentName)))

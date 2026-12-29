@@ -22,6 +22,7 @@ import (
 	"golang.org/x/exp/maps"
 	"golang.org/x/sync/errgroup"
 	batchv1 "k8s.io/api/batch/v1"
+	k8errors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -131,6 +132,12 @@ func (step *BuildStepImplementation) applyBuildJobs(ctx context.Context, pipelin
 			if err != nil {
 				logger.Error().Err(err).Msgf("failed %s", jobDescription)
 				return err
+			}
+
+			// create a PDB for the build job, using createdJob. No condition - always create PDB. PDB must exist before wait blocks until job is done.
+			_, err = step.GetKubeClient().PolicyV1().PodDisruptionBudgets(namespace).Create(ctx, utils.GetJobPDBConfig(createdJob), metav1.CreateOptions{})
+			if err != nil && !k8errors.IsAlreadyExists(err) {
+				return fmt.Errorf("failed to create PDB for %s: %w", jobDescription, err)
 			}
 			return step.jobWaiter.Wait(createdJob)
 		})

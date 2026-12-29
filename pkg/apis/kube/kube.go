@@ -77,6 +77,7 @@ const (
 	IsServiceAccountForComponent        = "is-service-account-for-component"
 	IsServiceAccountForSubPipelineLabel = "is-service-account-for-subpipeline"
 	IsServiceAccountForOAuthProxyLabel  = "is-service-account-for-oauth-proxy"
+	IsJobPodDisruptionBudgetLabel       = "is-job-pdb"
 	RadixBatchNameLabel                 = "radix-batch-name"
 	RadixBatchJobNameLabel              = "radix-batch-job-name"
 	RadixBatchTypeLabel                 = "radix-batch-type"

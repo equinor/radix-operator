@@ -27,23 +27,30 @@ const (
 	jobPayloadVolumeName = "job-payload"
 )
 
-// getSafeToRestartAnnotations returns the cluster-autoscaler safe-to-evict annotation for a batch job.
+// isSafeToRestart returns whether a batch job can be restarted without losing work. It decides both the
+// cluster-autoscaler safe-to-evict annotation and whether the job gets a PodDisruptionBudget.
 // If safeToRestart is explicitly set, that value is used.
 // Otherwise, the value is calculated from timeLimitSeconds:
 //   - false if timeLimitSeconds < safeToRestartBatchJobThreshold
 //   - true if timeLimitSeconds >= safeToRestartBatchJobThreshold
 //   - true if timeLimitSeconds is nil (treated as no time limit / above the threshold)
-func getSafeToRestartAnnotations(safeToRestart *bool, timeLimitSeconds *int64, safeToRestartBatchJobThreshold int64) map[string]string {
+func isSafeToRestart(safeToRestart *bool, timeLimitSeconds *int64, threshold int64) bool {
 	if safeToRestart != nil {
-		return annotations.ForClusterAutoscalerSafeToEvict(*safeToRestart)
+		return *safeToRestart
 	}
 	if timeLimitSeconds != nil {
-		return annotations.ForClusterAutoscalerSafeToEvict(*timeLimitSeconds >= safeToRestartBatchJobThreshold)
+		return *timeLimitSeconds >= threshold
 	}
-	return annotations.ForClusterAutoscalerSafeToEvict(true)
+	return true
+}
+
+// getSafeToRestartAnnotations returns the cluster-autoscaler safe-to-evict annotation for a batch job.
+func getSafeToRestartAnnotations(safeToRestart *bool, timeLimitSeconds *int64, safeToRestartBatchJobThreshold int64) map[string]string {
+	return annotations.ForClusterAutoscalerSafeToEvict(isSafeToRestart(safeToRestart, timeLimitSeconds, safeToRestartBatchJobThreshold))
 }
 
 func (s *syncer) reconcileKubeJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, rd *radixv1.RadixDeployment, jobComponent *radixv1.RadixDeployJobComponent, existingJobs []*batchv1.Job, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) error {
+	ns := s.radixBatch.GetNamespace()
 	batchJobKubeJobs := slice.FindAll(existingJobs, isKubeJobForBatchJob(batchJob))
 
 	if isBatchJobStopRequested(batchJob) {
@@ -60,24 +67,47 @@ func (s *syncer) reconcileKubeJob(ctx context.Context, batchJob *radixv1.RadixBa
 		if err := s.deleteJobs(ctx, batchJobKubeJobs); err != nil {
 			return err
 		}
+		// The new Job gets the same name, so remove the old Job's PDB (it still has the old owner UID) now,
+		// instead of waiting for garbage collection. Otherwise creating the new PDB fails with AlreadyExists.
+		pdbName := operatorUtils.GetJobPDBName(getKubeJobName(s.radixBatch.GetName(), batchJob.Name))
+		err := s.kubeClient.PolicyV1().PodDisruptionBudgets(ns).Delete(ctx, pdbName, metav1.DeleteOptions{})
+		if err != nil && !errors.IsNotFound(err) {
+			return fmt.Errorf("failed to delete PDB %s before restarting job: %w", pdbName, err)
+		}
 	}
 
 	if err := s.validatePayloadSecretReference(ctx, batchJob, jobComponent); err != nil {
 		return err
 	}
 
-	job, err := s.buildJob(ctx, batchJob, jobComponent, rd, volumes, volumeMounts)
+	job, safeToRestart, err := s.buildJob(ctx, batchJob, jobComponent, rd, volumes, volumeMounts)
 	if err != nil {
 		return err
 	}
 
-	return retry.RetryOnConflict(retry.DefaultRetry, func() error {
-		_, err = s.kubeClient.BatchV1().Jobs(s.radixBatch.GetNamespace()).Create(ctx, job, metav1.CreateOptions{})
-		if err == nil {
-			s.restartedJobs[batchJob.Name] = *batchJob
-		}
-		return err
+	// Only the Job Create is retried. RetryOnConflict re-runs the whole closure, so a PDB create inside it
+	// that hit a conflict would call Job Create again and fail with AlreadyExists, although the Job exists.
+	// The PDB is created once after the retry, using createdJob (it has the UID needed for the owner reference).
+	var createdJob *batchv1.Job
+	err = retry.RetryOnConflict(retry.DefaultRetry, func() error {
+		var createErr error
+		createdJob, createErr = s.kubeClient.BatchV1().Jobs(ns).Create(ctx, job, metav1.CreateOptions{})
+		return createErr
 	})
+	if err != nil {
+		return err
+	}
+	s.restartedJobs[batchJob.Name] = *batchJob
+
+	// Jobs that are safe to restart are not protected by a PDB
+	if safeToRestart {
+		return nil
+	}
+	_, err = s.kubeClient.PolicyV1().PodDisruptionBudgets(ns).Create(ctx, operatorUtils.GetJobPDBConfig(createdJob), metav1.CreateOptions{})
+	if err != nil && !errors.IsAlreadyExists(err) {
+		return fmt.Errorf("failed to create PDB for batch job %s: %w", createdJob.Name, err)
+	}
+	return nil
 }
 
 // kubeJobMustBeCreated returns true if reconciling the batch job will create a new Kubernetes Job
@@ -121,7 +151,7 @@ func (s *syncer) deleteJobs(ctx context.Context, jobsToDelete []*batchv1.Job) er
 	return nil
 }
 
-func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, jobComponent *radixv1.RadixDeployJobComponent, rd *radixv1.RadixDeployment, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*batchv1.Job, error) {
+func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, jobComponent *radixv1.RadixDeployJobComponent, rd *radixv1.RadixDeployment, volumes []corev1.Volume, volumeMounts []corev1.VolumeMount) (*batchv1.Job, bool, error) {
 	jobLabels := s.batchJobIdentifierLabel(batchJob.Name, rd.Spec.AppName) //nolint:staticcheck
 	podLabels := radixlabels.Merge(
 		jobLabels,
@@ -131,7 +161,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	kubeJobName := getKubeJobName(s.radixBatch.GetName(), batchJob.Name)
 	containers, err := s.getContainers(ctx, rd, jobComponent, batchJob, kubeJobName, volumeMounts)
 	if err != nil {
-		return nil, err
+		return nil, false, err
 	}
 
 	timeLimitSeconds := jobComponent.TimeLimitSeconds
@@ -143,6 +173,8 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 	if batchJob.SafeToRestart != nil {
 		safeToRestart = batchJob.SafeToRestart
 	}
+	// Both use isSafeToRestart, so the annotation and the PDB decision can never disagree
+	resolvedSafeToRestart := isSafeToRestart(safeToRestart, timeLimitSeconds, s.config.Operator.BatchSafeToRestartJobThreshold)
 	podAnnotations := getSafeToRestartAnnotations(safeToRestart, timeLimitSeconds, s.config.Operator.BatchSafeToRestartJobThreshold)
 
 	node := jobComponent.GetNode()
@@ -200,7 +232,7 @@ func (s *syncer) buildJob(ctx context.Context, batchJob *radixv1.RadixBatchJob, 
 			},
 		},
 	}
-	return job, nil
+	return job, resolvedSafeToRestart, nil
 }
 
 func (s *syncer) getJobPodImagePullSecrets(rd *radixv1.RadixDeployment) []corev1.LocalObjectReference {
