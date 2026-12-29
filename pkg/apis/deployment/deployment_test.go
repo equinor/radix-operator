@@ -80,10 +80,10 @@ var testConfig = config.Config{
 		JobPerEnvironmentHistoryLimit:      10,
 	},
 	Runtime: config.RuntimeConfig{
-		DefaultArchitecture: defaults.DefaultNodeSelectorArchitecture,
+		DefaultArchitecture: "amd64",
 		Architectures: map[string]config.ArchitectureSpec{
-			defaults.DefaultNodeSelectorArchitecture: {},
-			"customarch":                             {},
+			"amd64":      {},
+			"customarch": {},
 		},
 		JobSchedulerTemplate: config.RuntimeBaseOverlayPodConfig{
 			Base: corev1.PodTemplateSpec{
@@ -355,7 +355,7 @@ func TestObjectSynced_MultiComponent_ContainsAllElements(t *testing.T) {
 
 				assert.True(t, deploymentByNameExists(componentNameRadixQuote, deployments), "radixquote deployment not there")
 				spec := getDeploymentByName(componentNameRadixQuote, deployments).Spec
-				assert.Equal(t, defaults.DefaultReplicas, *spec.Replicas, "number of replicas was unexpected")
+				assert.Equal(t, int32(1), *spec.Replicas, "number of replicas was unexpected")
 				assert.True(t, envVariableByNameExistOnDeployment(envvars.ComponentContainerRegistry, componentNameRadixQuote, deployments))
 				assert.True(t, envVariableByNameExistOnDeployment(envvars.ComponentDNSZone, componentNameRadixQuote, deployments))
 				assert.True(t, envVariableByNameExistOnDeployment(envvars.ComponentClusterName, componentNameRadixQuote, deployments))

@@ -182,7 +182,7 @@ func (step *RunPipelinesStepImplementation) createPipelineRun(ctx context.Contex
 }
 
 func (step *RunPipelinesStepImplementation) buildPipelineRun(pipeline *pipelinev1.Pipeline, targetEnv, timestamp string, pipelineInfo *model.PipelineInfo) (pipelinev1.PipelineRun, error) {
-	originalPipelineName := pipeline.ObjectMeta.Annotations[operatorDefaults.PipelineNameAnnotation]
+	originalPipelineName := pipeline.ObjectMeta.Annotations[operatorDefaults.SubPipelineNameAnnotation]
 	pipelineRunName := fmt.Sprintf("radix-pipelinerun-%s-%s-%s", internal.GetShortName(targetEnv), timestamp, internal.GetJobNameHash(pipelineInfo))
 	pipelineParams, err := step.getPipelineParams(pipeline, targetEnv, pipelineInfo)
 	if err != nil {
@@ -193,10 +193,10 @@ func (step *RunPipelinesStepImplementation) buildPipelineRun(pipeline *pipelinev
 		Name:   pipelineRunName,
 		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, targetEnv, step.GetAppID()),
 		Annotations: map[string]string{
-			kube.RadixBranchAnnotation:              pipelineInfo.PipelineArguments.Branch, //nolint:staticcheck
-			kube.RadixGitRefAnnotation:              pipelineInfo.PipelineArguments.GitRef,
-			kube.RadixGitRefTypeAnnotation:          pipelineInfo.PipelineArguments.GitRefType,
-			operatorDefaults.PipelineNameAnnotation: originalPipelineName,
+			kube.RadixBranchAnnotation:                 pipelineInfo.PipelineArguments.Branch, //nolint:staticcheck
+			kube.RadixGitRefAnnotation:                 pipelineInfo.PipelineArguments.GitRef,
+			kube.RadixGitRefTypeAnnotation:             pipelineInfo.PipelineArguments.GitRefType,
+			operatorDefaults.SubPipelineNameAnnotation: originalPipelineName,
 		},
 		Spec: pipelinev1.PipelineRunSpec{
 			PipelineRef: &pipelinev1.PipelineRef{Name: pipeline.GetName()},

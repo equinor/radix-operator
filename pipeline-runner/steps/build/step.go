@@ -87,12 +87,16 @@ func (step *BuildStepImplementation) Run(ctx context.Context, pipelineInfo *mode
 		return err
 	}
 
-	jobs := step.getBuildJobs(pipelineInfo)
+	jobs, err := step.getBuildJobs(pipelineInfo)
+	if err != nil {
+		return err
+	}
+
 	namespace := utils.GetAppNamespace(step.GetAppName())
 	return step.applyBuildJobs(ctx, pipelineInfo, jobs, namespace)
 }
 
-func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineInfo) []batchv1.Job {
+func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineInfo) ([]batchv1.Job, error) {
 	var secrets []string
 	if pipelineInfo.RadixApplication.Spec.Build != nil {
 		secrets = pipelineInfo.RadixApplication.Spec.Build.Secrets
@@ -101,7 +105,7 @@ func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineIn
 
 	var buildJobs []batchv1.Job
 	for _, componentImage := range imagesToBuild {
-		job := step.jobsBuilder.BuildJob(
+		job, err := step.jobsBuilder.BuildJob(
 			componentImage,
 			secrets,
 			pipelineInfo.GitCommitHash,
@@ -109,9 +113,13 @@ func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineIn
 			pipelineInfo.IsUsingBuildCache(),
 			pipelineInfo.IsRefreshingBuildCache(),
 		)
+
+		if err != nil {
+			return nil, fmt.Errorf("failed to create build job for %s: %w", componentImage.ComponentName, err)
+		}
 		buildJobs = append(buildJobs, job)
 	}
-	return buildJobs
+	return buildJobs, nil
 }
 
 func (step *BuildStepImplementation) applyBuildJobs(ctx context.Context, pipelineInfo *model.PipelineInfo, jobs []batchv1.Job, namespace string) error {

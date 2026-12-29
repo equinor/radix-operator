@@ -2,6 +2,7 @@ package deployment_test
 
 import (
 	"context"
+	"fmt"
 	"strconv"
 	"testing"
 
@@ -222,7 +223,7 @@ func TestScalerTriggers(t *testing.T) {
 					"messageCount":           "5",
 					"activationMessageCount": "10",
 				},
-				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: utils.GetTriggerAuthenticationName(componentName, "azure-service-bus"), Kind: "TriggerAuthentication"},
+				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: fmt.Sprintf("%s-%s", componentName, "azure-service-bus"), Kind: "TriggerAuthentication"},
 			},
 			expecedAuth: &v1alpha1.TriggerAuthenticationSpec{
 				PodIdentity: &v1alpha1.AuthPodIdentity{
@@ -261,7 +262,7 @@ func TestScalerTriggers(t *testing.T) {
 					"messageCount":           "5",
 					"activationMessageCount": "10",
 				},
-				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: utils.GetTriggerAuthenticationName(componentName, "azure-service-bus"), Kind: "TriggerAuthentication"},
+				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: fmt.Sprintf("%s-%s", componentName, "azure-service-bus"), Kind: "TriggerAuthentication"},
 			},
 			expecedAuth: &v1alpha1.TriggerAuthenticationSpec{
 				PodIdentity: &v1alpha1.AuthPodIdentity{
@@ -295,7 +296,7 @@ func TestScalerTriggers(t *testing.T) {
 					"unprocessedEventThreshold":           "100",
 					"activationUnprocessedEventThreshold": "2",
 				},
-				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: utils.GetTriggerAuthenticationName(componentName, "azure-event-hub"), Kind: "TriggerAuthentication"},
+				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: fmt.Sprintf("%s-%s", componentName, "azure-event-hub"), Kind: "TriggerAuthentication"},
 			},
 			expecedAuth: &v1alpha1.TriggerAuthenticationSpec{
 				PodIdentity: &v1alpha1.AuthPodIdentity{
@@ -329,7 +330,7 @@ func TestScalerTriggers(t *testing.T) {
 					"unprocessedEventThreshold":           "100",
 					"activationUnprocessedEventThreshold": "2",
 				},
-				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: utils.GetTriggerAuthenticationName(componentName, "azure-event-hub"), Kind: "TriggerAuthentication"},
+				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: fmt.Sprintf("%s-%s", componentName, "azure-event-hub"), Kind: "TriggerAuthentication"},
 			},
 			expecedAuth: &v1alpha1.TriggerAuthenticationSpec{
 				PodIdentity: &v1alpha1.AuthPodIdentity{
@@ -356,7 +357,7 @@ func TestScalerTriggers(t *testing.T) {
 					"blobContainer":      "some-container",
 					"checkpointStrategy": "blobMetadata",
 				},
-				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: utils.GetTriggerAuthenticationName(componentName, "azure-event-hub"), Kind: "TriggerAuthentication"},
+				AuthenticationRef: &v1alpha1.AuthenticationRef{Name: fmt.Sprintf("%s-%s", componentName, "azure-event-hub"), Kind: "TriggerAuthentication"},
 			},
 			expecedAuth: &v1alpha1.TriggerAuthenticationSpec{
 				PodIdentity: &v1alpha1.AuthPodIdentity{

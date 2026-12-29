@@ -83,17 +83,17 @@ func (f *fakeDynamicCache) GetInformer(_ context.Context, obj client.Object, _ .
 	}
 
 	lw := &toolscache.ListWatch{
-		ListFunc: func(_ metav1.ListOptions) (runtime.Object, error) {
+		ListWithContextFunc: func(ctx context.Context, _ metav1.ListOptions) (runtime.Object, error) {
 			list, err := newList()
 			if err != nil {
 				return nil, err
 			}
-			if err := f.client.List(context.Background(), list); err != nil {
+			if err := f.client.List(ctx, list); err != nil {
 				return nil, err
 			}
 			return list, nil
 		},
-		WatchFunc: func(opts metav1.ListOptions) (watch.Interface, error) {
+		WatchFuncWithContext: func(ctx context.Context, opts metav1.ListOptions) (watch.Interface, error) {
 			if opts.SendInitialEvents != nil && *opts.SendInitialEvents {
 				return nil, apierrors.NewMethodNotSupported(schema.GroupResource{Group: gvk.Group, Resource: gvk.Kind}, "watchList")
 			}
@@ -101,7 +101,7 @@ func (f *fakeDynamicCache) GetInformer(_ context.Context, obj client.Object, _ .
 			if err != nil {
 				return nil, err
 			}
-			return f.client.Watch(context.Background(), list)
+			return f.client.Watch(ctx, list)
 		},
 	}
 

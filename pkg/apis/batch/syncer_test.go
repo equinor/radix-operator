@@ -404,14 +404,14 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 	expectedContainerSecurityContext := securitycontext.Container(securitycontext.WithContainerSeccompProfileType(corev1.SeccompProfileTypeRuntimeDefault))
 	expectedAffinity := &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{
 		{Key: kube.RadixJobNodeLabel, Operator: corev1.NodeSelectorOpExists},
-		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorOS}},
-		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{defaults.DefaultNodeSelectorArchitecture}},
+		{Key: corev1.LabelOSStable, Operator: corev1.NodeSelectorOpIn, Values: []string{"linux"}},
+		{Key: corev1.LabelArchStable, Operator: corev1.NodeSelectorOpIn, Values: []string{"amd64"}},
 	}}}}}}
 	expectedTolerations := []corev1.Toleration{{Key: kube.NodeTaintJobsKey, Operator: corev1.TolerationOpExists, Effect: corev1.TaintEffectNoSchedule}}
 
 	cfg := config.Config{
 		Runtime: config.RuntimeConfig{
-			DefaultArchitecture: defaults.DefaultNodeSelectorArchitecture,
+			DefaultArchitecture: "amd64",
 			JobTemplate: config.RuntimeBaseOverlayPodConfig{
 				Base: corev1.PodTemplateSpec{
 					Spec: corev1.PodSpec{
@@ -429,7 +429,7 @@ func (s *syncerTestSuite) Test_BatchStaticConfiguration() {
 				},
 			},
 			Architectures: map[string]config.ArchitectureSpec{
-				defaults.DefaultNodeSelectorArchitecture: {
+				"amd64": {
 					JobTemplate: corev1.PodTemplateSpec{
 						Spec: corev1.PodSpec{
 							Affinity:    expectedAffinity,
@@ -1317,7 +1317,7 @@ func (s *syncerTestSuite) Test_JobImage() {
 
 func (s *syncerTestSuite) Test_Batch_AffinityFromRuntime() {
 	const batchName, componentName, namespace, rdName, imageName, jobName = "any-batch", "compute", "any-ns", "any-rd", "any-image", "job1"
-	const defaultArch, customArch, nodeType1, nodeType2 = defaults.DefaultNodeSelectorArchitecture, "customarch", "gpu-1", "gpu-2"
+	const defaultArch, customArch, nodeType1, nodeType2 = "amd64", "customarch", "gpu-1", "gpu-2"
 
 	nodeAffinity := func(key, value string) *corev1.Affinity {
 		return &corev1.Affinity{NodeAffinity: &corev1.NodeAffinity{RequiredDuringSchedulingIgnoredDuringExecution: &corev1.NodeSelector{NodeSelectorTerms: []corev1.NodeSelectorTerm{{MatchExpressions: []corev1.NodeSelectorRequirement{

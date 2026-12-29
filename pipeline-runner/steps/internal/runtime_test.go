@@ -65,7 +65,7 @@ func Test_GetRuntimeForEnvironment(t *testing.T) {
 		},
 		"preserves existing NodeType": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureAmd64,
+				Architecture: "amd64",
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
 				NodeType: new("gpu-nodes"),
@@ -79,57 +79,57 @@ func Test_GetRuntimeForEnvironment(t *testing.T) {
 		"preserves existing Architecture if NodeType not set": {
 			runtime: &v1.Runtime{},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			}}},
 			getEnv: "dev",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
 		"preserves job Architecture if NodeType not set": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureAmd64,
+				Architecture: "amd64",
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			}}},
 			getEnv: "dev",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
 		"preserves job Architecture when there is no default runtime": {
 			runtime: &v1.Runtime{},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			}}},
 			getEnv: "dev",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
 		"sets job Architecture by default runtime": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 			env:    []v1.RadixEnvironmentConfig{},
 			getEnv: "dev",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
 		"no job Architecture if no default runtime and job runtime": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 			env: []v1.RadixEnvironmentConfig{},
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
 		"clears Architecture if both present after merge": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureAmd64,
+				Architecture: "amd64",
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
 				NodeType: new("edge-nodes"),
@@ -145,11 +145,11 @@ func Test_GetRuntimeForEnvironment(t *testing.T) {
 				NodeType: new("edge-nodes"),
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			}}},
 			getEnv: "dev",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
 		"removed nodeType when environmentConfig has empty Runtime": {
@@ -162,7 +162,7 @@ func Test_GetRuntimeForEnvironment(t *testing.T) {
 		},
 		"removed architecture when environmentConfig has empty Runtime": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 			env:      []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{}}},
 			getEnv:   "dev",

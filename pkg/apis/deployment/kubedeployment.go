@@ -221,7 +221,7 @@ func getDeployComponentReplicas(deployComponent v1.RadixCommonDeployComponent, p
 		return *prevReplicas
 	}
 
-	componentReplicas := defaults.DefaultReplicas
+	componentReplicas := int32(1)
 	if replicas := deployComponent.GetReplicas(); replicas != nil {
 		componentReplicas = int32(*replicas)
 	}

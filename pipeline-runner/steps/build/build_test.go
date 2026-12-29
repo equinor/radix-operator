@@ -1,6 +1,7 @@
 package build_test
 
 import (
+	"errors"
 	"fmt"
 	"testing"
 
@@ -209,10 +210,10 @@ func (s *buildTestSuite) Test_JobsBuilderCalledAndJobsCreated() {
 		{Name: "job3", Namespace: utils.GetAppNamespace(appName)},
 		{Name: "job4", Namespace: utils.GetAppNamespace(appName)},
 	}
-	jobsBuilder.EXPECT().BuildJob(env1Components[0], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[0]).Times(1)
-	jobsBuilder.EXPECT().BuildJob(env1Components[1], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[1]).Times(1)
-	jobsBuilder.EXPECT().BuildJob(env2Components[1], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[2]).Times(1)
-	jobsBuilder.EXPECT().BuildJob(env2Components[0], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[3]).Times(1)
+	jobsBuilder.EXPECT().BuildJob(env1Components[0], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[0], nil).Times(1)
+	jobsBuilder.EXPECT().BuildJob(env1Components[1], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[1], nil).Times(1)
+	jobsBuilder.EXPECT().BuildJob(env2Components[1], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[2], nil).Times(1)
+	jobsBuilder.EXPECT().BuildJob(env2Components[0], gomock.InAnyOrder(buildSecrets), pipelineInfo.GitCommitHash, pipelineInfo.GitTags, gomock.Any(), gomock.Any()).Return(jobsToReturn[3], nil).Times(1)
 
 	err := cli.Run(s.T().Context(), pipelineInfo)
 	s.NoError(err)
@@ -224,4 +225,36 @@ func (s *buildTestSuite) Test_JobsBuilderCalledAndJobsCreated() {
 	})
 	actualJobs, _ := s.kubeClient.BatchV1().Jobs(utils.GetAppNamespace(appName)).List(s.T().Context(), metav1.ListOptions{})
 	s.ElementsMatch(expectedJobs, actualJobs.Items)
+}
+
+func (s *buildTestSuite) Test_JobsBuilderReturnsError() {
+	const (
+		appName = "anyapp"
+		jobName = "anyjob"
+	)
+	component := pipeline.BuildComponentImage{ComponentName: "anycomp"}
+	rr := utils.ARadixRegistration().WithName(appName).BuildRR()
+	ra := utils.ARadixApplication().WithBuildSecrets().BuildRA()
+	rj := utils.ARadixBuildDeployJob().WithJobName(jobName).WithAppName(appName).BuildRJ()
+	_, _ = s.radixClient.RadixV1().RadixJobs(utils.GetAppNamespace(appName)).Create(s.T().Context(), rj, metav1.CreateOptions{})
+	jobWaiter := internalwait.NewMockJobCompletionWaiter(s.ctrl)
+	jobWaiter.EXPECT().Wait(gomock.Any()).Times(0)
+	jobsBuilder := buildjobmock.NewMockJobsBuilder(s.ctrl)
+	cli := build.NewBuildStep(jobWaiter, jobsBuilder)
+	cli.Init(s.T().Context(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+
+	pipelineInfo := &model.PipelineInfo{
+		PipelineArguments:    model.PipelineArguments{JobName: jobName},
+		TargetEnvironments:   []model.TargetEnvironment{{Environment: "anyenv"}},
+		BuildComponentImages: pipeline.EnvironmentBuildComponentImages{"anyenv": {component}},
+		RadixApplication:     ra,
+	}
+
+	buildJobErr := errors.New("any build job error")
+	jobsBuilder.EXPECT().BuildJob(component, gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any(), gomock.Any()).Return(batchv1.Job{}, buildJobErr).Times(1)
+
+	err := cli.Run(s.T().Context(), pipelineInfo)
+	s.ErrorIs(err, buildJobErr)
+	actualJobs, _ := s.kubeClient.BatchV1().Jobs(utils.GetAppNamespace(appName)).List(s.T().Context(), metav1.ListOptions{})
+	s.Empty(actualJobs.Items)
 }

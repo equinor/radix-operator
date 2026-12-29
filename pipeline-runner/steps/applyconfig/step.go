@@ -11,11 +11,11 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/radixconfig"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/runtime"
 	operatorutils "github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/hash"
 	"github.com/equinor/radix-operator/pkg/apis/utils/pointers"
@@ -135,7 +135,7 @@ func (step *ApplyConfigStepImplementation) setBuildAndDeployImages(ctx context.C
 	setPipelineDeployEnvironmentComponentImages(pipelineInfo, componentImageSourceMap)
 
 	if pipelineInfo.IsPipelineType(radixv1.BuildDeploy) {
-		printEnvironmentComponentImageSources(ctx, componentImageSourceMap)
+		printEnvironmentComponentImageSources(ctx, componentImageSourceMap, pipelineInfo.Cfg.Runtime)
 	}
 
 	return nil
@@ -227,7 +227,7 @@ func getComponentMap(pipelineInfo *model.PipelineInfo) map[string]radixv1.RadixC
 	return componentsMap
 }
 
-func printEnvironmentComponentImageSources(ctx context.Context, imageSourceMap environmentComponentImageSourceMap) {
+func printEnvironmentComponentImageSources(ctx context.Context, imageSourceMap environmentComponentImageSourceMap, runtimeConfig config.RuntimeConfig) {
 	log.Ctx(ctx).Info().Msg("Component image source in environments:")
 	for envName, componentImageSources := range imageSourceMap {
 		log.Ctx(ctx).Info().Msgf("  %s:", envName)
@@ -236,7 +236,7 @@ func printEnvironmentComponentImageSources(ctx context.Context, imageSourceMap e
 			continue
 		}
 		for _, componentSource := range componentImageSources {
-			nodeArch := runtime.GetArchitectureFromRuntimeOrDefault(componentSource.Runtime)
+			nodeArch := runtimeConfig.ResolveArchitecture(componentSource.Runtime)
 			attrs := fmt.Sprintf("arch: %s", nodeArch)
 			if nodeType := componentSource.Runtime.GetNodeType(); nodeType != nil {
 				attrs = fmt.Sprintf("%s, Node type: %s", attrs, *nodeType)
@@ -349,7 +349,7 @@ func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, component
 			imagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, imageTag)
 			clusterTypeImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterType, imageTag))
 			clusterNameImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterName, imageTag))
-			buildContext := getBuildContext(pipelineInfo.GetGitWorkspace(), imageSource.Source)
+			buildContext := getBuildContext(imageSource.Source)
 			dockerfile, err := getDockerfileRelativeToSourceContext(imageSource.Source)
 			if err != nil {
 				return fmt.Errorf("failed to build relative dockerfile for component %s in environment %s: %w", componentName, envName, err)
@@ -472,9 +472,12 @@ func mustBuildComponentForEnvironment(ctx context.Context, targetEnvironment mod
 	}, nil
 }
 
-func getBuildContext(workspace string, source radixv1.ComponentSource) string {
+func getBuildContext(source radixv1.ComponentSource) string {
 	sourceRoot := filepath.Join("/", source.Folder)
-	return fmt.Sprintf("%s/", filepath.Join(workspace, sourceRoot))
+	if sourceRoot == "/" {
+		return sourceRoot
+	}
+	return fmt.Sprintf("%s/", sourceRoot)
 }
 
 func getDockerfileRelativeToSourceContext(source radixv1.ComponentSource) (string, error) {

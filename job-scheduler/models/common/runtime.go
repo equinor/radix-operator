@@ -29,7 +29,7 @@ func (runtime *Runtime) MapToRadixRuntime() *radixv1.Runtime {
 		return nil
 	}
 	return &radixv1.Runtime{
-		Architecture: radixv1.RuntimeArchitecture(runtime.Architecture),
+		Architecture: runtime.Architecture,
 		NodeType:     runtime.NodeType,
 	}
 }

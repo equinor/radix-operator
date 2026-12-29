@@ -6,9 +6,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	runtimeUtils "github.com/equinor/radix-operator/pkg/apis/runtime"
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	corev1 "k8s.io/api/core/v1"
@@ -615,13 +613,12 @@ func GetReplicaSummary(pod corev1.Pod, lastEventWarning string) ReplicaSummary {
 
 // NewRuntime creates an API runtime model by the Radix runtime
 func NewRuntime(radixRuntime *radixv1.Runtime) *Runtime {
-	runtimeModel := &Runtime{
-		Architecture: string(defaults.DefaultNodeSelectorArchitecture),
-	}
+	// TODO: Find a way to resolve architecture from RuntimeConfig
+	runtimeModel := &Runtime{}
 	if radixRuntime == nil {
 		return runtimeModel
 	}
-	runtimeModel.Architecture = runtimeUtils.GetArchitectureFromRuntimeOrDefault(radixRuntime)
+	runtimeModel.Architecture = radixRuntime.Architecture
 	if nodeType := radixRuntime.GetNodeType(); nodeType != nil && len(*nodeType) > 0 {
 		runtimeModel.NodeType = *nodeType
 	}

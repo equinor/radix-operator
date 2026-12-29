@@ -8,7 +8,6 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	kedav1 "github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	"github.com/rs/zerolog/log"
@@ -243,7 +242,7 @@ func getAzureServiceBus(componentName string, trigger radixv1.RadixHorizontalSca
 
 	if auth := trigger.AzureServiceBus.Authentication.Identity.Azure; auth.ClientId != "" {
 		scaleTriggers.AuthenticationRef = &kedav1.AuthenticationRef{
-			Name: utils.GetTriggerAuthenticationName(componentName, trigger.Name),
+			Name: getTriggerAuthenticationName(componentName, trigger.Name),
 			Kind: "TriggerAuthentication",
 		}
 	} else {
@@ -284,7 +283,7 @@ func getAzureEventHub(componentName string, trigger radixv1.RadixHorizontalScali
 
 	if auth := trigger.AzureEventHub.Authentication; auth != nil && (*auth).Identity.Azure.ClientId != "" {
 		scaleTriggers.AuthenticationRef = &kedav1.AuthenticationRef{
-			Name: utils.GetTriggerAuthenticationName(componentName, trigger.Name),
+			Name: getTriggerAuthenticationName(componentName, trigger.Name),
 			Kind: "TriggerAuthentication",
 		}
 		if trigger.AzureEventHub.EventHubNamespace != "" {
@@ -367,7 +366,7 @@ func (deploy *Deployment) getTriggerAuths(componentName string, config *radixv1.
 
 func (deploy *Deployment) getTriggerAuthentication(componentName, triggerName string, authentication radixv1.RadixHorizontalScalingAuthentication) kedav1.TriggerAuthentication {
 	return kedav1.TriggerAuthentication{
-		Name: utils.GetTriggerAuthenticationName(componentName, triggerName),
+		Name: getTriggerAuthenticationName(componentName, triggerName),
 		Labels: map[string]string{
 			kube.RadixAppLabel:       deploy.radixDeployment.Spec.AppName, //nolint:staticcheck
 			kube.RadixComponentLabel: componentName,
@@ -419,4 +418,8 @@ func (deploy *Deployment) deleteTargetAuthenticationIfExists(ctx context.Context
 	}
 
 	return nil
+}
+
+func getTriggerAuthenticationName(componentName, triggerName string) string {
+	return fmt.Sprintf("%s-%s", componentName, triggerName)
 }
