@@ -11,36 +11,9 @@ import (
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/equality"
-	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 )
-
-// SecretExists Checks if secret already exists
-func (kubeutil *Kube) SecretExists(ctx context.Context, namespace, secretName string) bool {
-	_, err := kubeutil.kubeClient.CoreV1().Secrets(namespace).Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil && errors.IsNotFound(err) {
-		return false
-	}
-	if err != nil {
-		// TODO: the error should be returned to and handled by caller
-		log.Ctx(ctx).Error().Err(err).Msgf("Failed to get secret %s in namespace %s", secretName, namespace)
-		return false
-	}
-	return true
-}
-
-// ListSecretExistsForLabels Gets list of secrets for specific labels
-func (kubeutil *Kube) ListSecretExistsForLabels(ctx context.Context, namespace string, labelSelector string) ([]corev1.Secret, error) {
-	list, err := kubeutil.kubeClient.CoreV1().Secrets(namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelector})
-	if err != nil && errors.IsNotFound(err) {
-		return nil, nil
-	}
-	if err != nil {
-		return nil, err
-	}
-	return list.Items, nil
-}
 
 func (kubeutil *Kube) CreateSecret(ctx context.Context, namespace string, secret *corev1.Secret) (*corev1.Secret, error) {
 	created, err := kubeutil.kubeClient.CoreV1().Secrets(namespace).Create(ctx, secret, metav1.CreateOptions{})
@@ -86,11 +59,6 @@ func (kubeutil *Kube) GetSecret(ctx context.Context, namespace, name string) (*c
 	}
 
 	return secret, nil
-}
-
-// ListSecrets secrets in namespace
-func (kubeutil *Kube) ListSecrets(ctx context.Context, namespace string) ([]*corev1.Secret, error) {
-	return kubeutil.ListSecretsWithSelector(ctx, namespace, "")
 }
 
 // ListSecretsWithSelector secrets in namespace

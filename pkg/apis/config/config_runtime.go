@@ -108,11 +108,38 @@ func (r RuntimeConfig) resolveTargetPipelineBuilderTemplate(runtime *radixv1.Run
 	return archTemplate.BuilderTemplate, nil
 }
 
+// ResolveComponentTemplate resolves the complete PodTemplateSpec for a component by merging
+// ComponentTemplate.Base, ComponentTemplate.Overlay, and the target node type or architecture template.
+// Any container named WorkloadContainerName ("workload") is renamed to containerName.
+func (r RuntimeConfig) ResolveComponentTemplate(runtime *radixv1.Runtime, containerName string) (corev1.PodTemplateSpec, error) {
+	targetTemplate, err := r.resolveTargetTemplate(runtime, func(arch ArchitectureSpec) corev1.PodTemplateSpec {
+		return arch.ComponentTemplate
+	})
+	if err != nil {
+		return corev1.PodTemplateSpec{}, err
+	}
+
+	merged, err := kubemerge.MergePodTemplate(r.ComponentTemplate.Base, r.ComponentTemplate.Overlay, targetTemplate)
+	if err != nil {
+		return corev1.PodTemplateSpec{}, fmt.Errorf("failed to merge job pod template: %w", err)
+	}
+
+	for i := range merged.Spec.Containers {
+		if merged.Spec.Containers[i].Name == WorkloadContainerName {
+			merged.Spec.Containers[i].Name = containerName
+		}
+	}
+
+	return merged, nil
+}
+
 // ResolveJobTemplate resolves the complete PodTemplateSpec for a job by merging
 // JobTemplate.Base, JobTemplate.Overlay, and the target node type or architecture template.
 // Any container named WorkloadContainerName ("workload") is renamed to containerName.
 func (r RuntimeConfig) ResolveJobTemplate(runtime *radixv1.Runtime, containerName string) (corev1.PodTemplateSpec, error) {
-	targetTemplate, err := r.resolveTargetJobTemplate(runtime)
+	targetTemplate, err := r.resolveTargetTemplate(runtime, func(arch ArchitectureSpec) corev1.PodTemplateSpec {
+		return arch.JobTemplate
+	})
 	if err != nil {
 		return corev1.PodTemplateSpec{}, err
 	}
@@ -131,7 +158,7 @@ func (r RuntimeConfig) ResolveJobTemplate(runtime *radixv1.Runtime, containerNam
 	return merged, nil
 }
 
-func (r RuntimeConfig) resolveTargetJobTemplate(runtime *radixv1.Runtime) (corev1.PodTemplateSpec, error) {
+func (r RuntimeConfig) resolveTargetTemplate(runtime *radixv1.Runtime, archFunc func(arch ArchitectureSpec) corev1.PodTemplateSpec) (corev1.PodTemplateSpec, error) {
 	selectedArch := r.DefaultArchitecture
 	if runtime != nil {
 		if runtime.NodeType != nil && *runtime.NodeType != "" {
@@ -160,5 +187,5 @@ func (r RuntimeConfig) resolveTargetJobTemplate(runtime *radixv1.Runtime) (corev
 		return corev1.PodTemplateSpec{}, fmt.Errorf("architecture %s not found in runtime architectures", selectedArch)
 	}
 
-	return archTemplate.JobTemplate, nil
+	return archFunc(archTemplate), nil
 }

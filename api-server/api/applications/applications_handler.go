@@ -185,7 +185,7 @@ func (ah *ApplicationHandler) ChangeRegistrationDetails(ctx context.Context, app
 	updatedRegistration.Spec.ConfigBranch = radixRegistration.Spec.ConfigBranch
 	updatedRegistration.Spec.RadixConfigFullName = radixRegistration.Spec.RadixConfigFullName
 
-	warnings, err := ah.ValidateRadixRegistration(ctx, radixRegistration, true)
+	warnings, err := ah.ValidateRadixRegistration(ctx, updatedRegistration, true)
 	if err != nil {
 		return nil, err
 	}

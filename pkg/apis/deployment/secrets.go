@@ -10,11 +10,12 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/equinor/radix-operator/pkg/apis/volumemount"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
-	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 func (deploy *Deployment) syncSecrets(ctx context.Context) error {
@@ -47,13 +48,13 @@ func (deploy *Deployment) syncComponentSecrets(ctx context.Context, component ra
 		secretsToManage = append(secretsToManage, secretName)
 	}
 
-	volumeMountSecretsToManage, err := volumemount.CreateOrUpdateVolumeMountSecrets(ctx, deploy.kubeutil, deploy.registration.Name, namespace, component)
+	volumeMountSecretsToManage, err := volumemount.CreateOrUpdateVolumeMountSecrets(ctx, deploy.dynamicClient, deploy.registration.Name, namespace, component)
 	if err != nil {
 		return err
 	}
 	secretsToManage = append(secretsToManage, volumeMountSecretsToManage...)
 
-	err = volumemount.GarbageCollectVolumeMountsSecretsNoLongerInSpecForComponent(ctx, deploy.kubeutil, namespace, component, secretsToManage)
+	err = volumemount.GarbageCollectVolumeMountsSecretsNoLongerInSpecForComponent(ctx, deploy.dynamicClient, namespace, component, secretsToManage)
 	if err != nil {
 		return err
 	}
@@ -79,19 +80,19 @@ func (deploy *Deployment) syncComponentSecrets(ctx context.Context, component ra
 }
 
 func (deploy *Deployment) garbageCollectSecretsNoLongerInSpec(ctx context.Context) error {
-	secrets, err := deploy.kubeutil.ListSecrets(ctx, deploy.radixDeployment.GetNamespace())
-	if err != nil {
+	secrets := &corev1.SecretList{}
+	if err := deploy.dynamicClient.List(ctx, secrets, client.InNamespace(deploy.radixDeployment.GetNamespace())); err != nil {
 		return err
 	}
 
-	for _, existingSecret := range secrets {
-		componentName, ok := RadixComponentNameFromComponentLabel(existingSecret)
+	for _, existingSecret := range secrets.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&existingSecret)
 		if !ok {
 			continue
 		}
 
-		if deploy.isEligibleForGarbageCollectSecretsForComponent(existingSecret, componentName) {
-			if err := deploy.kubeutil.DeleteSecret(ctx, deploy.radixDeployment.GetNamespace(), existingSecret.Name); err != nil && !kubeerrors.IsNotFound(err) {
+		if deploy.isEligibleForGarbageCollectSecretsForComponent(&existingSecret, componentName) {
+			if err := deploy.dynamicClient.Delete(ctx, &existingSecret); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}
@@ -110,24 +111,27 @@ func (deploy *Deployment) isEligibleForGarbageCollectSecretsForComponent(existin
 }
 
 func (deploy *Deployment) garbageCollectSecretsNoLongerInSpecForComponent(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	secrets, err := deploy.listSecretsForComponent(ctx, component)
-	if err != nil {
+	secrets := &corev1.SecretList{}
+	if err := deploy.dynamicClient.List(ctx, secrets,
+		client.InNamespace(deploy.radixDeployment.GetNamespace()),
+		client.MatchingLabels(radixlabels.ForComponentName(component.GetName())),
+	); err != nil {
 		return err
 	}
 
-	for _, secret := range secrets {
+	for _, secret := range secrets.Items {
 		// External alias not handled here
 		if secret.ObjectMeta.Labels[kube.RadixExternalAliasLabel] == "true" {
 			continue
 		}
 
 		// Secrets for jobs not handled here
-		if _, ok := NewRadixJobTypeFromObjectLabels(secret); ok {
+		if _, ok := NewRadixJobTypeFromObjectLabels(&secret); ok {
 			continue
 		}
 
 		log.Ctx(ctx).Debug().Msgf("Delete secret %s no longer in spec for component %s", secret.Name, component.GetName())
-		if err = deploy.kubeutil.DeleteSecret(ctx, deploy.radixDeployment.GetNamespace(), secret.Name); err != nil && !kubeerrors.IsNotFound(err) {
+		if err := deploy.dynamicClient.Delete(ctx, &secret); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -135,60 +139,35 @@ func (deploy *Deployment) garbageCollectSecretsNoLongerInSpecForComponent(ctx co
 	return nil
 }
 
-func (deploy *Deployment) listSecretsForComponent(ctx context.Context, component radixv1.RadixCommonDeployComponent) ([]*corev1.Secret, error) {
-	return listSecrets(ctx, deploy.kubeutil, deploy.radixDeployment.GetNamespace(), getLabelSelectorForComponent(component))
-}
-
-func listSecrets(ctx context.Context, kubeUtil *kube.Kube, namespace, labelSelector string) ([]*corev1.Secret, error) {
-	secrets, err := kubeUtil.ListSecretsWithSelector(ctx, namespace, labelSelector)
-
-	if err != nil {
-		return nil, err
-	}
-
-	return secrets, err
-}
-
 func (deploy *Deployment) createOrUpdateComponentRuntimeSecret(ctx context.Context, component radixv1.RadixCommonDeployComponent, secretName string) error {
-	ns := deploy.radixDeployment.Namespace
-	var currentSecret, desiredSecret *corev1.Secret
-	currentSecret, err := deploy.kubeclient.CoreV1().Secrets(ns).Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil {
-		if !kubeerrors.IsNotFound(err) {
-			return fmt.Errorf("failed to get current secret: %w", err)
-		}
-		desiredSecret = &corev1.Secret{
-			Type:      corev1.SecretTypeOpaque,
-			Name:      secretName,
-			Namespace: ns,
-		}
-		currentSecret = nil
-	} else {
-		desiredSecret = currentSecret.DeepCopy()
+	secret := &corev1.Secret{
+		Name:      secretName,
+		Namespace: deploy.radixDeployment.Namespace,
 	}
 
-	desiredSecret.Labels = map[string]string{
-		kube.RadixAppLabel:           deploy.registration.Name,
-		kube.RadixComponentLabel:     component.GetName(),
-		kube.RadixExternalAliasLabel: "false",
-	}
-
-	// Remove orphaned secret keys
-	for secretKey := range desiredSecret.Data {
-		if !slices.Contains(component.GetSecrets(), secretKey) {
-			delete(desiredSecret.Data, secretKey)
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, secret, func() error {
+		if secret.Type == "" {
+			secret.Type = corev1.SecretTypeOpaque
 		}
-	}
+		secret.Labels = radixlabels.Merge(secret.Labels, map[string]string{
+			kube.RadixAppLabel:           deploy.registration.Name,
+			kube.RadixComponentLabel:     component.GetName(),
+			kube.RadixExternalAliasLabel: "false",
+		})
 
-	if currentSecret == nil {
-		if _, err := deploy.kubeutil.CreateSecret(ctx, ns, desiredSecret); err != nil {
-			return fmt.Errorf("failed to create secret: %w", err)
+		// Remove orphaned secret keys
+		for secretKey := range secret.Data {
+			if !slices.Contains(component.GetSecrets(), secretKey) {
+				delete(secret.Data, secretKey)
+			}
 		}
 		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create or update secret: %w", err)
 	}
-
-	if _, err := deploy.kubeutil.UpdateSecret(ctx, currentSecret, desiredSecret); err != nil {
-		return fmt.Errorf("failed to update secret: %w", err)
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", secret.Namespace).Str("secret", secret.Name).Str("op", string(op)).Msg("reconcile component Secret")
 	}
 
 	return nil

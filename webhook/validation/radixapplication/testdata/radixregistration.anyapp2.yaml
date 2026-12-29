@@ -3,6 +3,7 @@ kind: RadixRegistration
 metadata:
   name: anyapp2
 spec:
+  appID: 01JZATE0C4S08NN83882S41ZTH
   cloneURL: "git@github.com:equinor/anyapp2.git"
   sharedSecret: "NotSoSecret"
   adGroups:

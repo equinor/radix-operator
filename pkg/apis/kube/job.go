@@ -54,22 +54,3 @@ func (kubeutil *Kube) ListJobs(ctx context.Context, namespace string) ([]*batchv
 		return jobs, nil
 	}
 }
-
-// ListJobsWithSelector List jobs with selector
-func (kubeutil *Kube) ListJobsWithSelector(ctx context.Context, namespace, labelSelectorString string) ([]*batchv1.Job, error) {
-	if kubeutil.JobLister != nil {
-		selector, err := labels.Parse(labelSelectorString)
-		if err != nil {
-			return nil, err
-		}
-		return kubeutil.JobLister.Jobs(namespace).List(selector)
-	}
-
-	list, err := kubeutil.kubeClient.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{LabelSelector: labelSelectorString})
-	if err != nil {
-		return nil, err
-	}
-
-	return slice.PointersOf(list.Items), nil
-
-}

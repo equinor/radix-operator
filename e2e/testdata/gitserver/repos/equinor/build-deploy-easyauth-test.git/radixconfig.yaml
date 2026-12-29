@@ -16,8 +16,6 @@ spec:
   components:
     - name: web
       image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
-      runtime:
-        architecture: "{{ARCH}}"
       ports:
         - name: http
           port: 8080

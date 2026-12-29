@@ -1,0 +1,48 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixApplication
+metadata:
+  name: runtime-architecture-test
+spec:
+  environments:
+    - name: dev
+  components:
+    - name: comp-default
+      image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-explicit-host
+      image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+      runtime:
+        architecture: "{{ARCH}}"
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-amd64
+      image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+      replicas: 0
+      runtime:
+        architecture: amd64
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-arm64
+      image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+      replicas: 0
+      runtime:
+        architecture: arm64
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-env-override
+      image: docker.io/nginxinc/nginx-unprivileged:1.27-alpine
+      replicas: 0
+      runtime:
+        architecture: amd64
+      ports:
+        - name: http
+          port: 8080
+      environmentConfig:
+        - environment: dev
+          runtime:
+            architecture: arm64

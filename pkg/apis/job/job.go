@@ -15,7 +15,6 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/metrics"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/configcodec"
 	"github.com/equinor/radix-operator/pkg/apis/utils/random"
 	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
@@ -36,8 +35,8 @@ type Job struct {
 	radixclient   radixclient.Interface
 	dynamicClient client.Client
 	kubeutil      *kube.Kube
-	radixJob      *v1.RadixJob
-	registration  *v1.RadixRegistration
+	radixJob      *radixv1.RadixJob
+	registration  *radixv1.RadixRegistration
 	cfg           config.Config
 }
 
@@ -47,7 +46,7 @@ const (
 )
 
 // NewJob Constructor
-func NewJob(kubeClient kubernetes.Interface, kubeUtil *kube.Kube, radixClient radixclient.Interface, dynamicClient client.Client, registration *v1.RadixRegistration, radixJob *v1.RadixJob, cfg config.Config) *Job {
+func NewJob(kubeClient kubernetes.Interface, kubeUtil *kube.Kube, radixClient radixclient.Interface, dynamicClient client.Client, registration *radixv1.RadixRegistration, radixJob *radixv1.RadixJob, cfg config.Config) *Job {
 	return &Job{
 		kubeclient:    kubeClient,
 		radixclient:   radixClient,
@@ -64,7 +63,7 @@ func NewJob(kubeClient kubernetes.Interface, kubeUtil *kube.Kube, radixClient ra
 func (job *Job) OnSync(ctx context.Context) error {
 	ctx = log.Ctx(ctx).
 		With().
-		Str("resource_kind", v1.KindRadixJob).
+		Str("resource_kind", radixv1.KindRadixJob).
 		Str("resource_namespace", job.radixJob.GetNamespace()).
 		Str("resource_name", job.radixJob.GetName()).
 		Logger().WithContext(ctx)
@@ -115,7 +114,7 @@ func (job *Job) OnSync(ctx context.Context) error {
 
 // handleStop stops the job if the Stop flag is set and activates the next queued job.
 // Returns true if the job was stopped, indicating that reconciliation should stop.
-func (job *Job) handleStop(ctx context.Context, ra *v1.RadixApplication) (bool, error) {
+func (job *Job) handleStop(ctx context.Context, ra *radixv1.RadixApplication) (bool, error) {
 	if !job.radixJob.Spec.Stop {
 		return false, nil
 	}
@@ -182,7 +181,7 @@ func (job *Job) getPipelineConfigMapName() string {
 
 // handleJobQueueing checks if another job is running on the same branch or environment and queues this job if necessary.
 // Returns true if the job was queued, indicating that reconciliation should stop.
-func (job *Job) handleJobQueueing(ctx context.Context, ra *v1.RadixApplication) (bool, error) {
+func (job *Job) handleJobQueueing(ctx context.Context, ra *radixv1.RadixApplication) (bool, error) {
 	if !job.radixJob.Status.Condition.IsQueuedOrEmpty() {
 		return false, nil
 	}
@@ -205,7 +204,7 @@ func (job *Job) handleJobQueueing(ctx context.Context, ra *v1.RadixApplication) 
 
 // shouldBeQueuedBehindOlderJobs returns true if an older job, which is queued or not yet reconciled,
 // targets any of the same environments as the current job. Such a job must run first, so the current job is queued.
-func shouldBeQueuedBehindOlderJobs(ra *v1.RadixApplication, current *v1.RadixJob, existingRadixJobs []v1.RadixJob) bool {
+func shouldBeQueuedBehindOlderJobs(ra *radixv1.RadixApplication, current *radixv1.RadixJob, existingRadixJobs []radixv1.RadixJob) bool {
 	currentTargetEnvironments := getTargetEnvironments(current, ra)
 	for _, existing := range existingRadixJobs {
 		if existing.GetName() == current.GetName() {
@@ -225,7 +224,7 @@ func shouldBeQueuedBehindOlderJobs(ra *v1.RadixApplication, current *v1.RadixJob
 }
 
 // isOtherJobRunningOnBranchOrEnvironment returns true if another job is running on the same branch or environment as the current job.
-func isOtherJobRunningOnBranchOrEnvironment(ra *v1.RadixApplication, job *v1.RadixJob, existingRadixJobs []v1.RadixJob) bool {
+func isOtherJobRunningOnBranchOrEnvironment(ra *radixv1.RadixApplication, job *radixv1.RadixJob, existingRadixJobs []radixv1.RadixJob) bool {
 	currentJobTargetEnvironments := getTargetEnvironments(job, ra)
 	for _, existingRadixJob := range existingRadixJobs {
 		if existingRadixJob.GetName() == job.GetName() {
@@ -243,8 +242,8 @@ func isOtherJobRunningOnBranchOrEnvironment(ra *v1.RadixApplication, job *v1.Rad
 		// Note: ApplyConfig jobs also have no target environments, but they carry no git ref and are not
 		// build jobs, so they intentionally do not conflict here.
 		if len(currentJobTargetEnvironments) == 0 {
-			currentIsBuildJob := job.Spec.PipeLineType == v1.Build || job.Spec.PipeLineType == v1.BuildDeploy
-			existingIsBuildJob := existingRadixJob.Spec.PipeLineType == v1.Build || existingRadixJob.Spec.PipeLineType == v1.BuildDeploy
+			currentIsBuildJob := job.Spec.PipeLineType == radixv1.Build || job.Spec.PipeLineType == radixv1.BuildDeploy
+			existingIsBuildJob := existingRadixJob.Spec.PipeLineType == radixv1.Build || existingRadixJob.Spec.PipeLineType == radixv1.BuildDeploy
 
 			gitRefsMatches := job.Spec.Build.GetGitRefOrDefault() == existingRadixJob.Spec.Build.GetGitRefOrDefault() &&
 				job.Spec.Build.GetGitRefTypeOrDefault() == existingRadixJob.Spec.Build.GetGitRefTypeOrDefault()
@@ -275,9 +274,9 @@ func hasConflictingTargetEnvironments(jobTargetEnvironments, otherJobTargetEnvir
 // getTargetEnvironments (or getExclusiveEnvironments) resolves the set of environments a job targets. A job can target several environments,
 // for example a build-deploy job building a branch that is mapped to multiple environments.
 // or Apply-Config returns nil, since it targets all environments, and is not considered to conflict with other jobs.
-func getTargetEnvironments(rj *v1.RadixJob, ra *v1.RadixApplication) map[string]any {
+func getTargetEnvironments(rj *radixv1.RadixJob, ra *radixv1.RadixApplication) map[string]any {
 	switch rj.Spec.PipeLineType {
-	case v1.Build, v1.BuildDeploy:
+	case radixv1.Build, radixv1.BuildDeploy:
 		environments, _, _ := applicationconfig.GetTargetEnvironments(rj.Spec.Build.GetGitRefOrDefault(), string(rj.Spec.Build.GitRefType), ra, rj.Spec.TriggeredFromWebhook)
 		return commonslice.Reduce(environments,
 			make(map[string]any), func(acc map[string]any, envName string) map[string]any {
@@ -286,11 +285,11 @@ func getTargetEnvironments(rj *v1.RadixJob, ra *v1.RadixApplication) map[string]
 				}
 				return acc
 			})
-	case v1.Deploy:
+	case radixv1.Deploy:
 		return map[string]any{rj.Spec.Deploy.ToEnvironment: nil}
-	case v1.Promote:
+	case radixv1.Promote:
 		return map[string]any{rj.Spec.Promote.ToEnvironment: nil}
-	case v1.ApplyConfig:
+	case radixv1.ApplyConfig:
 		return nil // ApplyConfig jobs do not target any specific environment and they are not considered to conflict with other jobs.
 	default:
 		return nil
@@ -298,14 +297,14 @@ func getTargetEnvironments(rj *v1.RadixJob, ra *v1.RadixApplication) map[string]
 }
 
 // sync the environments in the RadixJob with environments in the RA
-func (job *Job) syncTargetEnvironments(ctx context.Context, ra *v1.RadixApplication) error {
+func (job *Job) syncTargetEnvironments(ctx context.Context, ra *radixv1.RadixApplication) error {
 	// TargetEnv has already been set
 	if len(job.radixJob.Status.TargetEnvs) > 0 {
 		return nil
 	}
 
 	// Update RJ with accurate env data
-	return job.updateStatus(ctx, func(currStatus *v1.RadixJobStatus) {
+	return job.updateStatus(ctx, func(currStatus *radixv1.RadixJobStatus) {
 		currStatus.TargetEnvs = slices.Collect(maps.Keys(getTargetEnvironments(job.radixJob, ra)))
 	})
 }
@@ -315,8 +314,8 @@ func (job *Job) syncStatus(ctx context.Context, reconcileErr error) error {
 	if err != nil {
 		return err
 	}
-	var steps []v1.RadixJobStep
-	var condition v1.RadixJobCondition
+	var steps []radixv1.RadixJobStep
+	var condition radixv1.RadixJobCondition
 	pipelineJob, pipelineJobExists := commonslice.FindFirst(pipelineJobs, func(j batchv1.Job) bool { return j.GetName() == job.radixJob.Name })
 	if pipelineJobExists {
 		steps, err = job.getJobSteps(ctx, pipelineJobs)
@@ -331,7 +330,7 @@ func (job *Job) syncStatus(ctx context.Context, reconcileErr error) error {
 		return err
 	}
 
-	if err = job.updateStatus(ctx, func(currStatus *v1.RadixJobStatus) {
+	if err = job.updateStatus(ctx, func(currStatus *radixv1.RadixJobStatus) {
 		currStatus.Created = &job.radixJob.CreationTimestamp
 
 		if pipelineJobExists {
@@ -351,10 +350,10 @@ func (job *Job) syncStatus(ctx context.Context, reconcileErr error) error {
 		currStatus.Reconciled = metav1.Now()
 		currStatus.ObservedGeneration = job.radixJob.Generation
 		if reconcileErr != nil {
-			currStatus.ReconcileStatus = v1.RadixJobReconcileFailed
+			currStatus.ReconcileStatus = radixv1.RadixJobReconcileFailed
 			currStatus.Message = reconcileErr.Error()
 		} else {
-			currStatus.ReconcileStatus = v1.RadixJobReconcileSucceeded
+			currStatus.ReconcileStatus = radixv1.RadixJobReconcileSucceeded
 			currStatus.Message = ""
 		}
 	}); err != nil {
@@ -366,8 +365,8 @@ func (job *Job) syncStatus(ctx context.Context, reconcileErr error) error {
 
 func (job *Job) stopJob(ctx context.Context) error {
 	log.Ctx(ctx).Info().Msg("Stop job")
-	isRunning := job.radixJob.Status.Condition == v1.JobRunning
-	isWaiting := job.radixJob.Status.Condition == v1.JobWaiting
+	isRunning := job.radixJob.Status.Condition == radixv1.JobRunning
+	isWaiting := job.radixJob.Status.Condition == radixv1.JobWaiting
 
 	// The pipeline Kubernetes job is created once the RadixJob leaves the queued/empty state, i.e.
 	// while it is waiting or running. Delete it when stopping either state; otherwise stopping a
@@ -380,16 +379,16 @@ func (job *Job) stopJob(ctx context.Context) error {
 
 	stoppedSteps := job.getStoppedSteps(isRunning)
 
-	return job.updateStatus(ctx, func(currStatus *v1.RadixJobStatus) {
+	return job.updateStatus(ctx, func(currStatus *radixv1.RadixJobStatus) {
 		if stoppedSteps != nil {
 			currStatus.Steps = *stoppedSteps
 		}
 		currStatus.Created = &job.radixJob.CreationTimestamp
-		currStatus.Condition = v1.JobStopped
+		currStatus.Condition = radixv1.JobStopped
 		currStatus.Ended = &metav1.Time{Time: time.Now()}
 
 		currStatus.Reconciled = metav1.Now()
-		currStatus.ReconcileStatus = v1.RadixJobReconcileSucceeded
+		currStatus.ReconcileStatus = radixv1.RadixJobReconcileSucceeded
 		currStatus.ObservedGeneration = job.radixJob.Generation
 	})
 
@@ -411,15 +410,15 @@ func (job *Job) deletePipelineJobs(ctx context.Context) error {
 
 // getStoppedSteps returns the RadixJob steps with their non-terminal conditions set to stopped. It
 // returns nil when the job was not running, so the existing steps are left unchanged.
-func (job *Job) getStoppedSteps(isRunning bool) *[]v1.RadixJobStep {
+func (job *Job) getStoppedSteps(isRunning bool) *[]radixv1.RadixJobStep {
 	if !isRunning {
 		return nil
 	}
 
-	stoppedSteps := make([]v1.RadixJobStep, 0, len(job.radixJob.Status.Steps))
+	stoppedSteps := make([]radixv1.RadixJobStep, 0, len(job.radixJob.Status.Steps))
 	for _, step := range job.radixJob.Status.Steps {
-		if step.Condition != v1.JobSucceeded && step.Condition != v1.JobFailed {
-			step.Condition = v1.JobStopped
+		if step.Condition != radixv1.JobSucceeded && step.Condition != radixv1.JobFailed {
+			step.Condition = radixv1.JobStopped
 		}
 		stoppedSteps = append(stoppedSteps, step)
 	}
@@ -451,7 +450,7 @@ func (job *Job) deleteStepJobs(ctx context.Context) error {
 	return nil
 }
 
-func (job *Job) setNextJobToWaiting(ctx context.Context, ra *v1.RadixApplication) error {
+func (job *Job) setNextJobToWaiting(ctx context.Context, ra *radixv1.RadixApplication) error {
 	radixJobs, err := job.getAllRadixJobs(ctx)
 	if err != nil {
 		return err
@@ -459,13 +458,13 @@ func (job *Job) setNextJobToWaiting(ctx context.Context, ra *v1.RadixApplication
 
 	rjs := sortRadixJobsByCreatedAsc(radixJobs)
 	for _, thisJob := range rjs {
-		if thisJob.Status.Condition != v1.JobQueued {
+		if thisJob.Status.Condition != radixv1.JobQueued {
 			continue
 		}
 		if !isOtherJobRunningOnBranchOrEnvironment(ra, &thisJob, rjs) {
-			log.Ctx(ctx).Info().Msgf("Change condition for next job %s from %s to %s", thisJob.Name, thisJob.Status.Condition, v1.JobWaiting)
-			_, err := updateRadixJobStatus(ctx, job.radixclient, &thisJob, func(currStatus *v1.RadixJobStatus) {
-				currStatus.Condition = v1.JobWaiting
+			log.Ctx(ctx).Info().Msgf("Change condition for next job %s from %s to %s", thisJob.Name, thisJob.Status.Condition, radixv1.JobWaiting)
+			_, err := updateRadixJobStatus(ctx, job.radixclient, &thisJob, func(currStatus *radixv1.RadixJobStatus) {
+				currStatus.Condition = radixv1.JobWaiting
 			})
 			return err
 		}
@@ -474,7 +473,7 @@ func (job *Job) setNextJobToWaiting(ctx context.Context, ra *v1.RadixApplication
 	return nil
 }
 
-func (job *Job) getAllRadixJobs(ctx context.Context) ([]v1.RadixJob, error) {
+func (job *Job) getAllRadixJobs(ctx context.Context) ([]radixv1.RadixJob, error) {
 	jobList, err := job.radixclient.RadixV1().RadixJobs(job.radixJob.GetNamespace()).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err
@@ -484,11 +483,11 @@ func (job *Job) getAllRadixJobs(ctx context.Context) ([]v1.RadixJob, error) {
 
 func (job *Job) queueJob(ctx context.Context) error {
 	log.Ctx(ctx).Info().Msg("Queue job")
-	return job.updateStatus(ctx, func(currStatus *v1.RadixJobStatus) {
+	return job.updateStatus(ctx, func(currStatus *radixv1.RadixJobStatus) {
 		currStatus.Created = &job.radixJob.CreationTimestamp
-		currStatus.Condition = v1.JobQueued
+		currStatus.Condition = radixv1.JobQueued
 		currStatus.Reconciled = metav1.Now()
-		currStatus.ReconcileStatus = v1.RadixJobReconcileSucceeded
+		currStatus.ReconcileStatus = radixv1.RadixJobReconcileSucceeded
 		currStatus.ObservedGeneration = job.radixJob.Generation
 	})
 }
@@ -503,7 +502,7 @@ func (job *Job) getPipelineJobsPods(ctx context.Context) ([]corev1.Pod, error) {
 	return podList.Items, nil
 }
 
-func (job *Job) getJobSteps(ctx context.Context, pipelineJobs []batchv1.Job) ([]v1.RadixJobStep, error) {
+func (job *Job) getJobSteps(ctx context.Context, pipelineJobs []batchv1.Job) ([]radixv1.RadixJobStep, error) {
 	pipelineJobsPods, err := job.getPipelineJobsPods(ctx)
 	if err != nil {
 		return nil, err
@@ -514,7 +513,7 @@ func (job *Job) getJobSteps(ctx context.Context, pipelineJobs []batchv1.Job) ([]
 		return nil, nil
 	}
 
-	var steps []v1.RadixJobStep
+	var steps []radixv1.RadixJobStep
 	steps = append(steps, getOrchestratorStep(pipelineOrchestratorPod))
 
 	cloneConfigStep := job.getPreparePipelineSteps(pipelineOrchestratorPod)
@@ -528,15 +527,15 @@ func (job *Job) getJobSteps(ctx context.Context, pipelineJobs []batchv1.Job) ([]
 	return steps, nil
 }
 
-func getOrchestratorStep(pod *corev1.Pod) v1.RadixJobStep {
+func getOrchestratorStep(pod *corev1.Pod) radixv1.RadixJobStep {
 	containerName := defaults.PipelineRunnerOrchestratorContainerName
 	containerStatus := getContainerStatusForContainer(pod, containerName)
-	jobStep := getJobStep(pod.GetName(), containerName, containerName, v1.RadixJobStepTypePipelineRunner, nil, nil, containerStatus)
+	jobStep := getJobStep(pod.GetName(), containerName, containerName, radixv1.RadixJobStepTypePipelineRunner, nil, nil, containerStatus)
 	return jobStep
 }
 
-func getPipelineSteps(ctx context.Context, jobs []batchv1.Job, jobPods []corev1.Pod) ([]v1.RadixJobStep, error) {
-	var steps []v1.RadixJobStep
+func getPipelineSteps(ctx context.Context, jobs []batchv1.Job, jobPods []corev1.Pod) ([]radixv1.RadixJobStep, error) {
+	var steps []radixv1.RadixJobStep
 	stepJobs := commonslice.FindAll(jobs, func(job batchv1.Job) bool {
 		return job.GetLabels()[kube.RadixJobTypeLabel] != kube.RadixJobTypeJob
 	})
@@ -569,19 +568,19 @@ func getPipelineSteps(ctx context.Context, jobs []batchv1.Job, jobPods []corev1.
 	return steps, nil
 }
 
-func (job *Job) getPreparePipelineSteps(jobPod *corev1.Pod) v1.RadixJobStep {
+func (job *Job) getPreparePipelineSteps(jobPod *corev1.Pod) radixv1.RadixJobStep {
 	cloneContainerStatus := getContainerStatusByName(defaults.PipelineRunnerCloneContainerName, jobPod.Status.InitContainerStatuses)
-	cloneConfigStep := getJobStep(jobPod.GetName(), defaults.PipelineRunnerCloneContainerName, defaults.PipelineRunnerCloneContainerName, v1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
+	cloneConfigStep := getJobStep(jobPod.GetName(), defaults.PipelineRunnerCloneContainerName, defaults.PipelineRunnerCloneContainerName, radixv1.RadixJobStepTypeCloneConfig, nil, nil, cloneContainerStatus)
 	return cloneConfigStep
 }
 
-func getJobStepsFromContainers(pod corev1.Pod, envName, componentName string) []v1.RadixJobStep {
+func getJobStepsFromContainers(pod corev1.Pod, envName, componentName string) []radixv1.RadixJobStep {
 	containerStatuses := commonslice.Reduce(pod.Status.ContainerStatuses, make(map[string]*corev1.ContainerStatus), func(acc map[string]*corev1.ContainerStatus, containerStatus corev1.ContainerStatus) map[string]*corev1.ContainerStatus {
 		acc[containerStatus.Name] = &containerStatus
 		return acc
 	})
 
-	var steps []v1.RadixJobStep
+	var steps []radixv1.RadixJobStep
 	for _, container := range pod.Spec.Containers {
 		if !strings.HasPrefix(container.Name, defaults.PipelineBuilderContainerName) {
 			continue
@@ -595,24 +594,24 @@ func getJobStepsFromContainers(pod corev1.Pod, envName, componentName string) []
 			stepName = container.Name
 		}
 
-		steps = append(steps, getJobStep(pod.GetName(), container.Name, stepName, v1.RadixJobStepTypeBuild, []string{componentName}, []string{envName}, containerStatuses[container.Name]))
+		steps = append(steps, getJobStep(pod.GetName(), container.Name, stepName, radixv1.RadixJobStepTypeBuild, []string{componentName}, []string{envName}, containerStatuses[container.Name]))
 	}
 	return steps
 }
 
-func getJobStepsFromInitContainers(pod corev1.Pod, envName, componentName string) []v1.RadixJobStep {
+func getJobStepsFromInitContainers(pod corev1.Pod, envName, componentName string) []radixv1.RadixJobStep {
 	containerStatuses := commonslice.Reduce(pod.Status.InitContainerStatuses, make(map[string]*corev1.ContainerStatus), func(acc map[string]*corev1.ContainerStatus, containerStatus corev1.ContainerStatus) map[string]*corev1.ContainerStatus {
 		acc[containerStatus.Name] = &containerStatus
 		return acc
 	})
-	var steps []v1.RadixJobStep
+	var steps []radixv1.RadixJobStep
 	for _, container := range pod.Spec.InitContainers {
 		if !strings.HasPrefix(container.Name, defaults.PipelineBuilderCloneContainerName) {
 			continue
 		}
 
 		stepName := fmt.Sprintf("%s-%s-%s-%s", container.Name, componentName, envName, random.RandStringStrSeed(5, pod.Name))
-		steps = append(steps, getJobStep(pod.GetName(), container.Name, stepName, v1.RadixJobStepTypeClone, []string{componentName}, []string{envName}, containerStatuses[container.Name]))
+		steps = append(steps, getJobStep(pod.GetName(), container.Name, stepName, radixv1.RadixJobStepTypeClone, []string{componentName}, []string{envName}, containerStatuses[container.Name]))
 	}
 	return steps
 }
@@ -640,30 +639,30 @@ func getContainerStatusByName(name string, containerStatuses []corev1.ContainerS
 	return nil
 }
 
-func getJobStep(podName, containerName, stepName string, stepType v1.RadixJobStepType, components, environments []string, containerStatus *corev1.ContainerStatus) v1.RadixJobStep {
-	step := v1.RadixJobStep{
+func getJobStep(podName, containerName, stepName string, stepType radixv1.RadixJobStepType, components, environments []string, containerStatus *corev1.ContainerStatus) radixv1.RadixJobStep {
+	step := radixv1.RadixJobStep{
 		Name:          stepName,
 		Type:          stepType,
 		ContainerName: containerName,
 		PodName:       podName,
 		Components:    components,
 		Environments:  environments,
-		Condition:     v1.JobSucceeded,
+		Condition:     radixv1.JobSucceeded,
 	}
 	switch {
 	case containerStatus == nil:
-		step.Condition = v1.JobWaiting
+		step.Condition = radixv1.JobWaiting
 	case containerStatus.State.Terminated != nil:
 		step.Started = &containerStatus.State.Terminated.StartedAt
 		step.Ended = &containerStatus.State.Terminated.FinishedAt
 		if containerStatus.State.Terminated.ExitCode > 0 {
-			step.Condition = v1.JobFailed
+			step.Condition = radixv1.JobFailed
 		}
 	case containerStatus.State.Running != nil:
 		step.Started = &containerStatus.State.Running.StartedAt
-		step.Condition = v1.JobRunning
+		step.Condition = radixv1.JobRunning
 	case containerStatus.State.Waiting != nil:
-		step.Condition = v1.JobWaiting
+		step.Condition = radixv1.JobWaiting
 	}
 	return step
 }
@@ -673,7 +672,7 @@ func (job *Job) getJobEnvironments(ctx context.Context) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	environmentsMap := commonslice.Reduce(radixDeployments, make(map[string]struct{}), func(acc map[string]struct{}, rd v1.RadixDeployment) map[string]struct{} {
+	environmentsMap := commonslice.Reduce(radixDeployments, make(map[string]struct{}), func(acc map[string]struct{}, rd radixv1.RadixDeployment) map[string]struct{} {
 		if rd.GetLabels()[kube.RadixJobNameLabel] == job.radixJob.Name {
 			acc[rd.Spec.Environment] = struct{}{}
 		}
@@ -683,7 +682,7 @@ func (job *Job) getJobEnvironments(ctx context.Context) ([]string, error) {
 	return slices.Collect(maps.Keys(environmentsMap)), nil
 }
 
-func (job *Job) updateStatus(ctx context.Context, changeStatusFunc func(currStatus *v1.RadixJobStatus)) error {
+func (job *Job) updateStatus(ctx context.Context, changeStatusFunc func(currStatus *radixv1.RadixJobStatus)) error {
 	updatedRJ, err := updateRadixJobStatus(ctx, job.radixclient, job.radixJob, changeStatusFunc)
 	if err != nil {
 		return err
@@ -692,7 +691,7 @@ func (job *Job) updateStatus(ctx context.Context, changeStatusFunc func(currStat
 	return nil
 }
 
-func updateRadixJobStatus(ctx context.Context, client radixclient.Interface, rj *v1.RadixJob, changeStatusFunc func(currStatus *v1.RadixJobStatus)) (*v1.RadixJob, error) {
+func updateRadixJobStatus(ctx context.Context, client radixclient.Interface, rj *radixv1.RadixJob, changeStatusFunc func(currStatus *radixv1.RadixJobStatus)) (*radixv1.RadixJob, error) {
 	updateObj := rj.DeepCopy()
 	changeStatusFunc(&updateObj.Status)
 	updateObj, err := client.RadixV1().RadixJobs(rj.GetNamespace()).UpdateStatus(ctx, updateObj, metav1.UpdateOptions{})
@@ -719,7 +718,7 @@ func (job *Job) getRadixJobNameLabelSelector() string {
 	return labels.Set{kube.RadixJobNameLabel: job.radixJob.Name}.String()
 }
 
-func (job *Job) getRadixJobs(ctx context.Context) ([]v1.RadixJob, error) {
+func (job *Job) getRadixJobs(ctx context.Context) ([]radixv1.RadixJob, error) {
 	radixJobList, err := job.radixclient.RadixV1().RadixJobs(job.radixJob.Namespace).List(ctx, metav1.ListOptions{})
 	if err != nil {
 		return nil, err

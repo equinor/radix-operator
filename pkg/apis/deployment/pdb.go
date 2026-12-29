@@ -5,16 +5,18 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/utils"
+	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	policyv1 "k8s.io/api/policy/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 func componentShallHavePdb(component v1.RadixCommonDeployComponent) bool {
-	return getDeployComponentReplicas(component) > 1
+	return getDeployComponentReplicas(component, nil) > 1
 }
 
 func (deploy *Deployment) createOrUpdatePodDisruptionBudget(ctx context.Context, component v1.RadixCommonDeployComponent) error {
@@ -23,21 +25,28 @@ func (deploy *Deployment) createOrUpdatePodDisruptionBudget(ctx context.Context,
 	}
 	namespace := deploy.radixDeployment.Namespace
 	componentName := component.GetName()
-	pdb := utils.GetPDBConfig(componentName, namespace)
-	pdbName := pdb.Name
 
-	log.Ctx(ctx).Debug().Msgf("creating PodDisruptionBudget object %s in namespace %s", componentName, namespace)
-	_, err := deploy.kubeclient.PolicyV1().PodDisruptionBudgets(namespace).Create(ctx, pdb, metav1.CreateOptions{})
-
-	if k8serrors.IsAlreadyExists(err) {
-		log.Ctx(ctx).Info().Msgf("PodDisruptionBudget object %s already exists in namespace %s, updating the object now", componentName, namespace)
-		err := deploy.kubeutil.UpdatePodDisruptionBudget(ctx, namespace, pdb)
-		if err != nil {
-			return err
+	pdb := &policyv1.PodDisruptionBudget{
+		Name:      GetPDBNameForComponent(componentName),
+		Namespace: namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, pdb, func() error {
+		pdb.Labels = labels.Merge(pdb.Labels, labels.ForComponentName(componentName))
+		pdb.Spec = policyv1.PodDisruptionBudgetSpec{
+			MinAvailable: &intstr.IntOrString{
+				IntVal: 1,
+			},
+			Selector: &metav1.LabelSelector{
+				MatchLabels: labels.ForComponentName(componentName),
+			},
 		}
-		log.Ctx(ctx).Debug().Msgf("patched PDB: %s in namespace %s", pdbName, namespace)
-	} else {
+		return nil
+	})
+	if err != nil {
 		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("pdb", pdb.Name).Str("namespace", namespace).Str("op", string(op)).Msg("reconcile PodDisruptionBudget")
 	}
 	return nil
 }
@@ -49,17 +58,17 @@ func (deploy *Deployment) garbageCollectPodDisruptionBudgetNoLongerInSpecForComp
 	namespace := deploy.radixDeployment.Namespace
 	componentName := component.GetName()
 
-	pdbs, err := deploy.kubeclient.PolicyV1().PodDisruptionBudgets(namespace).List(ctx, metav1.ListOptions{
-		LabelSelector: fmt.Sprintf("%s=%s", kube.RadixComponentLabel, componentName),
-	})
-	if err != nil {
+	pdbs := &policyv1.PodDisruptionBudgetList{}
+	if err := deploy.dynamicClient.List(ctx, pdbs,
+		client.InNamespace(namespace),
+		client.MatchingLabels(labels.ForComponentName(componentName)),
+	); err != nil {
 		return err
 	}
 
 	var errs []error
 	for _, pdb := range pdbs.Items {
-		err = deploy.kubeclient.PolicyV1().PodDisruptionBudgets(namespace).Delete(ctx, pdb.Name, metav1.DeleteOptions{})
-		if err != nil {
+		if err := deploy.dynamicClient.Delete(ctx, &pdb); client.IgnoreNotFound(err) != nil {
 			errs = append(errs, err)
 		}
 	}
@@ -70,31 +79,31 @@ func (deploy *Deployment) garbageCollectPodDisruptionBudgetNoLongerInSpecForComp
 func (deploy *Deployment) garbageCollectPodDisruptionBudgetsNoLongerInSpec(ctx context.Context) error {
 	namespace := deploy.radixDeployment.Namespace
 
-	// List PDBs
-	pdbs, err := deploy.kubeutil.ListPodDisruptionBudgets(ctx, namespace)
-
-	if err != nil {
+	pdbs := &policyv1.PodDisruptionBudgetList{}
+	if err := deploy.dynamicClient.List(ctx, pdbs, client.InNamespace(namespace)); err != nil {
 		return err
 	}
 
 	var errs []error
 
 	// Iterate existing PDBs. Check if any of them belong to components which no longer exist
-	for _, pdb := range pdbs {
-		componentName, ok := RadixComponentNameFromComponentLabel(pdb)
+	for _, pdb := range pdbs.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&pdb)
 		if !ok {
-			return fmt.Errorf("could not determine component name from labels in pdb %s", utils.GetPDBName(string(componentName)))
+			return fmt.Errorf("could not determine component name from labels in pdb %s", GetPDBNameForComponent(string(componentName)))
 		}
 
 		if !componentName.ExistInDeploymentSpecComponentList(deploy.radixDeployment) {
-			err = deploy.kubeclient.PolicyV1().PodDisruptionBudgets(namespace).Delete(ctx, pdb.Name, metav1.DeleteOptions{})
 			log.Ctx(ctx).Debug().Msgf("PodDisruptionBudget object %s already exists in namespace %s, deleting the object now", componentName, namespace)
-
+			if err := deploy.dynamicClient.Delete(ctx, &pdb); client.IgnoreNotFound(err) != nil {
+				errs = append(errs, err)
+			}
 		}
-		if err != nil {
-			errs = append(errs, err)
-		}
-
 	}
 	return errors.Join(errs...)
+}
+
+// GetPDBNameForComponent returns a PodDisruptionBudget name
+func GetPDBNameForComponent(componentName string) string {
+	return fmt.Sprintf("%s-pdb", componentName)
 }

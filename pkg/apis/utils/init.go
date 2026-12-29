@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"os"
 
-	certclient "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	httputils "github.com/equinor/radix-operator/pkg/apis/utils/http"
 	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	kedav2 "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned"
@@ -49,7 +48,7 @@ func (zl ZerologWarningHandlerAdapter) HandleWarningHeader(_ int, _ string, text
 }
 
 // GetKubernetesClient Gets clients to talk to the API
-func GetKubernetesClient(configOptions ...KubernetesClientConfigOption) (kubernetes.Interface, radixclient.Interface, kedav2.Interface, secretProviderClient.Interface, certclient.Interface, tektonclient.Interface) {
+func GetKubernetesClient(configOptions ...KubernetesClientConfigOption) (kubernetes.Interface, radixclient.Interface, kedav2.Interface, secretProviderClient.Interface, tektonclient.Interface) {
 	kubeConfigPath := os.Getenv("HOME") + "/.kube/config"
 	config, err := clientcmd.BuildConfigFromFlags("", kubeConfigPath)
 	if err != nil {
@@ -85,17 +84,13 @@ func GetKubernetesClient(configOptions ...KubernetesClientConfigOption) (kuberne
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize SecretProvider client")
 	}
-	certClient, err := certclient.NewForConfig(config)
-	if err != nil {
-		log.Fatal().Err(err).Msg("Failed to initialize CertManager client")
-	}
 
 	tektonClient, err := tektonclient.NewForConfig(config)
 	if err != nil {
 		log.Fatal().Err(err).Msg("Failed to initialize Tekton client")
 	}
 	log.Info().Msgf("Successfully constructed k8s client to API server %v", config.Host)
-	return k8sclient, radixClient, kedaClient, secretProviderClient, certClient, tektonClient
+	return k8sclient, radixClient, kedaClient, secretProviderClient, tektonClient
 }
 
 func PrometheusMetrics(rt http.RoundTripper) http.RoundTripper {
