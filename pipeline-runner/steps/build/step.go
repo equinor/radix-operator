@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
+
 	internalbuild "github.com/equinor/radix-operator/pipeline-runner/internal/jobs/build"
 	internalwait "github.com/equinor/radix-operator/pipeline-runner/internal/wait"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
@@ -47,8 +49,8 @@ func NewBuildStep(jobWaiter internalwait.JobCompletionWaiter, jobsBuilder intern
 	return step
 }
 
-func (step *BuildStepImplementation) Init(ctx context.Context, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *v1.RadixRegistration) {
-	step.DefaultStepImplementation.Init(ctx, kubeClient, radixClient, dynamicClient, tektonClient, rr)
+func (step *BuildStepImplementation) Init(ctx context.Context, cfg config.Config, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *v1.RadixRegistration) {
+	step.DefaultStepImplementation.Init(ctx, cfg, kubeClient, radixClient, dynamicClient, tektonClient, rr)
 	if step.jobWaiter == nil {
 		step.jobWaiter = internalwait.NewJobCompletionWaiter(ctx, kubeClient)
 	}

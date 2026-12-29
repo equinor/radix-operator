@@ -3,6 +3,7 @@ package model
 import (
 	"context"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
@@ -13,7 +14,7 @@ import (
 
 // Step Generic interface for any Step implementation
 type Step interface {
-	Init(context.Context, kubernetes.Interface, radixclient.Interface, client.Client, tektonclient.Interface, *radixv1.RadixRegistration)
+	Init(context.Context, config.Config, kubernetes.Interface, radixclient.Interface, client.Client, tektonclient.Interface, *radixv1.RadixRegistration)
 
 	ImplementationForType() pipeline.StepType
 	ErrorMsg(error) string
@@ -39,15 +40,17 @@ type DefaultStepImplementation struct {
 	ErrorMessage   string
 	SuccessMessage string
 	Error          error
+	Cfg            config.Config
 }
 
 // Init Initialize step
-func (step *DefaultStepImplementation) Init(ctx context.Context, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
+func (step *DefaultStepImplementation) Init(ctx context.Context, cfg config.Config, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
 	step.rr = rr
 	step.kubeClient = kubeClient
 	step.radixClient = radixClient
 	step.dynamicClient = dynamicClient
 	step.tektonClient = tektonClient
+	step.Cfg = cfg
 }
 
 // ImplementationForType The type of the step

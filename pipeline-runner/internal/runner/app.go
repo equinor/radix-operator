@@ -4,7 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"os"
 	"time"
 
 	internalbuild "github.com/equinor/radix-operator/pipeline-runner/internal/jobs/build"
@@ -21,11 +20,9 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
-	"github.com/equinor/radix-operator/pkg/apis/utils/configcodec"
 	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	"github.com/rs/zerolog/log"
 	tektonclient "github.com/tektoncd/pipeline/pkg/client/clientset/versioned"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/util/retry"
@@ -41,10 +38,11 @@ type PipelineRunner struct {
 	dynamicClient client.Client
 	appName       string
 	pipelineInfo  *model.PipelineInfo
+	cfg           config.Config
 }
 
 // NewRunner constructor
-func NewRunner(kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, definition *pipeline.Definition, appName string) PipelineRunner {
+func NewRunner(cfg config.Config, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, definition *pipeline.Definition, appName string) PipelineRunner {
 	handler := PipelineRunner{
 		definition:    definition,
 		kubeClient:    kubeClient,
@@ -52,6 +50,7 @@ func NewRunner(kubeClient kubernetes.Interface, radixClient radixclient.Interfac
 		tektonClient:  tektonClient,
 		dynamicClient: dynamicClient,
 		appName:       appName,
+		cfg:           cfg,
 	}
 	return handler
 }
@@ -63,42 +62,13 @@ func (cli *PipelineRunner) PrepareRun(ctx context.Context, pipelineArgs model.Pi
 		return fmt.Errorf("failed to get RadixRegistration for app: %w", err)
 	}
 
-	cfg, err := cli.loadConfig(ctx, pipelineArgs)
-	if err != nil {
-		return fmt.Errorf("failed to load config: %w", err)
-	}
-
-	stepImplementations := cli.initStepImplementations(ctx, cfg, pipelineArgs, radixRegistration)
-	cli.pipelineInfo, err = model.InitPipeline(cli.definition, pipelineArgs, cfg, stepImplementations...)
+	stepImplementations := cli.initStepImplementations(ctx, cli.cfg, pipelineArgs, radixRegistration)
+	cli.pipelineInfo, err = model.InitPipeline(cli.definition, pipelineArgs, stepImplementations...)
 	if err != nil {
 		return err
 	}
 
 	return err
-}
-
-func (cli *PipelineRunner) loadConfig(ctx context.Context, pipelineArgs model.PipelineArguments) (config.Config, error) {
-	configDataReader := func() ([]byte, error) {
-		return loadConfigDataFromConfigMap(ctx, cli.dynamicClient, pipelineArgs.ConfigMapName, pipelineArgs.ConfigMapNamespace, pipelineArgs.ConfigMapKey)
-	}
-
-	configFile := os.Getenv("CONFIG_OVERRIDE_FILENAME")
-	if configFile != "" {
-		configDataReader = func() ([]byte, error) {
-			return loadConfigDataFromFile(configFile)
-		}
-	}
-
-	configYaml, err := configDataReader()
-	if err != nil {
-		return config.Config{}, fmt.Errorf("failed to read config data: %w", err)
-	}
-
-	var cfg config.Config
-	if err := configcodec.Decode([]byte(configYaml), &cfg); err != nil {
-		return config.Config{}, fmt.Errorf("failed to decode config data: %w", err)
-	}
-	return cfg, nil
 }
 
 // Run runs through the steps in the defined pipeline
@@ -146,7 +116,7 @@ func (cli *PipelineRunner) initStepImplementations(ctx context.Context, cfg conf
 
 	for _, stepImplementation := range stepImplementations {
 		stepImplementation.
-			Init(ctx, cli.kubeClient, cli.radixClient, cli.dynamicClient, cli.tektonClient, registration)
+			Init(ctx, cli.cfg, cli.kubeClient, cli.radixClient, cli.dynamicClient, cli.tektonClient, registration)
 	}
 
 	return stepImplementations
@@ -198,25 +168,4 @@ func (cli *PipelineRunner) UpdateStatus(ctx context.Context, condition v1.RadixJ
 	if err != nil {
 		log.Ctx(ctx).Error().Err(err).Msgf("Failed to update status of pipeline job %s", cli.pipelineInfo.PipelineArguments.JobName)
 	}
-}
-
-func loadConfigDataFromConfigMap(ctx context.Context, dynamicClient client.Client, configMapName, configMapNamespace, configMapKey string) ([]byte, error) {
-	configCm := &corev1.ConfigMap{Name: configMapName, Namespace: configMapNamespace}
-	if err := dynamicClient.Get(ctx, client.ObjectKeyFromObject(configCm), configCm); err != nil {
-		return nil, fmt.Errorf("failed to read configmap %s/%s: %w", configMapNamespace, configMapName, err)
-	}
-
-	configYaml, ok := configCm.Data[configMapKey]
-	if !ok {
-		return nil, fmt.Errorf("configmap %s/%s does not contain key '%s'", configMapNamespace, configMapName, configMapKey)
-	}
-	return []byte(configYaml), nil
-}
-
-func loadConfigDataFromFile(file string) ([]byte, error) {
-	data, err := os.ReadFile(file)
-	if err != nil {
-		return nil, fmt.Errorf("failed to read file %s: %w", file, err)
-	}
-	return data, nil
 }

@@ -15,6 +15,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/ownerreferences"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/wait"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	operatorDefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
@@ -57,8 +58,8 @@ func NewRunPipelinesStep(options ...RunPipelinesStepImplementationOption) model.
 	return step
 }
 
-func (step *RunPipelinesStepImplementation) Init(ctx context.Context, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
-	step.DefaultStepImplementation.Init(ctx, kubeClient, radixClient, dynamicClient, tektonClient, rr)
+func (step *RunPipelinesStepImplementation) Init(ctx context.Context, cfg config.Config, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
+	step.DefaultStepImplementation.Init(ctx, cfg, kubeClient, radixClient, dynamicClient, tektonClient, rr)
 	if step.waiter == nil {
 		step.waiter = wait.NewPipelineRunsCompletionWaiter(tektonClient)
 	}
@@ -228,8 +229,8 @@ func (step *RunPipelinesStepImplementation) buildPipelineRunPodTemplate(pipeline
 	if ra != nil && len(ra.Spec.PrivateImageHubs) > 0 {
 		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: operatorDefaults.PrivateImageHubSecretName})
 	}
-	if pipelineInfo.Cfg.Common.ExternalRegistryAuthSecret != "" {
-		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: pipelineInfo.Cfg.Common.ExternalRegistryAuthSecret})
+	if step.Cfg.Common.ExternalRegistryAuthSecret != "" {
+		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: step.Cfg.Common.ExternalRegistryAuthSecret})
 	}
 
 	return &pod.Template{
