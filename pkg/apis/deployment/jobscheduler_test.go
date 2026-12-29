@@ -6,40 +6,35 @@ import (
 	"strings"
 	"testing"
 
-	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
-	radixfake "github.com/equinor/radix-operator/pkg/client/clientset/versioned/fake"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	appsv1 "k8s.io/api/apps/v1"
+	autoscalingv2 "k8s.io/api/autoscaling/v2"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
+	networkingv1 "k8s.io/api/networking/v1"
 	rbacv1 "k8s.io/api/rbac/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/labels"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/apimachinery/pkg/util/uuid"
-	"k8s.io/client-go/kubernetes"
-	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-// syncDeploymentWithConfig persists rd in radixclient and runs the public DeploymentSyncer.OnSync entrypoint.
+// syncDeploymentWithConfig persists rd in dynamicClient and runs the public DeploymentSyncer.OnSync entrypoint.
 func syncDeploymentWithConfig(
 	t *testing.T,
-	kubeclient *kubefake.Clientset,
-	kubeUtil *kube.Kube,
-	radixclient *radixfake.Clientset,
 	dynamicClient client.Client,
-	certClient *certfake.Clientset,
 	rr *radixv1.RadixRegistration,
 	rd *radixv1.RadixDeployment,
 	cfg config.Config,
@@ -47,15 +42,18 @@ func syncDeploymentWithConfig(
 	t.Helper()
 	ctx := t.Context()
 
-	_, err := radixclient.RadixV1().RadixDeployments(rd.Namespace).Get(ctx, rd.Name, metav1.GetOptions{})
+	existing := &radixv1.RadixDeployment{}
+	toSync := rd.DeepCopy()
+	err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: rd.Namespace, Name: rd.Name}, existing)
 	if k8serrors.IsNotFound(err) {
-		_, err = radixclient.RadixV1().RadixDeployments(rd.Namespace).Create(ctx, rd.DeepCopy(), metav1.CreateOptions{})
+		err = dynamicClient.Create(ctx, toSync)
 	} else if err == nil {
-		_, err = radixclient.RadixV1().RadixDeployments(rd.Namespace).Update(ctx, rd.DeepCopy(), metav1.UpdateOptions{})
+		toSync.ResourceVersion = existing.ResourceVersion
+		err = dynamicClient.Update(ctx, toSync)
 	}
 	require.NoError(t, err)
 
-	syncer := NewDeploymentSyncer(kubeclient, kubeUtil, radixclient, dynamicClient, certClient, rr, rd.DeepCopy(), nil, cfg)
+	syncer := NewDeploymentSyncer(dynamicClient, rr, toSync, nil, cfg)
 	require.NoError(t, syncer.OnSync(ctx))
 }
 
@@ -107,7 +105,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 	}
 
 	t.Run("merges base, overlay and runtime fields and creates scheduler service", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev", UID: "rd-uid", Generation: 3,
@@ -125,9 +123,9 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 			},
 		}
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 
 		assert.Equal(t, "my-job", got.Name)
@@ -138,7 +136,9 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 			kube.RadixCommitLabel:        "commit-123",
 		}, got.Labels)
 		assert.Equal(t, map[string]string{kube.RadixDeploymentObservedGeneration: "3"}, got.Annotations)
-		assert.Equal(t, []metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, got.OwnerReferences)
+		expectedOwnerRef := getOwnerReferenceOfDeployment(rd)
+		expectedOwnerRef.BlockOwnerDeletion = new(true)
+		assert.Equal(t, []metav1.OwnerReference{expectedOwnerRef}, got.OwnerReferences)
 		require.NotNil(t, got.Spec.Replicas)
 		assert.Equal(t, int32(1), *got.Spec.Replicas)
 		assert.Equal(t, appsv1.DeploymentStrategy{
@@ -182,20 +182,21 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 		assert.Contains(t, c.Env, corev1.EnvVar{Name: defaults.JobSchedulerHistoryLimit, Value: "15"})
 		assert.ElementsMatch(t, []corev1.ContainerPort{
 			{Name: "readyz", ContainerPort: 18081},
-			{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080},
+			{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8080, Protocol: corev1.ProtocolTCP},
 		}, c.Ports)
 		require.NotNil(t, c.ReadinessProbe)
 		require.NotNil(t, c.ReadinessProbe.HTTPGet)
 		assert.Equal(t, "/readyz", c.ReadinessProbe.HTTPGet.Path)
 		assert.Equal(t, intstr.FromString("readyz"), c.ReadinessProbe.HTTPGet.Port)
 
-		svc, err := kubeclient.CoreV1().Services(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		svc := &corev1.Service{}
+		err = dynamicClient.Get(t.Context(), client.ObjectKey{Namespace: rd.Namespace, Name: "my-job"}, svc)
 		require.NoError(t, err)
 		assert.Equal(t, map[string]string{
 			kube.RadixAppLabel:       "my-app",
 			kube.RadixComponentLabel: "my-job",
 		}, svc.Labels)
-		assert.Equal(t, []metav1.OwnerReference{getOwnerReferenceOfDeployment(rd)}, svc.OwnerReferences)
+		assert.Equal(t, []metav1.OwnerReference{expectedOwnerRef}, svc.OwnerReferences)
 		assert.Equal(t, corev1.ServiceTypeClusterIP, svc.Spec.Type)
 		assert.Equal(t, map[string]string{
 			kube.RadixComponentLabel:         "my-job",
@@ -207,7 +208,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 	})
 
 	t.Run("omits imagePullSecrets when ExternalRegistryAuthSecret is empty", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev",
@@ -219,15 +220,15 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 		cfgNoPullSecret := cfg
 		cfgNoPullSecret.Common.ExternalRegistryAuthSecret = ""
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfgNoPullSecret)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfgNoPullSecret)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 		assert.Empty(t, got.Spec.Template.Spec.ImagePullSecrets)
 	})
 
 	t.Run("forwards only restart env var from job component and uses operator history limit", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev",
@@ -244,9 +245,9 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 			},
 		}
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 		require.Len(t, got.Spec.Template.Spec.Containers, 1)
 		env := got.Spec.Template.Spec.Containers[0].Env
@@ -259,7 +260,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 	})
 
 	t.Run("does not add Azure workload identity label to scheduler pod when job has Azure identity", func(t *testing.T) {
-		_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 		rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 		rd := &radixv1.RadixDeployment{
 			Name: "my-rd", Namespace: "my-app-dev",
@@ -272,9 +273,9 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 			},
 		}
 
-		syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+		syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
-		got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "my-job", metav1.GetOptions{})
+		got, err := getDeployment(t, dynamicClient, rd.Namespace, "my-job")
 		require.NoError(t, err)
 		assert.NotContains(t, got.Spec.Template.Labels, "azure.workload.identity/use")
 		assert.Equal(t, defaults.RadixJobSchedulerServiceAccountName, got.Spec.Template.Spec.ServiceAccountName)
@@ -289,7 +290,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 			{name: "zero", port: new(int32(0))},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+				dynamicClient := test.CreateClient()
 				rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 				rd := &radixv1.RadixDeployment{
 					Name: "my-rd", Namespace: "my-app-dev",
@@ -302,9 +303,9 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 					},
 				}
 
-				syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, cfg)
+				syncDeploymentWithConfig(t, dynamicClient, rr, rd, cfg)
 
-				got, err := kubeclient.AppsV1().Deployments(rd.Namespace).Get(t.Context(), "cron-only-job", metav1.GetOptions{})
+				got, err := getDeployment(t, dynamicClient, rd.Namespace, "cron-only-job")
 				require.NoError(t, err)
 				require.Len(t, got.Spec.Template.Spec.Containers, 1)
 				assert.Equal(t, []corev1.ContainerPort{{Name: "readyz", ContainerPort: 18081}}, got.Spec.Template.Spec.Containers[0].Ports)
@@ -312,7 +313,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 				require.NotNil(t, got.Spec.Template.Spec.Containers[0].ReadinessProbe.HTTPGet)
 				assert.Equal(t, "/readyz", got.Spec.Template.Spec.Containers[0].ReadinessProbe.HTTPGet.Path)
 
-				_, err = kubeclient.CoreV1().Services(rd.Namespace).Get(t.Context(), "cron-only-job", metav1.GetOptions{})
+				err = dynamicClient.Get(t.Context(), client.ObjectKey{Namespace: rd.Namespace, Name: "cron-only-job"}, &corev1.Service{})
 				assert.True(t, k8serrors.IsNotFound(err))
 			})
 		}
@@ -320,7 +321,7 @@ func TestJobScheduler_DeploymentAndService(t *testing.T) {
 }
 
 func TestJobScheduler_ServiceMonitor(t *testing.T) {
-	_, kubeclient, kubeUtil, radixclient, _, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	rr := utils.NewRegistrationBuilder().WithName("my-app").BuildRR()
 	rd := &radixv1.RadixDeployment{
@@ -362,10 +363,10 @@ func TestJobScheduler_ServiceMonitor(t *testing.T) {
 	}
 
 	ctx := t.Context()
-	syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, testConfig)
+	syncDeploymentWithConfig(t, dynamicClient, rr, rd, testConfig)
 
 	serviceMonitors := &monitoringv1.ServiceMonitorList{}
-	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
+	require.NoError(t, dynamicClient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
 	require.Len(t, serviceMonitors.Items, 2)
 
 	smWithConfig := getServiceMonitorByName("job-with-config", serviceMonitors)
@@ -387,10 +388,10 @@ func TestJobScheduler_ServiceMonitor(t *testing.T) {
 
 	// Update monitoring config and verify existing ServiceMonitor is updated
 	rd.Spec.Jobs[0].MonitoringConfig.Path = "/custom-metrics"
-	syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, testConfig)
+	syncDeploymentWithConfig(t, dynamicClient, rr, rd, testConfig)
 
 	serviceMonitors = &monitoringv1.ServiceMonitorList{}
-	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
+	require.NoError(t, dynamicClient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
 	smWithConfig = getServiceMonitorByName("job-with-config", serviceMonitors)
 	require.NotNil(t, smWithConfig)
 	assert.Equal(t, "/custom-metrics", smWithConfig.Spec.Endpoints[0].Path)
@@ -403,10 +404,10 @@ func TestJobScheduler_ServiceMonitor(t *testing.T) {
 			Ports:      []radixv1.ComponentPort{{Name: "metrics", Port: 9090}},
 		},
 	}
-	syncDeploymentWithConfig(t, kubeclient, kubeUtil, radixclient, prometheusclient, certClient, rr, rd, testConfig)
+	syncDeploymentWithConfig(t, dynamicClient, rr, rd, testConfig)
 
 	serviceMonitors = &monitoringv1.ServiceMonitorList{}
-	require.NoError(t, prometheusclient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
+	require.NoError(t, dynamicClient.List(ctx, serviceMonitors, client.InNamespace(rd.Namespace)))
 	assert.Empty(t, serviceMonitors.Items)
 }
 
@@ -421,7 +422,7 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 			testScenario = "Updating deployment"
 		}
 
-		tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+		dynamicClient := test.CreateClient()
 
 		t.Run(testScenario, func(t *testing.T) {
 			aRadixRegistrationBuilder := utils.ARadixRegistration().WithAdGroups(adminGroups).WithAdUsers(adminUsers).WithReaderAdGroups(readerGroups).WithReaderAdUsers(readerUsers)
@@ -465,7 +466,7 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 							WithRuntime(&radixv1.Runtime{Architecture: "customarch"}),
 					).
 					WithComponents()
-				_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, existingRadixDeploymentBuilder)
+				_, err := ApplyDeploymentWithSync(dynamicClient, existingRadixDeploymentBuilder)
 				require.NoError(t, err)
 			} else {
 				aRadixDeploymentBuilder := utils.ARadixDeployment().
@@ -505,14 +506,14 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 					).
 					WithComponents()
 
-				_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, aRadixDeploymentBuilder)
+				_, err := ApplyDeploymentWithSync(dynamicClient, aRadixDeploymentBuilder)
 				require.NoError(t, err)
 			}
 
 			envNamespace := utils.GetEnvironmentNamespace(appName, environment)
 
 			t.Run("validate deploy", func(t *testing.T) {
-				allDeployments, err := kubeclient.AppsV1().Deployments(envNamespace).List(context.Background(), metav1.ListOptions{})
+				allDeployments, err := listDeployments(t, dynamicClient, envNamespace)
 				require.NoError(t, err)
 				deployments := getDeploymentsForRadixComponents(allDeployments.Items)
 				jobAuxDeployments := getDeploymentsForRadixJobAux(allDeployments.Items)
@@ -538,22 +539,22 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 
 				if jobsExist {
 					assert.Equal(t, "deploy-update", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))
-					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 9000}}, jobContainer.Ports)
+					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 9000, Protocol: corev1.ProtocolTCP}}, jobContainer.Ports)
 				} else {
 					assert.Equal(t, "deploy-create", getEnvVariableByName(defaults.RadixDeploymentEnvironmentVariable, envVars, nil))
-					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8000}}, jobContainer.Ports)
+					assert.Equal(t, []corev1.ContainerPort{{Name: defaults.RadixJobSchedulerPortName, ContainerPort: 8000, Protocol: corev1.ProtocolTCP}}, jobContainer.Ports)
 				}
 			})
 
 			t.Run("validate hpa", func(t *testing.T) {
-				hpas, err := kubeclient.AutoscalingV2().HorizontalPodAutoscalers(envNamespace).List(context.Background(), metav1.ListOptions{})
-				require.NoError(t, err)
+				hpas := &autoscalingv2.HorizontalPodAutoscalerList{}
+				require.NoError(t, dynamicClient.List(context.Background(), hpas, client.InNamespace(envNamespace)))
 				assert.Equal(t, 0, len(hpas.Items), "Number of horizontal pod autoscaler wasn't as expected")
 			})
 
 			t.Run("validate service", func(t *testing.T) {
-				services, err := kubeclient.CoreV1().Services(envNamespace).List(context.Background(), metav1.ListOptions{})
-				require.NoError(t, err)
+				services := &corev1.ServiceList{}
+				require.NoError(t, dynamicClient.List(context.Background(), services, client.InNamespace(envNamespace)))
 				expectedServices := getServicesForRadixComponents(&services.Items)
 				var jobNames []string
 				if jobsExist {
@@ -572,8 +573,8 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 			})
 
 			t.Run("validate secrets", func(t *testing.T) {
-				secrets, err := kubeclient.CoreV1().Secrets(envNamespace).List(context.Background(), metav1.ListOptions{})
-				require.NoError(t, err)
+				secrets := &corev1.SecretList{}
+				require.NoError(t, dynamicClient.List(context.Background(), secrets, client.InNamespace(envNamespace)))
 
 				if !jobsExist {
 					assert.Equal(t, 2, len(secrets.Items), "Number of secrets was not according to spec")
@@ -593,26 +594,26 @@ func TestJobScheduler_MultiJob_ContainsAllElements(t *testing.T) {
 			})
 
 			t.Run("validate service accounts", func(t *testing.T) {
-				serviceAccounts, err := kubeclient.CoreV1().ServiceAccounts(envNamespace).List(context.Background(), metav1.ListOptions{})
-				require.NoError(t, err)
+				serviceAccounts := &corev1.ServiceAccountList{}
+				require.NoError(t, dynamicClient.List(context.Background(), serviceAccounts, client.InNamespace(envNamespace)))
 				assert.Equal(t, 1, len(serviceAccounts.Items), "Number of service accounts was not expected")
 			})
 
 			t.Run("validate roles and rolebindings", func(t *testing.T) {
-				roles, err := kubeclient.RbacV1().Roles(envNamespace).List(context.Background(), metav1.ListOptions{})
-				require.NoError(t, err)
+				roles := &rbacv1.RoleList{}
+				require.NoError(t, dynamicClient.List(context.Background(), roles, client.InNamespace(envNamespace)))
 				assert.Subset(t, getRoleNames(roles), []string{"radix-app-adm-job", "radix-app-reader-job"})
 
-				rolebindings, err := kubeclient.RbacV1().RoleBindings(envNamespace).List(context.Background(), metav1.ListOptions{})
-				require.NoError(t, err)
+				rolebindings := &rbacv1.RoleBindingList{}
+				require.NoError(t, dynamicClient.List(context.Background(), rolebindings, client.InNamespace(envNamespace)))
 				assert.Subset(t, getRoleBindingNames(rolebindings), []string{"radix-app-adm-job", "radix-app-reader-job", defaults.RadixJobSchedulerRoleName})
 				assert.ElementsMatch(t, slices.Concat(adminGroups, adminUsers), slice.Map(getRoleBindingByName("radix-app-adm-job", rolebindings).Subjects, func(s rbacv1.Subject) string { return s.Name }))
 				assert.ElementsMatch(t, slices.Concat(readerGroups, readerUsers), slice.Map(getRoleBindingByName("radix-app-reader-job", rolebindings).Subjects, func(s rbacv1.Subject) string { return s.Name }))
 			})
 
 			t.Run("validate networkpolicy", func(t *testing.T) {
-				np, err := kubeclient.NetworkingV1().NetworkPolicies(envNamespace).List(context.Background(), metav1.ListOptions{})
-				require.NoError(t, err)
+				np := &networkingv1.NetworkPolicyList{}
+				require.NoError(t, dynamicClient.List(context.Background(), np, client.InNamespace(envNamespace)))
 				assert.Equal(t, 3, len(np.Items), "Number of networkpolicy was not expected")
 			})
 		})
@@ -627,7 +628,7 @@ func TestJobScheduler_GarbageCollectDeployments(t *testing.T) {
 
 	ns := utils.GetEnvironmentNamespace(appName, envName)
 
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 	job1 := utils.NewDeployJobComponentBuilder().WithName("job1").WithIdentity(&radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: "any"}})
 	job2 := utils.NewDeployJobComponentBuilder().WithName("job2").WithIdentity(&radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: "any"}})
 	deploymentBuilder := utils.NewDeploymentBuilder().
@@ -637,13 +638,13 @@ func TestJobScheduler_GarbageCollectDeployments(t *testing.T) {
 		WithComponents().
 		WithJobComponents(job1, job2)
 
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, deploymentBuilder)
+	_, err := ApplyDeploymentWithSync(dynamicClient, deploymentBuilder)
 	require.NoError(t, err)
 
 	deploymentBuilder.WithJobComponents(job1)
-	_, err = ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, deploymentBuilder)
+	_, err = ApplyDeploymentWithSync(dynamicClient, deploymentBuilder)
 	require.NoError(t, err)
-	deployments, err := kubeclient.AppsV1().Deployments(ns).List(context.Background(), metav1.ListOptions{})
+	deployments, err := listDeployments(t, dynamicClient, ns)
 	require.NoError(t, err)
 	actualDeploymentNames := slice.Map(deployments.Items, func(o appsv1.Deployment) string { return o.Name })
 	assert.ElementsMatch(t, []string{"job1", "job1-aux"}, actualDeploymentNames)
@@ -659,7 +660,7 @@ func TestJobScheduler_ObjectsGarbageCollected(t *testing.T) {
 	}
 
 	testTheory := func(theory *theoryData) {
-		addJob := func(client kubernetes.Interface, name, namespace, componentName string, isJobSchedulerJob bool) {
+		addJob := func(c client.Client, name, namespace, componentName string, isJobSchedulerJob bool) {
 			lbls := map[string]string{"item-in-test": "true"}
 			if strings.TrimSpace(componentName) != "" {
 				lbls[kube.RadixComponentLabel] = componentName
@@ -667,79 +668,73 @@ func TestJobScheduler_ObjectsGarbageCollected(t *testing.T) {
 			if isJobSchedulerJob {
 				lbls[kube.RadixJobTypeLabel] = kube.RadixJobTypeJobSchedule
 			}
-			_, err := client.BatchV1().Jobs(namespace).Create(context.Background(),
-				&batchv1.Job{
-					Name:   name,
-					Labels: lbls,
-				},
-				metav1.CreateOptions{})
-			require.NoError(t, err)
+			require.NoError(t, c.Create(context.Background(), &batchv1.Job{
+				Name:      name,
+				Namespace: namespace,
+				Labels:    lbls,
+			}))
 		}
 
-		addSecret := func(client kubernetes.Interface, name, namespace, componentName string) {
+		addSecret := func(c client.Client, name, namespace, componentName string) {
 			lbls := map[string]string{"item-in-test": "true", kube.RadixJobTypeLabel: kube.RadixJobTypeJobSchedule}
 			if strings.TrimSpace(componentName) != "" {
 				lbls[kube.RadixComponentLabel] = componentName
 			}
-			_, err := client.CoreV1().Secrets(namespace).Create(context.Background(),
-				&corev1.Secret{
-					Name:   name,
-					Labels: lbls,
-				},
-				metav1.CreateOptions{})
-			require.NoError(t, err)
+			require.NoError(t, c.Create(context.Background(), &corev1.Secret{
+				Name:      name,
+				Namespace: namespace,
+				Labels:    lbls,
+			}))
 		}
 
-		addService := func(client kubernetes.Interface, name, namespace, componentName string) {
+		addService := func(c client.Client, name, namespace, componentName string) {
 			lbls := map[string]string{"item-in-test": "true", kube.RadixJobTypeLabel: kube.RadixJobTypeJobSchedule}
 			if strings.TrimSpace(componentName) != "" {
 				lbls[kube.RadixComponentLabel] = componentName
 			}
-			_, err := client.CoreV1().Services(namespace).Create(context.Background(),
-				&corev1.Service{
-					Name:   name,
-					Labels: lbls,
-				},
-				metav1.CreateOptions{})
-			require.NoError(t, err)
+			require.NoError(t, c.Create(context.Background(), &corev1.Service{
+				Name:      name,
+				Namespace: namespace,
+				Labels:    lbls,
+			}))
 		}
 
 		t.Run(theory.name, func(t *testing.T) {
 			t.Parallel()
-			tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+			dynamicClient := test.CreateClient()
 
-			addJob(kubeclient, "dev-job-job1", "app-dev", "job", true)
-			addJob(kubeclient, "dev-job-job2", "app-dev", "job", true)
-			addJob(kubeclient, "dev-nonscheduler-job", "app-dev", "job", false)
-			addJob(kubeclient, "dev-compute-job1", "app-dev", "compute", true)
-			addJob(kubeclient, "dev-nonscheduler-compute", "app-dev", "compute", false)
-			addJob(kubeclient, "prod-job-job1", "app-prod", "job", true)
+			addJob(dynamicClient, "dev-job-job1", "app-dev", "job", true)
+			addJob(dynamicClient, "dev-job-job2", "app-dev", "job", true)
+			addJob(dynamicClient, "dev-nonscheduler-job", "app-dev", "job", false)
+			addJob(dynamicClient, "dev-compute-job1", "app-dev", "compute", true)
+			addJob(dynamicClient, "dev-nonscheduler-compute", "app-dev", "compute", false)
+			addJob(dynamicClient, "prod-job-job1", "app-prod", "job", true)
 
-			addSecret(kubeclient, "dev-job-secret1", "app-dev", "job")
-			addSecret(kubeclient, "dev-job-secret2", "app-dev", "job")
-			addSecret(kubeclient, "dev-compute-secret1", "app-dev", "compute")
-			addSecret(kubeclient, "non-job-secret1", "app-dev", "")
-			addSecret(kubeclient, "prod-job-secret1", "app-prod", "job")
+			addSecret(dynamicClient, "dev-job-secret1", "app-dev", "job")
+			addSecret(dynamicClient, "dev-job-secret2", "app-dev", "job")
+			addSecret(dynamicClient, "dev-compute-secret1", "app-dev", "compute")
+			addSecret(dynamicClient, "non-job-secret1", "app-dev", "")
+			addSecret(dynamicClient, "prod-job-secret1", "app-prod", "job")
 
-			addService(kubeclient, "dev-job-service1", "app-dev", "job")
-			addService(kubeclient, "dev-job-service2", "app-dev", "job")
-			addService(kubeclient, "dev-compute-service1", "app-dev", "compute")
-			addService(kubeclient, "non-job-service1", "app-dev", "")
-			addService(kubeclient, "prod-job-service1", "app-prod", "job")
+			addService(dynamicClient, "dev-job-service1", "app-dev", "job")
+			addService(dynamicClient, "dev-job-service2", "app-dev", "job")
+			addService(dynamicClient, "dev-compute-service1", "app-dev", "compute")
+			addService(dynamicClient, "non-job-service1", "app-dev", "")
+			addService(dynamicClient, "prod-job-service1", "app-prod", "job")
 
-			_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, theory.builder)
+			_, err := ApplyDeploymentWithSync(dynamicClient, theory.builder)
 			require.NoError(t, err)
 
-			kubeJobs, err := kubeclient.BatchV1().Jobs("").List(context.Background(), metav1.ListOptions{LabelSelector: "item-in-test=true"})
-			require.NoError(t, err)
+			kubeJobs := &batchv1.JobList{}
+			require.NoError(t, dynamicClient.List(context.Background(), kubeJobs, client.MatchingLabels{"item-in-test": "true"}))
 			assert.ElementsMatch(t, theory.expectedJobs, slice.Map(kubeJobs.Items, func(j batchv1.Job) string { return j.Name }))
 
-			kubeSecrets, err := kubeclient.CoreV1().Secrets("").List(context.Background(), metav1.ListOptions{LabelSelector: "item-in-test=true"})
-			require.NoError(t, err)
+			kubeSecrets := &corev1.SecretList{}
+			require.NoError(t, dynamicClient.List(context.Background(), kubeSecrets, client.MatchingLabels{"item-in-test": "true"}))
 			assert.ElementsMatch(t, theory.expectedSecrets, slice.Map(kubeSecrets.Items, func(s corev1.Secret) string { return s.Name }))
 
-			kubeServices, err := kubeclient.CoreV1().Services("").List(context.Background(), metav1.ListOptions{LabelSelector: "item-in-test=true"})
-			require.NoError(t, err)
+			kubeServices := &corev1.ServiceList{}
+			require.NoError(t, dynamicClient.List(context.Background(), kubeServices, client.MatchingLabels{"item-in-test": "true"}))
 			assert.ElementsMatch(t, theory.expectedServices, slice.Map(kubeServices.Items, func(s corev1.Service) string { return s.Name }))
 		})
 	}
@@ -821,20 +816,21 @@ func TestJobScheduler_ObjectsGarbageCollected(t *testing.T) {
 }
 
 func TestJobScheduler_RadixBatchGarbageCollected(t *testing.T) {
-	tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, _, certClient := SetupTest(t)
+	dynamicClient := test.CreateClient()
 
 	appName := "app"
 	anyEnvironment := "test"
 	namespace := utils.GetEnvironmentNamespace(appName, anyEnvironment)
 
-	batchFactory := func(name, componentName string) *radixv1.RadixBatch {
+	batchFactory := func(ns, name, componentName string) *radixv1.RadixBatch {
 		var lbl labels.Set
 		if len(componentName) > 0 {
 			lbl = radixlabels.ForComponentName(componentName)
 		}
 		return &radixv1.RadixBatch{
-			Name:   name,
-			Labels: lbl,
+			Name:      name,
+			Namespace: ns,
+			Labels:    lbl,
 		}
 	}
 
@@ -848,11 +844,10 @@ func TestJobScheduler_RadixBatchGarbageCollected(t *testing.T) {
 		{namespace, "batch7", ""},
 		{"other-ns", "batch8", "job1"},
 	} {
-		_, err := radixclient.RadixV1().RadixBatches(b.ns).Create(context.Background(), batchFactory(b.name, b.comp), metav1.CreateOptions{})
-		require.NoError(t, err)
+		require.NoError(t, dynamicClient.Create(context.Background(), batchFactory(b.ns, b.name, b.comp)))
 	}
 
-	_, err := ApplyDeploymentWithSync(tu, kubeclient, kubeUtil, radixclient, kedaClient, prometheusclient, certClient, utils.ARadixDeployment().
+	_, err := ApplyDeploymentWithSync(dynamicClient, utils.ARadixDeployment().
 		WithAppName(appName).
 		WithEnvironment(anyEnvironment).
 		WithJobComponents(
@@ -862,8 +857,8 @@ func TestJobScheduler_RadixBatchGarbageCollected(t *testing.T) {
 	)
 	require.NoError(t, err)
 
-	actualBatches, err := radixclient.RadixV1().RadixBatches("").List(context.Background(), metav1.ListOptions{})
-	require.NoError(t, err)
+	actualBatches := &radixv1.RadixBatchList{}
+	require.NoError(t, dynamicClient.List(context.Background(), actualBatches))
 	actualBatchNames := slice.Map(actualBatches.Items, func(batch radixv1.RadixBatch) string { return batch.GetName() })
 	assert.ElementsMatch(t, []string{"batch1", "batch2", "batch3", "batch4", "batch7", "batch8"}, actualBatchNames)
 }

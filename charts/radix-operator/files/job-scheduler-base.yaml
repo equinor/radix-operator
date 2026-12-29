@@ -1,4 +1,8 @@
 spec:
+  restartPolicy: Always
+  dnsPolicy: ClusterFirst
+  terminationGracePeriodSeconds: 30
+  schedulerName: default-scheduler
   securityContext:
     runAsNonRoot: true
     seccompProfile:
@@ -7,6 +11,8 @@ spec:
   containers:
     - image: ghcr.io/equinor/radix/job-scheduler:{{ .Chart.AppVersion }}
       imagePullPolicy: Always
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
       name: scheduler
       env:
         - name: READY_PORT
@@ -15,11 +21,13 @@ spec:
         # Port 18081 is reserved for readiness checks in CRD
         - containerPort: 18081
           name: readyz
+          protocol: TCP
       readinessProbe:
         failureThreshold: 3
         httpGet:
           path: /readyz
           port: readyz
+          scheme: HTTP
         initialDelaySeconds: 5
         periodSeconds: 10
         successThreshold: 1

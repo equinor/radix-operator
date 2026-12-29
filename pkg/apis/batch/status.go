@@ -13,6 +13,7 @@ import (
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func (s *syncer) syncStatus(ctx context.Context, reconcileErr error) error {
@@ -87,8 +88,7 @@ func (s *syncer) syncStatus(ctx context.Context, reconcileErr error) error {
 func (s *syncer) updateStatus(ctx context.Context, changeStatusFunc func(currStatus *radixv1.RadixBatchStatus)) error {
 	updateObj := s.radixBatch.DeepCopy()
 	changeStatusFunc(&updateObj.Status)
-	updateObj, err := s.radixClient.RadixV1().RadixBatches(updateObj.GetNamespace()).UpdateStatus(ctx, updateObj, metav1.UpdateOptions{})
-	if err != nil {
+	if err := s.dynamicClient.Status().Update(ctx, updateObj); err != nil {
 		return err
 	}
 	s.radixBatch = updateObj
@@ -98,7 +98,7 @@ func (s *syncer) updateStatus(ctx context.Context, changeStatusFunc func(currSta
 func (s *syncer) buildJobStatuses(ctx context.Context) ([]radixv1.RadixBatchJobStatus, error) {
 	var jobStatuses []radixv1.RadixBatchJobStatus
 
-	jobs, err := s.kubeUtil.ListJobsWithSelector(ctx, s.radixBatch.GetNamespace(), s.batchIdentifierLabel().String())
+	jobs, err := s.listBatchJobs(ctx)
 	if err != nil {
 		return nil, err
 	}
@@ -312,8 +312,11 @@ func getOrCreatePodStatusForPod(pod *corev1.Pod, jobStatus *radixv1.RadixBatchJo
 }
 
 func (s *syncer) getJobPods(ctx context.Context, batchJobName string) ([]corev1.Pod, error) {
-	jobPods, err := s.kubeUtil.KubeClient().CoreV1().Pods(s.radixBatch.GetNamespace()).List(ctx, metav1.ListOptions{
-		LabelSelector: s.batchJobIdentifierLabel(batchJobName, s.radixBatch.GetLabels()[kube.RadixAppLabel]).String()})
+	jobPods := &corev1.PodList{}
+	err := s.dynamicClient.List(ctx, jobPods,
+		client.InNamespace(s.radixBatch.GetNamespace()),
+		client.MatchingLabels(s.batchJobIdentifierLabel(batchJobName, s.radixBatch.GetLabels()[kube.RadixAppLabel])),
+	)
 	if err != nil {
 		return nil, err
 	}

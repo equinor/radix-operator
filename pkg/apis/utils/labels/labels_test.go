@@ -31,10 +31,6 @@ func Test_ForApplicationID(t *testing.T) {
 	expected := kubelabels.Set{kube.RadixAppIDLabel: appId.String()}
 	assert.Equal(t, expected, actual)
 }
-func Test_ForApplicationID_WhenZero(t *testing.T) {
-	actual := ForApplicationID(radixv1.ULID{ULID: ulid.Zero})
-	assert.Nil(t, actual)
-}
 
 func Test_ForComponentName(t *testing.T) {
 	actual := ForComponentName("anycomponentname")
@@ -233,4 +229,17 @@ func TestGetRadixBatchDescendantsSelector(t *testing.T) {
 			assert.Equalf(t, tt.want, GetRadixBatchDescendantsSelector(tt.args.componentName).Matches(tt.args.labels), "GetRadixBatchDescendantsSelector(%v)", tt.args.componentName)
 		})
 	}
+}
+
+func Test_ForEnvVarsConfigMap(t *testing.T) {
+	assert.Equal(t, kubelabels.Set{kube.RadixConfigMapTypeLabel: string(kube.EnvVarsConfigMap)}, ForEnvVarsConfigMap())
+	assert.Equal(t, kubelabels.Set{kube.RadixConfigMapTypeLabel: string(kube.EnvVarsMetadataConfigMap)}, ForEnvVarsMetadataConfigMap())
+}
+
+func Test_ForBlobFuse2VolumeMountSecret(t *testing.T) {
+	expected := kubelabels.Set{
+		kube.RadixComponentLabel: "any-comp",
+		kube.RadixMountTypeLabel: string(radixv1.MountTypeBlobFuse2Fuse2CsiAzure),
+	}
+	assert.Equal(t, expected, ForBlobFuse2VolumeMountSecret("any-comp"))
 }

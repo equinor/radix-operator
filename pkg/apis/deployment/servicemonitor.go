@@ -6,6 +6,7 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	radixlabels "github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/rs/zerolog/log"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -39,12 +40,9 @@ func (deploy *Deployment) createOrUpdateServiceMonitor(ctx context.Context, depl
 	componentName := deployComponent.GetName()
 	sb := &monitoringv1.ServiceMonitor{Name: componentName, Namespace: namespace}
 	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, sb, func() error {
-		if sb.ObjectMeta.Labels == nil {
-			sb.ObjectMeta.Labels = map[string]string{}
-		}
-		sb.ObjectMeta.Labels = map[string]string{
+		sb.Labels = radixlabels.Merge(sb.Labels, map[string]string{
 			kube.RadixComponentLabel: componentName,
-		}
+		})
 
 		sb.Spec = monitoringv1.ServiceMonitorSpec{
 

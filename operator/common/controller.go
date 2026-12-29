@@ -18,6 +18,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/util/retry"
 	"k8s.io/client-go/util/workqueue"
+	ctrlcache "sigs.k8s.io/controller-runtime/pkg/cache"
 )
 
 // Controller Instance variables
@@ -29,6 +30,7 @@ type Controller struct {
 	WorkQueue            workqueue.TypedRateLimitingInterface[cache.ObjectName]
 	KubeInformerFactory  kubeinformers.SharedInformerFactory
 	RadixInformerFactory informers.SharedInformerFactory
+	DynamicCache         ctrlcache.Cache
 	Handler              Handler
 	LockKey              LockKeyFunc
 	locker               resourceLocker
@@ -48,10 +50,20 @@ func (c *Controller) Run(ctx context.Context, threadiness int) error {
 	logger.Debug().Msgf("Starting")
 
 	// Wait for the caches to be synced before starting workers
-	logger.Info().Msg("Waiting for Kube objects caches to sync")
-	c.KubeInformerFactory.WaitForCacheSync(ctx.Done())
-	logger.Info().Msg("Waiting for Radix objects caches to sync")
-	c.RadixInformerFactory.WaitForCacheSync(ctx.Done())
+	if c.KubeInformerFactory != nil {
+		logger.Info().Msg("Waiting for Kube objects caches to sync")
+		c.KubeInformerFactory.WaitForCacheSync(ctx.Done())
+	}
+	if c.RadixInformerFactory != nil {
+		logger.Info().Msg("Waiting for Radix objects caches to sync")
+		c.RadixInformerFactory.WaitForCacheSync(ctx.Done())
+	}
+	if c.DynamicCache != nil {
+		logger.Info().Msg("Waiting for DynamicCache to sync")
+		if !c.DynamicCache.WaitForCacheSync(ctx) {
+			return errors.New("failed to sync dynamic cache")
+		}
+	}
 	logger.Info().Msg("Completed syncing informer caches")
 
 	logger.Info().Msg("Starting workers")
@@ -205,13 +217,13 @@ func (c *Controller) HandleObject(ctx context.Context, obj any, ownerKind string
 			return
 		}
 
-		obj, err := getOwnerFn(ctx, c.RadixClient, object.GetNamespace(), ownerRef.Name)
+		owner, err := getOwnerFn(ctx, object.GetNamespace(), ownerRef.Name)
 		if err != nil {
 			log.Ctx(ctx).Debug().Msgf("Ignoring orphaned object %s of %s %s", object.GetSelfLink(), ownerKind, ownerRef.Name)
 			return
 		}
 
-		if err := c.Enqueue(obj); err != nil {
+		if err := c.Enqueue(owner); err != nil {
 			log.Ctx(ctx).Error().Err(err).Msg("Failed to enqueue object")
 			return
 		}

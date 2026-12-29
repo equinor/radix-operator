@@ -1,7 +1,6 @@
 package kube
 
 import (
-	"context"
 	"fmt"
 	"strings"
 
@@ -9,9 +8,7 @@ import (
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/pointers"
 	"github.com/equinor/radix-operator/pkg/apis/utils/random"
-	"github.com/rs/zerolog/log"
 	v1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	secretsstorev1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 	"sigs.k8s.io/yaml"
 )
@@ -43,17 +40,6 @@ type SecretProviderClassParameterObject struct {
 	Format string `json:"objectFormat,omitempty" yaml:"objectFormat,omitempty"`
 	// Encoding. Optional. Setting object encoding to base64 and object format to pfx will fetch and write the base64 decoded pfx binary
 	Encoding string `json:"objectEncoding,omitempty" yaml:"objectEncoding,omitempty"`
-}
-
-// GetSecretProviderClass Gets secret provider class
-func (kubeutil *Kube) GetSecretProviderClass(ctx context.Context, namespace string, className string) (*secretsstorev1.SecretProviderClass, error) {
-	return kubeutil.secretProviderClient.SecretsstoreV1().SecretProviderClasses(namespace).Get(ctx, className, metav1.GetOptions{})
-}
-
-// CreateSecretProviderClass Creates secret provider class to namespace
-func (kubeutil *Kube) CreateSecretProviderClass(ctx context.Context, namespace string, secretProviderClass *secretsstorev1.SecretProviderClass) (savedSecret *secretsstorev1.SecretProviderClass, err error) {
-	log.Ctx(ctx).Debug().Msgf("Create secret provider class %s in namespace %s", secretProviderClass.GetName(), namespace)
-	return kubeutil.secretProviderClient.SecretsstoreV1().SecretProviderClasses(namespace).Create(ctx, secretProviderClass, metav1.CreateOptions{})
 }
 
 // GetComponentSecretProviderClassName Gets unique name of the component secret storage class

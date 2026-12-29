@@ -13,8 +13,6 @@ spec:
   components:
     - name: web
       src: .
-      runtime:
-        architecture: "{{ARCH}}"
       ports:
         - name: http
           port: 8080

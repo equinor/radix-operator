@@ -9,6 +9,8 @@ import (
 	v1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	secretsstorev1 "sigs.k8s.io/secrets-store-csi-driver/apis/v1"
 )
 
@@ -17,6 +19,7 @@ func (deploy *Deployment) createSecretRefs(ctx context.Context, namespace string
 	radixDeployComponentName := radixDeployComponent.GetName()
 	radixDeploymentName := deploy.radixDeployment.GetName()
 	var secretNames []string
+	// TODO: Refactor to createOrUpdate
 	for _, radixAzureKeyVault := range radixDeployComponent.GetSecretRefs().AzureKeyVaults {
 		credsSecret, err := deploy.getAzureKeyVaultCredsSecret(ctx, namespace, appName, radixDeployComponentName, radixAzureKeyVault)
 		if err != nil {
@@ -32,7 +35,7 @@ func (deploy *Deployment) createSecretRefs(ctx context.Context, namespace string
 		if credsSecret != nil && !isOwnerReference(credsSecret.ObjectMeta, secretProviderClass.ObjectMeta) {
 			updatedCredsSecret := credsSecret.DeepCopy()
 			updatedCredsSecret.ObjectMeta.OwnerReferences = append(credsSecret.ObjectMeta.OwnerReferences, getOwnerReferenceOfSecretProviderClass(secretProviderClass))
-			if _, err = deploy.kubeutil.UpdateSecret(ctx, credsSecret, updatedCredsSecret); err != nil {
+			if err := deploy.dynamicClient.Update(ctx, updatedCredsSecret); err != nil {
 				return nil, err
 			}
 		}
@@ -42,7 +45,8 @@ func (deploy *Deployment) createSecretRefs(ctx context.Context, namespace string
 
 func (deploy *Deployment) getOrCreateSecretProviderClass(ctx context.Context, namespace, appName, radixDeployComponentName, radixDeploymentName string, radixAzureKeyVault radixv1.RadixAzureKeyVault) (*secretsstorev1.SecretProviderClass, error) {
 	className := kube.GetComponentSecretProviderClassName(radixDeploymentName, radixDeployComponentName, radixv1.RadixSecretRefTypeAzureKeyVault, radixAzureKeyVault.Name)
-	secretProviderClass, err := deploy.kubeutil.GetSecretProviderClass(ctx, namespace, className)
+	secretProviderClass := &secretsstorev1.SecretProviderClass{}
+	err := deploy.dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: className}, secretProviderClass)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			return deploy.CreateAzureKeyVaultSecretProviderClassForRadixDeployment(ctx, namespace, appName, radixDeployComponentName, radixAzureKeyVault)
@@ -67,10 +71,15 @@ func (deploy *Deployment) CreateAzureKeyVaultSecretProviderClassForRadixDeployme
 	if err != nil {
 		return nil, err
 	}
-	secretProviderClass.OwnerReferences = []metav1.OwnerReference{
-		getOwnerReferenceOfDeployment(deploy.radixDeployment),
+	secretProviderClass.Namespace = namespace
+	secretProviderClass.OwnerReferences = []metav1.OwnerReference{}
+	if err := controllerutil.SetControllerReference(deploy.radixDeployment, secretProviderClass, deploy.dynamicClient.Scheme()); err != nil {
+		return nil, err
 	}
-	return deploy.kubeutil.CreateSecretProviderClass(ctx, namespace, secretProviderClass)
+	if err := deploy.dynamicClient.Create(ctx, secretProviderClass); err != nil {
+		return nil, err
+	}
+	return secretProviderClass, nil
 }
 
 func (deploy *Deployment) getIdentityFromRadixCommonDeployComponent(radixDeployComponentName string) *radixv1.Identity {
@@ -85,11 +94,16 @@ func (deploy *Deployment) getIdentityFromRadixCommonDeployComponent(radixDeployC
 
 func (deploy *Deployment) getOrCreateAzureKeyVaultCredsSecret(ctx context.Context, namespace, appName, componentName, azKeyVaultName string) (*v1.Secret, error) {
 	secretName := defaults.GetCsiAzureKeyVaultCredsSecretName(componentName, azKeyVaultName)
-	secret, err := deploy.kubeutil.GetSecret(ctx, namespace, secretName)
+	secret := &v1.Secret{}
+	err := deploy.dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: secretName}, secret)
 	if err != nil {
 		if errors.IsNotFound(err) {
 			secret = buildAzureKeyVaultCredentialsSecret(appName, componentName, secretName, azKeyVaultName)
-			return deploy.kubeutil.CreateSecret(ctx, namespace, secret)
+			secret.Namespace = namespace
+			if err := deploy.dynamicClient.Create(ctx, secret); err != nil {
+				return nil, err
+			}
+			return secret, nil
 		}
 		return nil, err
 	}

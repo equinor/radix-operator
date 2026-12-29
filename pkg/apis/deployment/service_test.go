@@ -6,22 +6,21 @@ import (
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	rv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
-	tests := []struct {
-		name                 string
+	tests := map[string]struct {
 		rd                   *rv1.RadixDeployment
 		services             []*corev1.Service
 		expectedServiceNames []string
 	}{
-		{
-			name: "skip batch services",
+		"skip batch services": {
 			rd: utils.ARadixDeployment().
 				WithAppName("app").
 				WithEnvironment("dev").
@@ -39,8 +38,7 @@ func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
 			}},
 			expectedServiceNames: []string{"batch-service"},
 		},
-		{
-			name: "collect non-batch job-scheduler service when job is missing",
+		"collect non-batch job-scheduler service when job is missing": {
 			rd: utils.ARadixDeployment().
 				WithAppName("app").
 				WithEnvironment("dev").
@@ -56,8 +54,7 @@ func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
 			}},
 			expectedServiceNames: []string{},
 		},
-		{
-			name: "keep non-batch job-scheduler service when schedulerPort is set",
+		"keep non-batch job-scheduler service when schedulerPort is set": {
 			rd: utils.ARadixDeployment().
 				WithAppName("app").
 				WithEnvironment("dev").
@@ -77,8 +74,7 @@ func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
 			}},
 			expectedServiceNames: []string{"job"},
 		},
-		{
-			name: "collect non-batch job-scheduler service when schedulerPort is not set",
+		"collect non-batch job-scheduler service when schedulerPort is not set": {
 			rd: utils.ARadixDeployment().
 				WithAppName("app").
 				WithEnvironment("dev").
@@ -97,8 +93,7 @@ func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
 			}},
 			expectedServiceNames: []string{},
 		},
-		{
-			name: "collect non-batch job-scheduler service with component ports but no schedulerPort",
+		"collect non-batch job-scheduler service with component ports but no schedulerPort": {
 			rd: utils.ARadixDeployment().
 				WithAppName("app").
 				WithEnvironment("dev").
@@ -118,8 +113,7 @@ func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
 			}},
 			expectedServiceNames: []string{},
 		},
-		{
-			name: "collect component service without ports",
+		"collect component service without ports": {
 			rd: utils.ARadixDeployment().
 				WithAppName("app").
 				WithEnvironment("dev").
@@ -133,8 +127,7 @@ func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
 			}},
 			expectedServiceNames: []string{},
 		},
-		{
-			name: "keep component service with ports",
+		"keep component service with ports": {
 			rd: utils.ARadixDeployment().
 				WithAppName("app").
 				WithEnvironment("dev").
@@ -152,24 +145,24 @@ func Test_garbageCollectServicesNoLongerInSpec(t *testing.T) {
 		},
 	}
 
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			_, kubeclient, kubeUtil, _, _, _, _, _ := SetupTest(t)
-
+	for name, tt := range tests {
+		t.Run(name, func(t *testing.T) {
 			namespace := tt.rd.GetNamespace()
+			initObjs := make([]any, 0, len(tt.services))
 			for _, svc := range tt.services {
-				svc.SetNamespace(namespace)
-				_, err := kubeclient.CoreV1().Services(namespace).Create(context.Background(), svc, metav1.CreateOptions{})
-				require.NoError(t, err)
+				svcCopy := svc.DeepCopy()
+				svcCopy.SetNamespace(namespace)
+				initObjs = append(initObjs, svcCopy)
 			}
+			dynamicClient := test.CreateClient(initObjs...)
 
-			deploy := &Deployment{radixDeployment: tt.rd, kubeutil: kubeUtil, kubeclient: kubeclient}
+			deploy := &Deployment{radixDeployment: tt.rd, dynamicClient: dynamicClient}
 
 			err := deploy.garbageCollectServicesNoLongerInSpec(context.Background())
 			require.NoError(t, err)
 
-			remainingServices, err := kubeclient.CoreV1().Services(namespace).List(context.Background(), metav1.ListOptions{})
-			require.NoError(t, err)
+			remainingServices := &corev1.ServiceList{}
+			require.NoError(t, dynamicClient.List(context.Background(), remainingServices, client.InNamespace(namespace)))
 
 			remainingServiceNames := make([]string, 0, len(remainingServices.Items))
 			for _, svc := range remainingServices.Items {

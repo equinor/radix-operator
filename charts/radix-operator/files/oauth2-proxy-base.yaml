@@ -1,4 +1,8 @@
 spec:
+  restartPolicy: Always
+  dnsPolicy: ClusterFirst
+  terminationGracePeriodSeconds: 30
+  schedulerName: default-scheduler
   securityContext:
     runAsNonRoot: true
     seccompProfile:
@@ -8,8 +12,11 @@ spec:
     - name: "proxy"
       image: "quay.io/oauth2-proxy/oauth2-proxy:latest"
       imagePullPolicy: "Always"
+      terminationMessagePath: /dev/termination-log
+      terminationMessagePolicy: File
       ports:
         - containerPort: 4180
+          protocol: TCP
       readinessProbe:
         failureThreshold: 3
         initialDelaySeconds: 5

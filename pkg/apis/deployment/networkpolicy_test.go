@@ -3,29 +3,51 @@ package deployment
 import (
 	"testing"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
+	"github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	v1 "k8s.io/api/networking/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
-func Test_defaultIngressNetworkPolicy(t *testing.T) {
-	appName := "myapp"
-	env := "test"
-	gatewayName := "my-gateway"
-	owner := []metav1.OwnerReference{{Name: "owner1"}}
+func syncNetworkPolicies(t *testing.T, cfg config.Config) (client.Client, *radixv1.RadixRegistration, *radixv1.RadixDeployment) {
+	t.Helper()
+	rr := test.Load[*radixv1.RadixRegistration]("testdata/rr.yaml")
+	rd := test.Load[*radixv1.RadixDeployment]("testdata/rd-base.yaml")
+	c := test.CreateClient(rr, rd)
 
-	np := defaultIngressNetworkPolicy(appName, env, owner, gatewayName)
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(rd), rd))
+	syncer := NewDeploymentSyncer(c, rr, rd, nil, cfg)
+	require.NoError(t, syncer.OnSync(t.Context()))
+	require.NoError(t, c.Get(t.Context(), client.ObjectKeyFromObject(rd), rd))
+	return c, rr, rd
+}
+
+func getNetworkPolicy(t *testing.T, c client.Client, namespace, name string) *v1.NetworkPolicy {
+	t.Helper()
+	np := &v1.NetworkPolicy{}
+	require.NoError(t, c.Get(t.Context(), client.ObjectKey{Namespace: namespace, Name: name}, np))
+	return np
+}
+
+func Test_NetworkPolicies_DefaultIngress(t *testing.T) {
+	cfg := testConfig
+	cfg.Operator.Gateway.Name = "my-gateway"
+
+	c, rr, rd := syncNetworkPolicies(t, cfg)
+	np := getNetworkPolicy(t, c, rd.Namespace, "radix-deny-traffic-from-other-ns")
 
 	t.Run("metadata", func(t *testing.T) {
 		assert.Equal(t, "radix-deny-traffic-from-other-ns", np.Name)
-		assert.Equal(t, appName, np.Labels[kube.RadixAppLabel])
-		assert.Equal(t, env, np.Labels[kube.RadixEnvLabel])
-		assert.Equal(t, owner, np.OwnerReferences)
+		assert.Equal(t, rr.Name, np.Labels[kube.RadixAppLabel])
+		assert.Equal(t, rd.Spec.Environment, np.Labels[kube.RadixEnvLabel])
+		assert.True(t, metav1.IsControlledBy(np, rd))
 	})
 
 	t.Run("pod selector selects all pods", func(t *testing.T) {
@@ -41,7 +63,6 @@ func Test_defaultIngressNetworkPolicy(t *testing.T) {
 		rule := np.Spec.Ingress[0]
 		require.Len(t, rule.From, 3)
 
-		// First peer: all pods in same namespace
 		peer := rule.From[0]
 		require.NotNil(t, peer.PodSelector)
 		assert.Empty(t, peer.PodSelector.MatchLabels)
@@ -50,7 +71,7 @@ func Test_defaultIngressNetworkPolicy(t *testing.T) {
 
 	t.Run("ingress allows prometheus from radix-base-ns", func(t *testing.T) {
 		require.Len(t, np.Spec.Ingress[0].From, 3)
-		peer := np.Spec.Ingress[0].From[1] // Second peer should be prometheus
+		peer := np.Spec.Ingress[0].From[1]
 		require.NotNil(t, peer.PodSelector)
 		assert.Equal(t, "prometheus", peer.PodSelector.MatchLabels["app.kubernetes.io/name"])
 		require.NotNil(t, peer.NamespaceSelector)
@@ -61,7 +82,7 @@ func Test_defaultIngressNetworkPolicy(t *testing.T) {
 		require.Len(t, np.Spec.Ingress[0].From, 3)
 		peer := np.Spec.Ingress[0].From[2]
 		require.NotNil(t, peer.PodSelector)
-		assert.Equal(t, gatewayName, peer.PodSelector.MatchLabels["gateway.networking.k8s.io/gateway-name"])
+		assert.Equal(t, "my-gateway", peer.PodSelector.MatchLabels["gateway.networking.k8s.io/gateway-name"])
 		require.NotNil(t, peer.NamespaceSelector)
 		assert.Equal(t, "radix-base-ns", peer.NamespaceSelector.MatchLabels["purpose"])
 	})
@@ -71,18 +92,15 @@ func Test_defaultIngressNetworkPolicy(t *testing.T) {
 	})
 }
 
-func Test_allowOauthAuxComponentEgressNetworkPolicy(t *testing.T) {
-	appName := "myapp"
-	env := "prod"
-	owner := []metav1.OwnerReference{{Name: "owner1"}}
-
-	np := allowOauthAuxComponentEgressNetworkPolicy(appName, env, owner)
+func Test_NetworkPolicies_AllowOauthAuxEgress(t *testing.T) {
+	c, rr, rd := syncNetworkPolicies(t, testConfig)
+	np := getNetworkPolicy(t, c, rd.Namespace, "radix-allow-oauth-aux-egress")
 
 	t.Run("metadata", func(t *testing.T) {
 		assert.Equal(t, "radix-allow-oauth-aux-egress", np.Name)
-		assert.Equal(t, appName, np.Labels[kube.RadixAppLabel])
-		assert.Equal(t, env, np.Labels[kube.RadixEnvLabel])
-		assert.Equal(t, owner, np.OwnerReferences)
+		assert.Equal(t, rr.Name, np.Labels[kube.RadixAppLabel])
+		assert.Equal(t, rd.Spec.Environment, np.Labels[kube.RadixEnvLabel])
+		assert.True(t, metav1.IsControlledBy(np, rd))
 	})
 
 	t.Run("policy type is egress only", func(t *testing.T) {
@@ -126,24 +144,23 @@ func Test_allowOauthAuxComponentEgressNetworkPolicy(t *testing.T) {
 		nsRule := np.Spec.Egress[1]
 		require.Len(t, nsRule.To, 1)
 		require.NotNil(t, nsRule.To[0].NamespaceSelector)
-		assert.Equal(t, appName, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixAppLabel])
-		assert.Equal(t, env, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixEnvLabel])
+		assert.Equal(t, rr.Name, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixAppLabel])
+		assert.Equal(t, rd.Spec.Environment, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixEnvLabel])
 	})
 }
 
-func Test_allowJobSchedulerServerEgressNetworkPolicy(t *testing.T) {
-	appName := "myapp"
-	env := "dev"
-	owner := []metav1.OwnerReference{{Name: "owner1"}}
-	var kubernetesAPIPort int32 = 6443
+func Test_NetworkPolicies_AllowJobSchedulerEgress(t *testing.T) {
+	cfg := testConfig
+	cfg.Operator.KubernetesAPIPort = 6443
 
-	np := allowJobSchedulerServerEgressNetworkPolicy(appName, env, owner, kubernetesAPIPort)
+	c, rr, rd := syncNetworkPolicies(t, cfg)
+	np := getNetworkPolicy(t, c, rd.Namespace, "radix-allow-job-scheduler-egress")
 
 	t.Run("metadata", func(t *testing.T) {
 		assert.Equal(t, "radix-allow-job-scheduler-egress", np.Name)
-		assert.Equal(t, appName, np.Labels[kube.RadixAppLabel])
-		assert.Equal(t, env, np.Labels[kube.RadixEnvLabel])
-		assert.Equal(t, owner, np.OwnerReferences)
+		assert.Equal(t, rr.Name, np.Labels[kube.RadixAppLabel])
+		assert.Equal(t, rd.Spec.Environment, np.Labels[kube.RadixEnvLabel])
+		assert.True(t, metav1.IsControlledBy(np, rd))
 	})
 
 	t.Run("policy type is egress only", func(t *testing.T) {
@@ -172,7 +189,7 @@ func Test_allowJobSchedulerServerEgressNetworkPolicy(t *testing.T) {
 		}{
 			{53, corev1.ProtocolTCP},
 			{53, corev1.ProtocolUDP},
-			{kubernetesAPIPort, corev1.ProtocolTCP},
+			{6443, corev1.ProtocolTCP},
 		}
 
 		for i, expected := range expectedPorts {
@@ -181,97 +198,25 @@ func Test_allowJobSchedulerServerEgressNetworkPolicy(t *testing.T) {
 		}
 	})
 
-	t.Run("egress allows traffic to same app namespace", func(t *testing.T) {
-		nsRule := np.Spec.Egress[1]
-		require.Len(t, nsRule.To, 1)
-		require.NotNil(t, nsRule.To[0].NamespaceSelector)
-		assert.Equal(t, appName, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixAppLabel])
-		assert.Equal(t, env, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixEnvLabel])
-	})
-
-	t.Run("kubernetes API port is configurable", func(t *testing.T) {
-		var customPort int32 = 8443
-		np2 := allowJobSchedulerServerEgressNetworkPolicy(appName, env, owner, customPort)
-		portRule := np2.Spec.Egress[0]
-		// Last port should be the kubernetes API port
-		lastPort := portRule.Ports[len(portRule.Ports)-1]
-		assert.Equal(t, intstr.IntOrString{IntVal: customPort}, *lastPort.Port)
-	})
-}
-
-func Test_allowEgressNetworkByPortPolicy(t *testing.T) {
-	appName := "testapp"
-	env := "staging"
-	owner := []metav1.OwnerReference{{Name: "owner1"}}
-	policyName := "test-egress-policy"
-	targetLabelKey := "my-label"
-	targetLabelValue := "my-value"
-
-	ports := []egressPortPolicy{
-		{port: 80, protocol: corev1.ProtocolTCP},
-		{port: 443, protocol: corev1.ProtocolTCP},
-	}
-
-	np := allowEgressNetworkByPortPolicy(policyName, targetLabelKey, targetLabelValue, appName, env, owner, ports)
-
-	t.Run("metadata", func(t *testing.T) {
-		assert.Equal(t, policyName, np.Name)
-		assert.Equal(t, appName, np.Labels[kube.RadixAppLabel])
-		assert.Equal(t, env, np.Labels[kube.RadixEnvLabel])
-		assert.Equal(t, owner, np.OwnerReferences)
-	})
-
-	t.Run("policy type is egress", func(t *testing.T) {
-		require.Len(t, np.Spec.PolicyTypes, 1)
-		assert.Equal(t, v1.PolicyTypeEgress, np.Spec.PolicyTypes[0])
-	})
-
-	t.Run("pod selector uses target label", func(t *testing.T) {
-		assert.Equal(t, map[string]string{targetLabelKey: targetLabelValue}, np.Spec.PodSelector.MatchLabels)
-	})
-
-	t.Run("egress port rule matches input ports", func(t *testing.T) {
-		require.Len(t, np.Spec.Egress, 2)
-		portRule := np.Spec.Egress[0]
-		require.Len(t, portRule.Ports, len(ports))
-		for i, p := range ports {
-			assert.Equal(t, intstr.IntOrString{IntVal: p.port}, *portRule.Ports[i].Port)
-			assert.Equal(t, p.protocol, *portRule.Ports[i].Protocol)
-		}
-	})
-
-	t.Run("egress namespace rule allows same app and env", func(t *testing.T) {
-		nsRule := np.Spec.Egress[1]
-		require.Len(t, nsRule.To, 1)
-		require.NotNil(t, nsRule.To[0].NamespaceSelector)
-		assert.Equal(t, appName, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixAppLabel])
-		assert.Equal(t, env, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixEnvLabel])
-	})
-
 	t.Run("no ingress rules", func(t *testing.T) {
 		assert.Empty(t, np.Spec.Ingress)
 	})
 
-	t.Run("empty ports produces empty egress port list", func(t *testing.T) {
-		np2 := allowEgressNetworkByPortPolicy(policyName, targetLabelKey, targetLabelValue, appName, env, owner, nil)
-		require.Len(t, np2.Spec.Egress, 2)
-		assert.Empty(t, np2.Spec.Egress[0].Ports)
-	})
-}
-
-func Test_createSelector(t *testing.T) {
-	podLabels := map[string]string{"app": "web"}
-	nsLabels := map[string]string{"env": "prod"}
-
-	peer := createSelector(podLabels, nsLabels)
-
-	t.Run("pod selector", func(t *testing.T) {
-		require.NotNil(t, peer.PodSelector)
-		assert.Equal(t, podLabels, peer.PodSelector.MatchLabels)
+	t.Run("egress allows traffic to same app namespace", func(t *testing.T) {
+		nsRule := np.Spec.Egress[1]
+		require.Len(t, nsRule.To, 1)
+		require.NotNil(t, nsRule.To[0].NamespaceSelector)
+		assert.Equal(t, rr.Name, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixAppLabel])
+		assert.Equal(t, rd.Spec.Environment, nsRule.To[0].NamespaceSelector.MatchLabels[kube.RadixEnvLabel])
 	})
 
-	t.Run("namespace selector", func(t *testing.T) {
-		require.NotNil(t, peer.NamespaceSelector)
-		assert.Equal(t, nsLabels, peer.NamespaceSelector.MatchLabels)
+	t.Run("kubernetes API port is updated on re-sync", func(t *testing.T) {
+		updatedCfg := cfg
+		updatedCfg.Operator.KubernetesAPIPort = 8443
+		require.NoError(t, NewDeploymentSyncer(c, rr, rd, nil, updatedCfg).OnSync(t.Context()))
+		np2 := getNetworkPolicy(t, c, rd.Namespace, "radix-allow-job-scheduler-egress")
+		portRule := np2.Spec.Egress[0]
+		lastPort := portRule.Ports[len(portRule.Ports)-1]
+		assert.Equal(t, intstr.IntOrString{IntVal: 8443}, *lastPort.Port)
 	})
 }

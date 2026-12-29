@@ -12,13 +12,9 @@ package deployment
 import (
 	reflect "reflect"
 
-	versioned "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned"
 	config "github.com/equinor/radix-operator/pkg/apis/config"
-	kube "github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	versioned0 "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	gomock "go.uber.org/mock/gomock"
-	kubernetes "k8s.io/client-go/kubernetes"
 	client "sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -47,15 +43,15 @@ func (m *MockDeploymentSyncerFactory) EXPECT() *MockDeploymentSyncerFactoryMockR
 }
 
 // CreateDeploymentSyncer mocks base method.
-func (m *MockDeploymentSyncerFactory) CreateDeploymentSyncer(kubeclient kubernetes.Interface, kubeutil *kube.Kube, radixclient versioned0.Interface, dynamicClient client.Client, certClient versioned.Interface, registration *v1.RadixRegistration, radixDeployment *v1.RadixDeployment, auxResourceManagers []AuxiliaryResourceManager, arg8 config.Config) DeploymentSyncer {
+func (m *MockDeploymentSyncerFactory) CreateDeploymentSyncer(dynamicClient client.Client, registration *v1.RadixRegistration, radixDeployment *v1.RadixDeployment, auxResourceManagers []AuxiliaryResourceManager, arg4 config.Config) DeploymentSyncer {
 	m.ctrl.T.Helper()
-	ret := m.ctrl.Call(m, "CreateDeploymentSyncer", kubeclient, kubeutil, radixclient, dynamicClient, certClient, registration, radixDeployment, auxResourceManagers, arg8)
+	ret := m.ctrl.Call(m, "CreateDeploymentSyncer", dynamicClient, registration, radixDeployment, auxResourceManagers, arg4)
 	ret0, _ := ret[0].(DeploymentSyncer)
 	return ret0
 }
 
 // CreateDeploymentSyncer indicates an expected call of CreateDeploymentSyncer.
-func (mr *MockDeploymentSyncerFactoryMockRecorder) CreateDeploymentSyncer(kubeclient, kubeutil, radixclient, dynamicClient, certClient, registration, radixDeployment, auxResourceManagers, arg8 any) *gomock.Call {
+func (mr *MockDeploymentSyncerFactoryMockRecorder) CreateDeploymentSyncer(dynamicClient, registration, radixDeployment, auxResourceManagers, arg4 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateDeploymentSyncer", reflect.TypeOf((*MockDeploymentSyncerFactory)(nil).CreateDeploymentSyncer), kubeclient, kubeutil, radixclient, dynamicClient, certClient, registration, radixDeployment, auxResourceManagers, arg8)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "CreateDeploymentSyncer", reflect.TypeOf((*MockDeploymentSyncerFactory)(nil).CreateDeploymentSyncer), dynamicClient, registration, radixDeployment, auxResourceManagers, arg4)
 }

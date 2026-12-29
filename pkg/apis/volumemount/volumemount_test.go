@@ -12,13 +12,12 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/internal"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	testutils "github.com/equinor/radix-operator/pkg/apis/test"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/oklog/ulid/v2"
 	"github.com/stretchr/testify/suite"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 type volumeMountTestSuite struct {
@@ -311,7 +310,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVCAndPVBinding() {
 				envName       = "anyenv"
 				componentName = "anycomp"
 			)
-			namespace := testutils.CreateEnvNamespace(s.kubeClient, appName, envName)
+			namespace := s.createEnvNamespace(appName, envName)
 
 			rd := &radixv1.RadixDeployment{
 				Name: "anyrd", Namespace: namespace,
@@ -321,9 +320,9 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVCAndPVBinding() {
 			volumeName, err := getVolumeMountVolumeName(&test.volumeMount, componentName)
 			s.Require().NoError(err)
 			pvcName := s.ensureClaimName(appName, rd, component, volumeName)
-			pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), pvcName, metav1.GetOptions{})
+			pvc, err := s.getPVC(namespace, pvcName)
 			s.Require().NoError(err)
-			_, err = s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), pvc.Spec.VolumeName, metav1.GetOptions{})
+			_, err = s.getPV(pvc.Spec.VolumeName)
 			s.Require().NoError(err)
 		})
 	}
@@ -422,7 +421,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVCSpec() {
 				envName       = "anyenv"
 				componentName = "anycomp"
 			)
-			namespace := testutils.CreateEnvNamespace(s.kubeClient, appName, envName)
+			namespace := s.createEnvNamespace(appName, envName)
 			rd := &radixv1.RadixDeployment{
 				Name: "anyrd", Namespace: namespace,
 				Spec: radixv1.RadixDeploymentSpec{AppName: appName, Environment: envName},
@@ -431,7 +430,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVCSpec() {
 			volumeName, err := getVolumeMountVolumeName(&test.volumeMount, componentName)
 			s.Require().NoError(err)
 			pvcName := s.ensureClaimName(appName, rd, component, volumeName)
-			actualPVC, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), pvcName, metav1.GetOptions{})
+			actualPVC, err := s.getPVC(namespace, pvcName)
 			s.Require().NoError(err)
 
 			compareResourceList := func(expected, actual corev1.ResourceList) bool {
@@ -487,7 +486,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVCLabels() {
 	for testName, test := range tests {
 		s.Run(testName, func() {
 			const envName = "anyenv"
-			namespace := testutils.CreateEnvNamespace(s.kubeClient, test.appName, envName)
+			namespace := s.createEnvNamespace(test.appName, envName)
 			rd := &radixv1.RadixDeployment{
 				Name: "anyrd", Namespace: namespace,
 				Spec: radixv1.RadixDeploymentSpec{AppName: test.appName, Environment: envName},
@@ -496,7 +495,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVCLabels() {
 			volumeName, err := getVolumeMountVolumeName(&test.volumeMount, test.componentName)
 			s.Require().NoError(err)
 			pvcName := s.ensureClaimName(test.appName, rd, component, volumeName)
-			pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), pvcName, metav1.GetOptions{})
+			pvc, err := s.getPVC(namespace, pvcName)
 			s.Require().NoError(err)
 			s.Equal(test.expectedLabels, pvc.GetLabels())
 		})
@@ -809,7 +808,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVSpec_ExcludingMountOptions
 	for testName, test := range tests {
 		s.Run(testName, func() {
 			const ()
-			namespace := testutils.CreateEnvNamespace(s.kubeClient, test.appName, test.envName)
+			namespace := s.createEnvNamespace(test.appName, test.envName)
 			rd := &radixv1.RadixDeployment{
 				Name: "anyrd", Namespace: namespace,
 				Spec: radixv1.RadixDeploymentSpec{AppName: test.appName, Environment: test.envName},
@@ -822,9 +821,9 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVSpec_ExcludingMountOptions
 			volumeName, err := getVolumeMountVolumeName(&test.volumeMount, test.componentName)
 			s.Require().NoError(err)
 			pvcName := s.ensureClaimName(test.appName, rd, component, volumeName)
-			pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), pvcName, metav1.GetOptions{})
+			pvc, err := s.getPVC(namespace, pvcName)
 			s.Require().NoError(err)
-			actualPV, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), pvc.Spec.VolumeName, metav1.GetOptions{})
+			actualPV, err := s.getPV(pvc.Spec.VolumeName)
 			s.Require().NoError(err)
 
 			compareResourceList := func(expected, actual corev1.ResourceList) bool {
@@ -1357,7 +1356,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVSpec_MountOptions() {
 				envName       = "anyenv"
 				componentName = "anycomp"
 			)
-			namespace := testutils.CreateEnvNamespace(s.kubeClient, appName, envName)
+			namespace := s.createEnvNamespace(appName, envName)
 			rd := &radixv1.RadixDeployment{
 				Name: "anyrd", Namespace: namespace,
 				Spec: radixv1.RadixDeploymentSpec{AppName: appName, Environment: envName},
@@ -1369,9 +1368,9 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVSpec_MountOptions() {
 			volumeName, err := getVolumeMountVolumeName(&test.volumeMount, componentName)
 			s.Require().NoError(err)
 			pvcName := s.ensureClaimName(appName, rd, component, volumeName)
-			pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), pvcName, metav1.GetOptions{})
+			pvc, err := s.getPVC(namespace, pvcName)
 			s.Require().NoError(err)
-			actualPV, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), pvc.Spec.VolumeName, metav1.GetOptions{})
+			actualPV, err := s.getPV(pvc.Spec.VolumeName)
 			s.Require().NoError(err)
 			s.Subset(actualPV.Spec.MountOptions, test.expectedMountOptions)
 			actualMountOptionArgNames := slice.Map(actualPV.Spec.MountOptions, func(o string) string {
@@ -1413,7 +1412,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVLabels() {
 
 	for testName, test := range tests {
 		s.Run(testName, func() {
-			namespace := testutils.CreateEnvNamespace(s.kubeClient, test.appName, test.envName)
+			namespace := s.createEnvNamespace(test.appName, test.envName)
 			rd := &radixv1.RadixDeployment{
 				Name: "anyrd", Namespace: namespace,
 				Spec: radixv1.RadixDeploymentSpec{AppName: test.appName, Environment: test.envName},
@@ -1422,9 +1421,9 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVLabels() {
 			volumeName, err := getVolumeMountVolumeName(&test.volumeMount, test.componentName)
 			s.Require().NoError(err)
 			pvcName := s.ensureClaimName(test.appName, rd, component, volumeName)
-			pvc, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), pvcName, metav1.GetOptions{})
+			pvc, err := s.getPVC(namespace, pvcName)
 			s.Require().NoError(err)
-			actualPV, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), pvc.Spec.VolumeName, metav1.GetOptions{})
+			actualPV, err := s.getPV(pvc.Spec.VolumeName)
 			s.Require().NoError(err)
 			s.Equal(test.expectedLabels, actualPV.GetLabels())
 		})
@@ -2857,7 +2856,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVAndPVCRecreateOnChange() {
 				envName       = "anyenv"
 				componentName = "anycomp"
 			)
-			namespace := testutils.CreateEnvNamespace(s.kubeClient, appName, envName)
+			namespace := s.createEnvNamespace(appName, envName)
 			rd := &radixv1.RadixDeployment{
 				Name: "anyrd", Namespace: namespace,
 				Spec: radixv1.RadixDeploymentSpec{AppName: appName, Environment: envName},
@@ -2867,30 +2866,30 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVAndPVCRecreateOnChange() {
 			initialComponent := &radixv1.RadixDeployComponent{Name: componentName, VolumeMounts: []radixv1.RadixVolumeMount{test.initialVolumeMount}, Identity: test.initialIdentity}
 			initialVolumeName, err := getVolumeMountVolumeName(&test.initialVolumeMount, componentName)
 			s.Require().NoError(err)
-			initialVolumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, appName, rd, initialComponent)
+			initialVolumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, appName, rd, initialComponent)
 			s.Require().NoError(err)
 			s.Require().Equal(initialVolumeName, initialVolumes[0].Name)
-			initialPVC, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), initialVolumes[0].PersistentVolumeClaim.ClaimName, metav1.GetOptions{})
+			initialPVC, err := s.getPVC(namespace, initialVolumes[0].PersistentVolumeClaim.ClaimName)
 			s.Require().NoError(err)
-			initialPV, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), initialPVC.Spec.VolumeName, metav1.GetOptions{})
+			initialPV, err := s.getPV(initialPVC.Spec.VolumeName)
 			s.Require().NoError(err)
 			s.NotNil(initialPV)
 
 			// Run sync with changedVolumeMount to verify recreation of new PV and PVC
 			changedComponent := &radixv1.RadixDeployComponent{Name: componentName, VolumeMounts: []radixv1.RadixVolumeMount{test.changedVolumeMount}, Identity: test.changedIdentity}
 
-			changedVolumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, appName, rd, changedComponent)
+			changedVolumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, appName, rd, changedComponent)
 			s.Require().NoError(err)
-			changedPVC, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).Get(context.Background(), changedVolumes[0].PersistentVolumeClaim.ClaimName, metav1.GetOptions{})
+			changedPVC, err := s.getPVC(namespace, changedVolumes[0].PersistentVolumeClaim.ClaimName)
 			s.Require().NoError(err)
-			changedPV, err := s.kubeClient.CoreV1().PersistentVolumes().Get(context.Background(), changedPVC.Spec.VolumeName, metav1.GetOptions{})
+			changedPV, err := s.getPV(changedPVC.Spec.VolumeName)
 			s.Require().NoError(err)
 
 			// Perform tests
-			pvcList, err := s.kubeClient.CoreV1().PersistentVolumeClaims(namespace).List(context.Background(), metav1.ListOptions{})
-			s.Require().NoError(err)
-			pvList, err := s.kubeClient.CoreV1().PersistentVolumes().List(context.Background(), metav1.ListOptions{})
-			s.Require().NoError(err)
+			pvcList := &corev1.PersistentVolumeClaimList{}
+			s.Require().NoError(s.dynamicClient.List(context.Background(), pvcList, client.InNamespace(namespace)))
+			pvList := &corev1.PersistentVolumeList{}
+			s.Require().NoError(s.dynamicClient.List(context.Background(), pvList))
 
 			if test.expectRecreate {
 				s.NotEqual(initialPVC.Name, changedPVC.Name)
@@ -2908,7 +2907,7 @@ func (s *volumeMountTestSuite) Test_RadixVolumeMountPVAndPVCRecreateOnChange() {
 }
 
 func (s *volumeMountTestSuite) ensureClaimName(appName string, rd *radixv1.RadixDeployment, component radixv1.RadixCommonDeployComponent, volumeName string) string {
-	volumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, appName, rd, component)
+	volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, appName, rd, component)
 	s.Require().NoError(err)
 	claimName := claimNameOf(volumes, volumeName)
 	s.Require().NotEmpty(claimName)
@@ -2918,9 +2917,9 @@ func (s *volumeMountTestSuite) ensureClaimName(appName string, rd *radixv1.Radix
 func (s *volumeMountTestSuite) ensureVolumes(component radixv1.RadixCommonDeployComponent) ([]corev1.Volume, error) {
 	const appName, envName = "any-app", "any-env"
 	rd := &radixv1.RadixDeployment{
-		Name: "any-rd", Namespace: testutils.CreateEnvNamespace(s.kubeClient, appName, envName),
+		Name: "any-rd", Namespace: s.createEnvNamespace(appName, envName),
 		Spec: radixv1.RadixDeploymentSpec{AppName: appName, Environment: envName},
 	}
-	volumes, _, err := EnsureComponentVolumes(context.Background(), s.kubeUtil, appName, rd, component)
+	volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, appName, rd, component)
 	return volumes, err
 }

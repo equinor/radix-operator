@@ -55,7 +55,7 @@ func Test_GetEnvVarsMetadataFromConfigMap(t *testing.T) {
 			Data: nil,
 		}
 
-		configMap, err := kube.GetEnvVarsMetadataFromConfigMap(context.Background(), &testConfigMap)
+		configMap, err := kube.GetEnvVarsMetadataFromConfigMap(&testConfigMap)
 		assert.NoError(t, err)
 		assert.NotNil(t, configMap)
 		assert.Len(t, configMap, 0)
@@ -75,7 +75,7 @@ func Test_GetEnvVarsMetadataFromConfigMap(t *testing.T) {
 											`},
 		}
 
-		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(context.Background(), &testConfigMap)
+		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(&testConfigMap)
 
 		assert.NoError(t, err)
 		assert.NotNil(t, metadataMap)
@@ -95,7 +95,7 @@ func Test_GetEnvVarsMetadataFromConfigMap(t *testing.T) {
 			Data: map[string]string{"metadata": "invalid-value"},
 		}
 
-		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(context.Background(), &testConfigMap)
+		metadataMap, err := kube.GetEnvVarsMetadataFromConfigMap(&testConfigMap)
 
 		assert.NotNil(t, err)
 		assert.Nil(t, metadataMap)
@@ -347,111 +347,6 @@ func Test_GetEnvVarsConfigMapAndMetadataMap(t *testing.T) {
 		assert.Equal(t, "val1", metadataMap["VAR1"].RadixConfigValue)
 		assert.NotNil(t, metadataMap["VAR3"])
 		assert.Equal(t, "", metadataMap["VAR3"].RadixConfigValue)
-	})
-}
-
-func Test_GetOrCreateEnvVarsConfigMapAndMetadataMap(t *testing.T) {
-	appName := "some-app"
-	namespace := "some-add-dev"
-	componentName := "comp1"
-
-	t.Run("Create new, when does not exists", func(t *testing.T) {
-		t.Parallel()
-		testEnv := getEnvironmentVariablesTestEnv()
-
-		envVarsConfigMap, envVarsMetadataConfigMap, err := testEnv.kubeUtil.GetOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, appName, componentName)
-
-		assert.NoError(t, err)
-		assert.NotNil(t, envVarsConfigMap)
-		assert.NotNil(t, envVarsConfigMap.Data)
-		assert.NotNil(t, envVarsMetadataConfigMap)
-		assert.NotNil(t, envVarsMetadataConfigMap.Data)
-		assert.Equal(t, "", envVarsMetadataConfigMap.Data["metadata"])
-	})
-
-	t.Run("Get existing", func(t *testing.T) {
-		t.Parallel()
-		testEnv := getEnvironmentVariablesTestEnv()
-		err := createConfigMap(testEnv.kubeUtil, namespace, &corev1.ConfigMap{
-			Name:      "env-vars-" + componentName,
-			Namespace: namespace,
-			Data: map[string]string{
-				"VAR1": "val1changed",
-				"VAR2": "val2",
-				"VAR3": "setVal3",
-			},
-		})
-		require.NoError(t, err)
-
-		err = createConfigMap(
-			testEnv.kubeUtil,
-			namespace,
-			&corev1.ConfigMap{
-				Name:      "env-vars-metadata-" + componentName,
-				Namespace: namespace,
-				Data: map[string]string{
-					"metadata": `
-							{
-								"VAR1":{"RadixConfigValue":"val1"},
-								"VAR3":{"RadixConfigValue":""}
-							}
-							`,
-				},
-			},
-		)
-		require.NoError(t, err)
-
-		envVarsConfigMap, envVarsMetadataConfigMap, err := testEnv.kubeUtil.GetOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), namespace, appName, componentName)
-
-		assert.NoError(t, err)
-		assert.NotNil(t, envVarsConfigMap)
-		assert.NotNil(t, envVarsConfigMap.Data)
-		assert.Len(t, envVarsConfigMap.Data, 3)
-		assert.NotNil(t, envVarsConfigMap.Data["VAR1"])
-		assert.Equal(t, "val1changed", envVarsConfigMap.Data["VAR1"])
-		assert.NotNil(t, envVarsConfigMap.Data["VAR2"])
-		assert.Equal(t, "val2", envVarsConfigMap.Data["VAR2"])
-		assert.NotNil(t, envVarsConfigMap.Data["VAR1"])
-		assert.Equal(t, "setVal3", envVarsConfigMap.Data["VAR3"])
-		assert.NotNil(t, envVarsMetadataConfigMap)
-		assert.NotNil(t, envVarsMetadataConfigMap.Data)
-		assert.NotNil(t, envVarsMetadataConfigMap.Data["metadata"])
-	})
-}
-
-func Test_BuildRadixConfigEnvVarsConfigMap(t *testing.T) {
-	appName := "some-app"
-	componentName := "comp1"
-	name := "env-vars-" + componentName
-	t.Run("Build", func(t *testing.T) {
-		t.Parallel()
-
-		envVarsConfigMap := kube.BuildRadixConfigEnvVarsConfigMap(appName, componentName)
-
-		assert.NotNil(t, envVarsConfigMap)
-		assert.NotNil(t, envVarsConfigMap.Data)
-		assert.Equal(t, name, envVarsConfigMap.ObjectMeta.Name)
-		assert.Equal(t, appName, envVarsConfigMap.ObjectMeta.Labels[kube.RadixAppLabel])
-		assert.Equal(t, componentName, envVarsConfigMap.ObjectMeta.Labels[kube.RadixComponentLabel])
-		assert.Equal(t, string(kube.EnvVarsConfigMap), envVarsConfigMap.ObjectMeta.Labels[kube.RadixConfigMapTypeLabel])
-	})
-}
-
-func Test_BuildRadixConfigEnvVarsMetadataConfigMap(t *testing.T) {
-	appName := "some-app"
-	componentName := "comp1"
-	name := "env-vars-metadata-" + componentName
-	t.Run("Build", func(t *testing.T) {
-		t.Parallel()
-
-		envVarsConfigMap := kube.BuildRadixConfigEnvVarsMetadataConfigMap(appName, componentName)
-
-		assert.NotNil(t, envVarsConfigMap)
-		assert.NotNil(t, envVarsConfigMap.Data)
-		assert.Equal(t, name, envVarsConfigMap.ObjectMeta.Name)
-		assert.Equal(t, appName, envVarsConfigMap.ObjectMeta.Labels[kube.RadixAppLabel])
-		assert.Equal(t, componentName, envVarsConfigMap.ObjectMeta.Labels[kube.RadixComponentLabel])
-		assert.Equal(t, string(kube.EnvVarsMetadataConfigMap), envVarsConfigMap.ObjectMeta.Labels[kube.RadixConfigMapTypeLabel])
 	})
 }
 

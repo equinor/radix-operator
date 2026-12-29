@@ -18,12 +18,14 @@ import (
 type KindCluster struct {
 	Name           string
 	KubeConfigPath string
+	NodeVersion    string
 	// Existed is true if the cluster already existed and was reused instead of created.
 	Existed bool
 }
 
-// NewKindCluster creates a new Kind cluster
-func NewKindCluster(ctx context.Context) (*KindCluster, error) {
+// NewKindCluster creates a new Kind cluster. nodeVersion selects the kindest/node image tag (e.g. v1.36.4);
+// an empty value uses the default node image of the installed Kind version.
+func NewKindCluster(ctx context.Context, nodeVersion string) (*KindCluster, error) {
 	tmpDir, err := os.MkdirTemp("", "kind-kubeconfig-*")
 	if err != nil {
 		return nil, fmt.Errorf("failed to create temp dir: %w", err)
@@ -32,6 +34,7 @@ func NewKindCluster(ctx context.Context) (*KindCluster, error) {
 	cluster := &KindCluster{
 		Name:           "radix-operator-e2e",
 		KubeConfigPath: filepath.Join(tmpDir, "kubeconfig"),
+		NodeVersion:    nodeVersion,
 	}
 
 	// Create Kind cluster
@@ -70,7 +73,11 @@ func (k *KindCluster) create(ctx context.Context) error {
 	}
 
 	// Create new cluster
-	cmd := exec.CommandContext(ctx, "kind", "create", "cluster", "--name", k.Name, "--kubeconfig", k.KubeConfigPath, "--wait", "5m")
+	args := []string{"create", "cluster", "--name", k.Name, "--kubeconfig", k.KubeConfigPath, "--wait", "5m"}
+	if k.NodeVersion != "" {
+		args = append(args, "--image", "kindest/node:"+k.NodeVersion)
+	}
+	cmd := exec.CommandContext(ctx, "kind", args...)
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
 	if err := cmd.Run(); err != nil {

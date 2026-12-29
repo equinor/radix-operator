@@ -98,6 +98,7 @@ func TestRadixApplicationWebhookSmokeTest(t *testing.T) {
 		rr := &v1.RadixRegistration{
 			Name: appName,
 			Spec: v1.RadixRegistrationSpec{
+				AppID:             v1.ULID{ULID: ulid.Make()},
 				CloneURL:          "git@github.com:equinor/" + appName + ".git",
 				AdGroups:          []string{"test-group"},
 				ConfigBranch:      "main",

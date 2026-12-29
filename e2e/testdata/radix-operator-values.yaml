@@ -62,6 +62,40 @@ config:
 
   # Mirrors the radix-flux override; "{{ARCH}}" is replaced with the host architecture at install time.
   runtime:
+    defaultArchitecture: "{{ARCH}}"
+    architectures:
+      amd64:
+        builderTemplate:
+          spec:
+            nodeSelector:
+              kubernetes.io/arch: amd64
+              kubernetes.io/os: linux
+        componentTemplate:
+          spec:
+            nodeSelector:
+              kubernetes.io/arch: amd64
+              kubernetes.io/os: linux
+        jobTemplate:
+          spec:
+            nodeSelector:
+              kubernetes.io/arch: amd64
+              kubernetes.io/os: linux
+      arm64:
+        builderTemplate:
+          spec:
+            nodeSelector:
+              kubernetes.io/arch: arm64
+              kubernetes.io/os: linux
+        componentTemplate:
+          spec:
+            nodeSelector:
+              kubernetes.io/arch: arm64
+              kubernetes.io/os: linux
+        jobTemplate:
+          spec:
+            nodeSelector:
+              kubernetes.io/arch: arm64
+              kubernetes.io/os: linux
     pipelineRunnerTemplate:
       overlay:
         spec:

@@ -4,13 +4,15 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/equinor/radix-operator/pkg/apis/kube"
+	"github.com/equinor/radix-operator/pkg/apis/defaults/k8s"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
-	"k8s.io/apimachinery/pkg/api/errors"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"github.com/rs/zerolog/log"
+	rbacv1 "k8s.io/api/rbac/v1"
 	kubelabels "k8s.io/apimachinery/pkg/labels"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 )
 
 const (
@@ -25,12 +27,10 @@ func getComponentSecretRbaclabels(appName, componentName string) kubelabels.Set 
 func (deploy *Deployment) grantAccessToExternalDnsSecrets(ctx context.Context, secretNames []string) error {
 	if len(secretNames) == 0 {
 		for _, roleName := range []string{externalDnsAdminRoleName, externalDnsReaderRoleName} {
-			err := deploy.kubeclient.RbacV1().Roles(deploy.radixDeployment.Namespace).Delete(ctx, roleName, metav1.DeleteOptions{})
-			if err != nil && !errors.IsNotFound(err) {
+			if err := deploy.dynamicClient.Delete(ctx, &rbacv1.Role{Name: roleName, Namespace: deploy.radixDeployment.Namespace}); client.IgnoreNotFound(err) != nil {
 				return fmt.Errorf("failed to delete external dns secret role: %w", err)
 			}
-			err = deploy.kubeclient.RbacV1().RoleBindings(deploy.radixDeployment.Namespace).Delete(ctx, roleName, metav1.DeleteOptions{})
-			if err != nil && !errors.IsNotFound(err) {
+			if err := deploy.dynamicClient.Delete(ctx, &rbacv1.RoleBinding{Name: roleName, Namespace: deploy.radixDeployment.Namespace}); client.IgnoreNotFound(err) != nil {
 				return fmt.Errorf("failed to delete external dns secret rolebinding: %w", err)
 			}
 		}
@@ -76,45 +76,116 @@ func (deploy *Deployment) grantAccessToComponentRuntimeSecrets(ctx context.Conte
 
 func (deploy *Deployment) grantAdminAccessToSecrets(ctx context.Context, roleName string, secretNames []string, extraLabels map[string]string) error {
 	namespace, registration := deploy.radixDeployment.Namespace, deploy.registration
-	subjects := utils.GetAppAdminRbacSubjects(deploy.cfg, registration)
-	role := kube.CreateManageSecretRole(registration.Name, roleName, secretNames, extraLabels)
-	roleBinding := kube.GetRolebindingToRoleForSubjectsWithLabels(role.ObjectMeta.Name, subjects, role.Labels)
+	roleLabels := labels.Merge(labels.ForApplicationName(registration.Name), extraLabels)
 
-	if err := deploy.kubeutil.ApplyRole(ctx, namespace, role); err != nil {
+	role := &rbacv1.Role{
+		Name:      roleName,
+		Namespace: namespace,
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, role, func() error {
+		role.Labels = labels.Merge(role.Labels, roleLabels)
+		role.Rules = []rbacv1.PolicyRule{
+			{
+				APIGroups:     []string{""},
+				Resources:     []string{"secrets"},
+				ResourceNames: secretNames,
+				Verbs:         []string{"get", "list", "watch", "update", "patch", "delete"},
+			},
+		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", role.Namespace).Str("role", role.Name).Str("op", string(op)).Msg("reconcile Role")
+	}
 
-	return deploy.kubeutil.ApplyRoleBinding(ctx, namespace, roleBinding)
+	rb := &rbacv1.RoleBinding{
+		Name:      roleName,
+		Namespace: namespace,
+	}
+	op, err = controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, rb, func() error {
+		rb.Labels = labels.Merge(rb.Labels, roleLabels)
+		rb.RoleRef = rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     k8s.KindRole,
+			Name:     roleName,
+		}
+		rb.Subjects = utils.GetAppAdminRbacSubjects(deploy.cfg, registration)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", rb.Namespace).Str("rolebinding", rb.Name).Str("op", string(op)).Msg("reconcile RoleBinding")
+	}
+	return nil
 }
 
 func (deploy *Deployment) grantReaderAccessToSecrets(ctx context.Context, roleName string, secretNames []string, extraLabels map[string]string) error {
 	namespace, registration := deploy.radixDeployment.Namespace, deploy.registration
+	roleLabels := labels.Merge(labels.ForApplicationName(registration.Name), extraLabels)
 
-	role := kube.CreateReadSecretRole(registration.Name, roleName, secretNames, extraLabels)
-	subjects := utils.GetAppReaderRbacSubjects(registration)
-	roleBinding := kube.GetRolebindingToRoleForSubjectsWithLabels(role.ObjectMeta.Name, subjects, role.Labels)
-
-	if err := deploy.kubeutil.ApplyRole(ctx, namespace, role); err != nil {
-		return err
+	role := &rbacv1.Role{
+		Name:      roleName,
+		Namespace: namespace,
 	}
-
-	return deploy.kubeutil.ApplyRoleBinding(ctx, namespace, roleBinding)
-}
-
-func (deploy *Deployment) garbageCollectRoleBindingsNoLongerInSpecForComponent(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
-	labelSelector := getComponentSecretRbaclabels(deploy.registration.Name, component.GetName()).String()
-	roleBindings, err := deploy.kubeutil.ListRoleBindingsWithSelector(ctx, deploy.radixDeployment.GetNamespace(), labelSelector)
-
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, role, func() error {
+		role.Labels = labels.Merge(role.Labels, roleLabels)
+		role.Rules = []rbacv1.PolicyRule{
+			{
+				APIGroups:     []string{""},
+				Resources:     []string{"secrets"},
+				ResourceNames: secretNames,
+				Verbs:         []string{"get", "list", "watch"},
+			},
+		}
+		return nil
+	})
 	if err != nil {
 		return err
 	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", role.Namespace).Str("role", role.Name).Str("op", string(op)).Msg("reconcile Role")
+	}
 
-	if len(roleBindings) > 0 {
-		for _, rb := range roleBindings {
-			err = deploy.kubeclient.RbacV1().RoleBindings(deploy.radixDeployment.GetNamespace()).Delete(ctx, rb.Name, metav1.DeleteOptions{})
-			if err != nil {
-				return err
-			}
+	rb := &rbacv1.RoleBinding{
+		Name:      roleName,
+		Namespace: namespace,
+	}
+	op, err = controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, rb, func() error {
+		rb.Labels = labels.Merge(rb.Labels, roleLabels)
+		rb.RoleRef = rbacv1.RoleRef{
+			APIGroup: rbacv1.GroupName,
+			Kind:     k8s.KindRole,
+			Name:     roleName,
+		}
+		rb.Subjects = utils.GetAppReaderRbacSubjects(registration)
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", rb.Namespace).Str("rolebinding", rb.Name).Str("op", string(op)).Msg("reconcile RoleBinding")
+	}
+	return nil
+}
+
+func (deploy *Deployment) garbageCollectRoleBindingsNoLongerInSpecForComponent(ctx context.Context, component radixv1.RadixCommonDeployComponent) error {
+	roleBindings := &rbacv1.RoleBindingList{}
+	if err := deploy.dynamicClient.List(ctx, roleBindings,
+		client.InNamespace(deploy.radixDeployment.GetNamespace()),
+		client.MatchingLabels(getComponentSecretRbaclabels(deploy.registration.Name, component.GetName())),
+	); err != nil {
+		return err
+	}
+
+	for _, rb := range roleBindings.Items {
+		if err := deploy.dynamicClient.Delete(ctx, &rb); client.IgnoreNotFound(err) != nil {
+			return err
 		}
 	}
 
@@ -122,20 +193,19 @@ func (deploy *Deployment) garbageCollectRoleBindingsNoLongerInSpecForComponent(c
 }
 
 func (deploy *Deployment) garbageCollectRoleBindingsNoLongerInSpec(ctx context.Context) error {
-	roleBindings, err := deploy.kubeutil.ListRoleBindings(ctx, deploy.radixDeployment.GetNamespace())
-	if err != nil {
+	roleBindings := &rbacv1.RoleBindingList{}
+	if err := deploy.dynamicClient.List(ctx, roleBindings, client.InNamespace(deploy.radixDeployment.GetNamespace())); err != nil {
 		return nil
 	}
 
-	for _, roleBinding := range roleBindings {
-		componentName, ok := RadixComponentNameFromComponentLabel(roleBinding)
+	for _, roleBinding := range roleBindings.Items {
+		componentName, ok := RadixComponentNameFromComponentLabel(&roleBinding)
 		if !ok {
 			continue
 		}
 
 		if !componentName.ExistInDeploymentSpec(deploy.radixDeployment) {
-			err = deploy.kubeclient.RbacV1().RoleBindings(deploy.radixDeployment.GetNamespace()).Delete(ctx, roleBinding.Name, metav1.DeleteOptions{})
-			if err != nil {
+			if err := deploy.dynamicClient.Delete(ctx, &roleBinding); client.IgnoreNotFound(err) != nil {
 				return err
 			}
 		}

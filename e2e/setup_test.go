@@ -98,8 +98,9 @@ const (
 )
 
 type Config struct {
-	SetupParallelism uint `envconfig:"E2E_SETUP_PARALLELISM" default:"0" desc:"Limits the number of active goroutines for building images and setting up kind cluster. Value 0 indicates no limit."`
-	CleanupOnFinish  bool `envconfig:"E2E_CLEANUP_ON_FINISH" default:"false" desc:"Cleanup resources after test finish."`
+	SetupParallelism uint   `envconfig:"E2E_SETUP_PARALLELISM" default:"0" desc:"Limits the number of active goroutines for building images and setting up kind cluster. Value 0 indicates no limit."`
+	CleanupOnFinish  bool   `envconfig:"E2E_CLEANUP_ON_FINISH" default:"false" desc:"Cleanup resources after test finish."`
+	KindNodeVersion  string `envconfig:"E2E_KIND_NODE_VERSION" default:"" desc:"Kubernetes version of the Kind node image (kindest/node:<version>), e.g. v1.36.4. Empty uses the Kind default. Only applies when the cluster is created, not when an existing cluster is reused."`
 }
 
 // TestMain is the entry point for e2e tests
@@ -132,7 +133,7 @@ func TestMain(m *testing.M) {
 	var testCluster *internal.KindCluster
 	eg.Go(func() error {
 		var err error
-		testCluster, err = internal.NewKindCluster(testContext)
+		testCluster, err = internal.NewKindCluster(testContext, cfg.KindNodeVersion)
 		return err
 	})
 
