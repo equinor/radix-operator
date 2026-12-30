@@ -1336,7 +1336,7 @@
                       "description": "Runtime defines environment specific target runtime requirements for the component",
                       "properties": {
                         "architecture": {
-                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
+                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                           "type": "string"
                         },
                         "nodeType": {
@@ -2636,7 +2636,7 @@
                 "description": "Runtime defines the target runtime requirements for the component",
                 "properties": {
                   "architecture": {
-                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
+                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                     "type": "string"
                   },
                   "nodeType": {
@@ -3693,7 +3693,7 @@
                       "description": "Runtime defines environment specific target runtime requirements for the job",
                       "properties": {
                         "architecture": {
-                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
+                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                           "type": "string"
                         },
                         "nodeType": {
@@ -4268,7 +4268,7 @@
                 "description": "Runtime defines target runtime requirements for the job",
                 "properties": {
                   "architecture": {
-                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
+                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                     "type": "string"
                   },
                   "nodeType": {

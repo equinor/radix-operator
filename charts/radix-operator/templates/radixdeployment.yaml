@@ -1188,7 +1188,7 @@ spec:
                         architecture:
                           description: CPU architecture target for the component or
                             job. When Architecture and NodeType are not defined, the
-                            Architecture defaults to amd64.
+                            workload will run on any available node.
                           type: string
                         nodeType:
                           description: |-
@@ -1839,7 +1839,7 @@ spec:
                         architecture:
                           description: CPU architecture target for the component or
                             job. When Architecture and NodeType are not defined, the
-                            Architecture defaults to amd64.
+                            workload will run on any available node.
                           type: string
                         nodeType:
                           description: |-
