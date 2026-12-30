@@ -133,6 +133,15 @@ config:
     pipelineBuilderTemplate:
       base: null # Defaults to content in file ./files/pipeline-builder-base.yaml
       overlay: null
+    tektonPodTemplate:
+      # Pod template for sub-pipeline (Tekton) pods. This is a Tekton pod.Template and not a Kubernetes PodTemplateSpec,
+      # so fields are set directly under base/overlay, without "spec". Does not set a nodeSelector or affinity by default.
+      # Ref https://tekton.dev/docs/pipelines/podtemplates/
+      base: null # Defaults to content in file ./files/tekton-pod-base.yaml
+      overlay: null
+      #   nodeSelector:
+      #     kubernetes.io/arch: amd64
+      #     kubernetes.io/os: linux
     oauth2ProxyTemplate:
       # Must expose port 4180!
       base: null # Defaults to content in file ./files/oauth2-proxy-base.yaml

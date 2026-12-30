@@ -232,6 +232,13 @@ config:
                   cpu: 800m
                   memory: 1G
 
+    # Tekton pod.Template, so fields are set without "spec".
+    tektonPodTemplate:
+      overlay:
+        nodeSelector:
+          kubernetes.io/arch: amd64
+          kubernetes.io/os: linux
+
     oauth2ProxyTemplate:
       overlay:
         spec:
@@ -395,3 +402,11 @@ These values are the Kubernetes defaults in every version the chart supports (`>
 - **Fields in an overlay:** a field you add there that has a Kubernetes default (for example `ports`, probes, or volume sources with a `defaultMode`) must also set that default explicitly.
 
 The e2e test `TestComponentTemplateIncludesServerDefaults` ([e2e/runtime_template_defaults_test.go](../e2e/runtime_template_defaults_test.go)) is a sanity check: it dry-runs a Deployment built from the component template and fails if the API server adds anything. The e2e tests run on a Kind cluster whose Kubernetes version is set by `E2E_KIND_NODE_VERSION` (`v1.36.4` in `make test-e2e`, see [e2e/README.md](../e2e/README.md#kubernetes-version)). Run this test when upgrading Kubernetes, and add any newly reported defaults to the base templates.
+
+### 7. `tektonPodTemplate` is a Tekton `pod.Template`
+
+`tektonPodTemplate` configures the pods of sub-pipelines. It defaults to [charts/radix-operator/files/tekton-pod-base.yaml](../charts/radix-operator/files/tekton-pod-base.yaml), and differs from the other templates:
+
+- **No `spec`, `metadata` or `containers`:** `base` and `overlay` are typed as a [Tekton pod template](https://tekton.dev/docs/pipelines/podtemplates/), so fields such as `nodeSelector` and `tolerations` are set directly under `base`/`overlay`. Unknown fields, such as `spec`, are ignored.
+- **No default node scheduling:** `architectures` and `nodeTypes` are not applied. Set `nodeSelector` or `affinity` in `tektonPodTemplate.overlay` if the cluster has nodes that cannot run sub-pipeline images, for example a mix of `amd64` and `arm64` nodes.
+- **`imagePullSecrets` is atomic:** `overlay` replaces the list from `base`. Secrets for private image hubs and `config.common.externalRegistryAuthSecret` are always added to the result.

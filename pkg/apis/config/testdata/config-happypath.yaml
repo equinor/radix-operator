@@ -122,6 +122,15 @@ runtime:
         containers:
           - name: build
             image: ghcr.io/equinor/radix/builder:1.2.0            
+  tektonPodTemplate:
+    base:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+    overlay:
+      nodeSelector:
+        kubernetes.io/arch: amd64-tekton
+        kubernetes.io/os: linux
   jobSchedulerTemplate:
     base:
       spec:

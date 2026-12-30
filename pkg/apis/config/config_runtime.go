@@ -5,6 +5,7 @@ import (
 
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
+	"github.com/tektoncd/pipeline/pkg/apis/pipeline/pod"
 	corev1 "k8s.io/api/core/v1"
 )
 
@@ -27,11 +28,19 @@ type RuntimeConfig struct {
 	JobTemplate                RuntimeBaseOverlayPodConfig `json:"jobTemplate"`
 	Oauth2ProxyTemplate        RuntimeBaseOverlayPodConfig `json:"oauth2ProxyTemplate"`
 	Oauth2SessionStoreTemplate RuntimeBaseOverlayPodConfig `json:"oauth2SessionStoreTemplate"`
+
+	// TektonPodTemplate configures the pods of sub-pipeline PipelineRuns.
+	TektonPodTemplate RuntimeBaseOverlayTektonPodConfig `json:"tektonPodTemplate"`
 }
 
 type RuntimeBaseOverlayPodConfig struct {
 	Base    corev1.PodTemplateSpec `json:"base" required:"true"`
 	Overlay corev1.PodTemplateSpec `json:"overlay"`
+}
+
+type RuntimeBaseOverlayTektonPodConfig struct {
+	Base    pod.Template `json:"base" required:"true"`
+	Overlay pod.Template `json:"overlay"`
 }
 
 type NodeTypeConfig struct {

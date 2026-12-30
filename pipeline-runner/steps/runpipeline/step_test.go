@@ -12,6 +12,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/wait"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/runpipeline"
 	"github.com/equinor/radix-operator/pkg/apis/config"
+	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -25,10 +26,10 @@ import (
 	tektonclient "github.com/tektoncd/pipeline/pkg/client/clientset/versioned"
 	tektonfake "github.com/tektoncd/pipeline/pkg/client/clientset/versioned/fake"
 	"go.uber.org/mock/gomock"
-	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/yaml"
 )
 
 const (
@@ -69,62 +70,124 @@ func (s *stepTestSuite) SetupSubTest() {
 }
 
 func (s *stepTestSuite) Test_RunPipeline_TaskRunTemplate() {
-	mockCtrl := gomock.NewController(s.T())
-	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
-	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
-	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
-		WithEnvironment(env1, branchMain)
-	rr := rrBuilder.BuildRR()
-	pipelineInfo := &model.PipelineInfo{
-		PipelineArguments: model.PipelineArguments{
-			AppName:       appName,
-			ImageTag:      radixImageTag,
-			JobName:       radixPipelineJobName,
-			GitRef:        branchMain,
-			GitRefType:    string(radixv1.GitRefBranch),
-			PipelineType:  string(radixv1.BuildDeploy),
-			ToEnvironment: env1,
+	testCases := map[string]struct {
+		configYaml          string
+		privateImageHubs    radixv1.PrivateImageHubEntries
+		expectedPodTemplate string
+	}{
+		"base is used when overlay is not set": {
+			configYaml: `
+runtime:
+  tektonPodTemplate:
+    base:
+      securityContext:
+        runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
+      automountServiceAccountToken: false`,
+			expectedPodTemplate: `
+securityContext:
+  runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
+automountServiceAccountToken: false`,
 		},
-		RadixApplication:             raBuilder.BuildRA(),
-		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{{Environment: "any", PipelineFile: "any"}},
-	}
-	ctx := context.Background()
-	_, err := s.radixClient.RadixV1().RadixRegistrations().Create(ctx, rr, metav1.CreateOptions{})
-	s.Require().NoError(err)
-	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-	step.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
-
-	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   radixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
-		Spec:   pipelinev1.PipelineSpec{},
-	}, metav1.CreateOptions{})
-	s.Require().NoError(err)
-
-	err = step.Run(ctx, pipelineInfo)
-	s.Require().NoError(err)
-
-	l, err := s.tknClient.TektonV1().PipelineRuns(pipelineInfo.GetAppNamespace()).List(ctx, metav1.ListOptions{})
-	s.Require().NoError(err)
-	s.Assert().NotEmpty(l.Items)
-
-	expected := pipelinev1.PipelineTaskRunTemplate{
-		ServiceAccountName: utils.GetSubPipelineServiceAccountName(env1),
-		PodTemplate: &pod.Template{
-			SecurityContext: &corev1.PodSecurityContext{
-				RunAsNonRoot:   new(true),
-				SeccompProfile: &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault},
-			},
-			NodeSelector: map[string]string{
-				corev1.LabelArchStable: "amd64",
-				corev1.LabelOSStable:   "linux",
-			},
-			AutomountServiceAccountToken: new(false),
+		"overlay is merged onto base": {
+			configYaml: `
+runtime:
+  tektonPodTemplate:
+    base:
+      securityContext:
+        runAsNonRoot: true
+      automountServiceAccountToken: false
+    overlay:
+      securityContext:
+        runAsUser: 1000
+      nodeSelector:
+        kubernetes.io/arch: arm64`,
+			expectedPodTemplate: `
+securityContext:
+  runAsNonRoot: true
+  runAsUser: 1000
+automountServiceAccountToken: false
+nodeSelector:
+  kubernetes.io/arch: arm64`,
+		},
+		"generated image pull secrets are added to configured secrets without duplicates": {
+			configYaml: `
+common:
+  externalRegistryAuthSecret: external-auth
+runtime:
+  tektonPodTemplate:
+    overlay:
+      imagePullSecrets:
+        - name: configured
+        - name: external-auth`,
+			privateImageHubs: radixv1.PrivateImageHubEntries{"registry.example.com": {Username: "any"}},
+			expectedPodTemplate: `
+imagePullSecrets:
+  - name: configured
+  - name: external-auth
+  - name: ` + defaults.PrivateImageHubSecretName,
 		},
 	}
-	s.Assert().Equal(expected, l.Items[0].Spec.TaskRunTemplate)
-	s.Assert().Equal(l.Items[0].Labels[kube.RadixAppIDLabel], rr.Spec.AppID.String(), "mismatching app ID label in PipelineRun")
+
+	for testName, testCase := range testCases {
+		s.Run(testName, func() {
+			mockCtrl := gomock.NewController(s.T())
+			completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
+			completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
+			rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+			ra := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+				WithEnvironment(env1, branchMain).BuildRA()
+			ra.Spec.PrivateImageHubs = testCase.privateImageHubs
+			rr := rrBuilder.BuildRR()
+			pipelineInfo := &model.PipelineInfo{
+				PipelineArguments: model.PipelineArguments{
+					AppName:       appName,
+					ImageTag:      radixImageTag,
+					JobName:       radixPipelineJobName,
+					GitRef:        branchMain,
+					GitRefType:    string(radixv1.GitRefBranch),
+					PipelineType:  string(radixv1.BuildDeploy),
+					ToEnvironment: env1,
+				},
+				RadixApplication:             ra,
+				EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{{Environment: "any", PipelineFile: "any"}},
+			}
+			var cfg config.Config
+			s.Require().NoError(yaml.Unmarshal([]byte(testCase.configYaml), &cfg))
+
+			ctx := context.Background()
+			_, err := s.radixClient.RadixV1().RadixRegistrations().Create(ctx, rr, metav1.CreateOptions{})
+			s.Require().NoError(err)
+			step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
+			step.Init(ctx, cfg, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+
+			_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
+				Name:   radixPipelineJobName,
+				Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
+				Spec:   pipelinev1.PipelineSpec{},
+			}, metav1.CreateOptions{})
+			s.Require().NoError(err)
+
+			err = step.Run(ctx, pipelineInfo)
+			s.Require().NoError(err)
+
+			l, err := s.tknClient.TektonV1().PipelineRuns(pipelineInfo.GetAppNamespace()).List(ctx, metav1.ListOptions{})
+			s.Require().NoError(err)
+			s.Require().Len(l.Items, 1)
+
+			expectedPodTemplate := &pod.Template{}
+			s.Require().NoError(yaml.UnmarshalStrict([]byte(testCase.expectedPodTemplate), expectedPodTemplate))
+			expected := pipelinev1.PipelineTaskRunTemplate{
+				ServiceAccountName: utils.GetSubPipelineServiceAccountName(env1),
+				PodTemplate:        expectedPodTemplate,
+			}
+			s.Assert().Equal(expected, l.Items[0].Spec.TaskRunTemplate)
+			s.Assert().Equal(l.Items[0].Labels[kube.RadixAppIDLabel], rr.Spec.AppID.String(), "mismatching app ID label in PipelineRun")
+		})
+	}
 }
 
 func (s *stepTestSuite) Test_RunPipeline_RadixParam() {

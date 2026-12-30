@@ -69,6 +69,9 @@ data:
         "pipelineBuilderTemplate" (dict
           "base" (.Values.config.runtime.pipelineBuilderTemplate.base | default (tpl (.Files.Get "files/pipeline-builder-base.yaml") . | fromYaml))
         )
+        "tektonPodTemplate" (dict
+          "base" (.Values.config.runtime.tektonPodTemplate.base | default (tpl (.Files.Get "files/tekton-pod-base.yaml") . | fromYaml))
+        )
         "componentTemplate" (dict
           "base" (.Values.config.runtime.componentTemplate.base | default (tpl (.Files.Get "files/component-base.yaml") . | fromYaml))
         )

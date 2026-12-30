@@ -100,11 +100,11 @@ Source: `buildSubPipelineTasks`, `sanitizeAzureSkipContainersAnnotation`, `ensur
 Source: `buildPipelineRun` and `buildPipelineRunPodTemplate` in [runpipeline/step.go](../../runpipeline/step.go). The user cannot set any of these:
 
 - `serviceAccountName`: `subpipeline-<env>-sa`.
-- Pod template:
+- Pod template, merged from `config.runtime.tektonPodTemplate.base` and `overlay` in the radix-operator Helm values. A cluster administrator who replaces `base` must keep the security settings below. The default [tekton-pod-base.yaml](../../../../charts/radix-operator/files/tekton-pod-base.yaml) sets:
   - `automountServiceAccountToken: false`
   - pod `securityContext.runAsNonRoot: true` and `seccompProfile: {type: RuntimeDefault}`. The seccomp profile also applies to Tekton's own init containers (`prepare`, `place-scripts`).
-  - `nodeSelector` set to `amd64`/`linux`
-  - `imagePullSecrets` for the private image hubs and the external registry, if configured. The kubelet uses these to pull images; containers cannot read them.
+- Node scheduling is not set by default. Configure `nodeSelector` or `affinity` in `config.runtime.tektonPodTemplate.overlay`.
+- `imagePullSecrets` for the private image hubs and the external registry, if configured, are added to the pod template. The kubelet uses these to pull images; containers cannot read them.
 - No workspace bindings. A pipeline that declares a required workspace cannot run.
 - `taskRunSpecs` contains only defaults.
 
