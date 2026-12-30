@@ -14,6 +14,7 @@ import (
 	reflect "reflect"
 
 	model "github.com/equinor/radix-operator/pipeline-runner/model"
+	config "github.com/equinor/radix-operator/pkg/apis/config"
 	pipeline "github.com/equinor/radix-operator/pkg/apis/pipeline"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	versioned "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
@@ -160,15 +161,15 @@ func (mr *MockStepMockRecorder) ImplementationForType() *gomock.Call {
 }
 
 // Init mocks base method.
-func (m *MockStep) Init(arg0 context.Context, arg1 kubernetes.Interface, arg2 versioned.Interface, arg3 client.Client, arg4 versioned0.Interface, arg5 *v1.RadixRegistration) {
+func (m *MockStep) Init(arg0 context.Context, arg1 config.Config, arg2 kubernetes.Interface, arg3 versioned.Interface, arg4 client.Client, arg5 versioned0.Interface, arg6 *v1.RadixRegistration) {
 	m.ctrl.T.Helper()
-	m.ctrl.Call(m, "Init", arg0, arg1, arg2, arg3, arg4, arg5)
+	m.ctrl.Call(m, "Init", arg0, arg1, arg2, arg3, arg4, arg5, arg6)
 }
 
 // Init indicates an expected call of Init.
-func (mr *MockStepMockRecorder) Init(arg0, arg1, arg2, arg3, arg4, arg5 any) *gomock.Call {
+func (mr *MockStepMockRecorder) Init(arg0, arg1, arg2, arg3, arg4, arg5, arg6 any) *gomock.Call {
 	mr.mock.ctrl.T.Helper()
-	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Init", reflect.TypeOf((*MockStep)(nil).Init), arg0, arg1, arg2, arg3, arg4, arg5)
+	return mr.mock.ctrl.RecordCallWithMethodType(mr.mock, "Init", reflect.TypeOf((*MockStep)(nil).Init), arg0, arg1, arg2, arg3, arg4, arg5, arg6)
 }
 
 // Run mocks base method.

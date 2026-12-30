@@ -46,3 +46,16 @@ spec:
         - environment: dev
           runtime:
             architecture: arm64
+  jobs:
+    - name: job-default
+      image: docker.io/busybox:1.36
+      schedulerPort: 8000
+      payload:
+        path: /job-default/payload
+    - name: job-arm64
+      image: docker.io/busybox:1.36
+      schedulerPort: 8001
+      payload:
+        path: /job-arm64/payload
+      runtime:
+        architecture: arm64

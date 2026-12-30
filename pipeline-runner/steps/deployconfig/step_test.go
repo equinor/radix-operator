@@ -12,6 +12,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/internal/watcher"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/deployconfig"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/test"
@@ -580,7 +581,7 @@ func (s *deployConfigTestSuite) TestDeployConfig() {
 			radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(len(affectedEnvs))
 
 			cli := deployconfig.NewDeployConfigStep(radixDeploymentWatcher)
-			cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+			cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 			if err := cli.Run(context.Background(), pipelineInfo); err != nil {
 				t.Logf("Error: %v", err)
 				s.Require().NoError(err)

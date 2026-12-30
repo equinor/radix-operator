@@ -9,8 +9,10 @@ import (
 
 	"github.com/equinor/radix-operator/pipeline-runner/internal/watcher"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
+	"github.com/equinor/radix-operator/pipeline-runner/steps/applyconfig"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/deploy"
 	internaltest "github.com/equinor/radix-operator/pipeline-runner/steps/internal/test"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -59,7 +61,7 @@ func (s *deployTestSuite) Test_EmptyTargetEnvironments_SkipDeployment() {
 	radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 	radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Times(0)
 	cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-	cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 	err := cli.Run(context.Background(), pipelineInfo)
 	s.Require().NoError(err)
 }
@@ -161,7 +163,7 @@ func (s *deployTestSuite) TestDeploy_PromotionSetup_ShouldCreateNamespacesForAll
 	radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 	radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 	cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-	cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 	err := cli.Run(context.Background(), pipelineInfo)
 	s.Require().NoError(err)
 
@@ -243,7 +245,7 @@ func (s *deployTestSuite) Test_RadixConfigHashAnnotation() {
 	radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 	radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 	cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-	cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		RadixApplication:   ra,
@@ -278,7 +280,7 @@ func (s *deployTestSuite) Test_RadixBuildSecretHashAnnotation_BuildSecretSet() {
 	radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 	radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 	cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-	cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		RadixApplication:   ra,
@@ -312,7 +314,7 @@ func (s *deployTestSuite) Test_RadixBuildSecretHashAnnotation_BuildSecretNot() {
 	radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 	radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 	cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-	cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		RadixApplication:   ra,
@@ -346,7 +348,7 @@ func (s *deployTestSuite) TestDeploy_RadixCommitLabel_FromGitCommitHashIfSet() {
 	radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 	radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 	cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-	cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	const commitID = "222ca8595c5283a9d0f17a623b9255a0d9866a2e"
 
@@ -390,7 +392,7 @@ func (s *deployTestSuite) TestDeploy_RadixCommitLabel_FromCommtIdIfGitCommitHash
 	radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 	radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 	cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-	cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	const commitID = "222ca8595c5283a9d0f17a623b9255a0d9866a2e"
 
@@ -448,7 +450,7 @@ func (s *deployTestSuite) TestDeploy_WaitActiveDeployment() {
 			radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 			radixDeploymentWatcher.EXPECT().WaitForActive(context.Background(), namespace, radixDeploymentNameMatcher{envName: envName, imageTag: anyImageTag}).Return(ts.watcherError)
 			cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-			cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+			cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 			pipelineInfo := &model.PipelineInfo{
 				PipelineArguments: model.PipelineArguments{
@@ -628,7 +630,7 @@ func (s *deployTestSuite) TestDeploy_CommandAndArgs() {
 			radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
 			radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
 			cli := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
-			cli.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+			cli.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 			pipelineInfo := &model.PipelineInfo{
 				PipelineArguments: model.PipelineArguments{
@@ -663,6 +665,158 @@ func (s *deployTestSuite) TestDeploy_CommandAndArgs() {
 			job2 := rd.GetJobComponentByName("job2")
 			assert.Empty(t, job2.GetCommand(), "command in job 2 should be empty")
 			assert.Empty(t, job2.GetArgs(), "args in job 2 should be empty")
+		})
+	}
+}
+
+func (s *deployTestSuite) Test_Deploy_SetsDefaultArchitectureOnRadixDeployment() {
+	const envName = "dev"
+
+	configScenarios := map[string]struct {
+		runtimeCfg    config.RuntimeConfig
+		expectedNil   *radixv1.Runtime
+		expectedEmpty *radixv1.Runtime
+	}{
+		"with default architecture configured": {
+			runtimeCfg: config.RuntimeConfig{
+				DefaultArchitecture: "amd64",
+			},
+			expectedNil:   &radixv1.Runtime{Architecture: "amd64"},
+			expectedEmpty: &radixv1.Runtime{Architecture: "amd64"},
+		},
+		"with empty default architecture and no architectures or nodeTypes": {
+			runtimeCfg:    config.RuntimeConfig{},
+			expectedNil:   nil,
+			expectedEmpty: &radixv1.Runtime{},
+		},
+	}
+
+	for cfgName, cfgScenario := range configScenarios {
+		s.Run(cfgName, func() {
+			s.SetupTest()
+			ra := test.Load[*radixv1.RadixApplication]("testdata/ra-runtime-architecture.yaml")
+			appName := ra.GetName()
+			rr := utils.NewRegistrationBuilder().WithName(appName).BuildRR()
+			_, err := s.radixClient.RadixV1().RadixRegistrations().Create(context.Background(), rr, metav1.CreateOptions{})
+			s.Require().NoError(err)
+
+			cfg := config.Config{
+				Runtime: cfgScenario.runtimeCfg,
+			}
+
+			pipelineInfo := &model.PipelineInfo{
+				PipelineArguments: model.PipelineArguments{
+					PipelineType: string(radixv1.BuildDeploy),
+					JobName:      "any-job-name",
+					ImageTag:     "any-image-tag",
+					GitRef:       "main",
+					GitRefType:   string(radixv1.GitRefBranch),
+				},
+				RadixApplication:   ra,
+				TargetEnvironments: []model.TargetEnvironment{{Environment: envName}},
+			}
+
+			applyStep := applyconfig.NewApplyConfigStep()
+			applyStep.Init(context.Background(), cfg, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+			s.Require().NoError(applyStep.Run(context.Background(), pipelineInfo))
+
+			namespaceWatcher := watcher.NewMockNamespaceWatcher(s.ctrl)
+			namespaceWatcher.EXPECT().WaitFor(gomock.Any(), gomock.Any()).Return(nil).Times(1)
+			radixDeploymentWatcher := watcher.NewMockRadixDeploymentWatcher(s.ctrl)
+			radixDeploymentWatcher.EXPECT().WaitForActive(gomock.Any(), gomock.Any(), gomock.Any()).Return(nil).Times(1)
+
+			deployStep := deploy.NewDeployStep(namespaceWatcher, radixDeploymentWatcher)
+			deployStep.Init(context.Background(), cfg, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+			s.Require().NoError(deployStep.Run(context.Background(), pipelineInfo))
+
+			rds, err := s.radixClient.RadixV1().RadixDeployments(utils.GetEnvironmentNamespace(appName, envName)).List(context.Background(), metav1.ListOptions{})
+			s.Require().NoError(err)
+			s.Require().Len(rds.Items, 1)
+			rd := rds.Items[0]
+
+			scenarios := map[string]struct {
+				name            string
+				isJob           bool
+				expectedRuntime *radixv1.Runtime
+			}{
+				"component without runtime": {
+					name:            "comp-no-runtime",
+					expectedRuntime: cfgScenario.expectedNil,
+				},
+				"component with empty runtime": {
+					name:            "comp-empty-runtime",
+					expectedRuntime: cfgScenario.expectedEmpty,
+				},
+				"component with explicit architecture keeps it": {
+					name:            "comp-explicit-arch",
+					expectedRuntime: &radixv1.Runtime{Architecture: "arm64"},
+				},
+				"component with env architecture override uses env architecture": {
+					name:            "comp-env-override-arch",
+					expectedRuntime: &radixv1.Runtime{Architecture: "arm64"},
+				},
+				"component with env empty runtime": {
+					name:            "comp-env-cleared-runtime",
+					expectedRuntime: cfgScenario.expectedEmpty,
+				},
+				"component with nodeType keeps nodeType without setting architecture": {
+					name:            "comp-nodetype",
+					expectedRuntime: &radixv1.Runtime{NodeType: new("gpu")},
+				},
+				"component with env clearing nodeType": {
+					name:            "comp-env-cleared-nodetype",
+					expectedRuntime: cfgScenario.expectedEmpty,
+				},
+				"job without runtime": {
+					name:            "job-no-runtime",
+					isJob:           true,
+					expectedRuntime: cfgScenario.expectedNil,
+				},
+				"job with empty runtime": {
+					name:            "job-empty-runtime",
+					isJob:           true,
+					expectedRuntime: cfgScenario.expectedEmpty,
+				},
+				"job with explicit architecture keeps it": {
+					name:            "job-explicit-arch",
+					isJob:           true,
+					expectedRuntime: &radixv1.Runtime{Architecture: "arm64"},
+				},
+				"job with env architecture override uses env architecture": {
+					name:            "job-env-override-arch",
+					isJob:           true,
+					expectedRuntime: &radixv1.Runtime{Architecture: "arm64"},
+				},
+				"job with env empty runtime": {
+					name:            "job-env-cleared-runtime",
+					isJob:           true,
+					expectedRuntime: cfgScenario.expectedEmpty,
+				},
+				"job with nodeType keeps nodeType without setting architecture": {
+					name:            "job-nodetype",
+					isJob:           true,
+					expectedRuntime: &radixv1.Runtime{NodeType: new("gpu")},
+				},
+				"job with env clearing nodeType": {
+					name:            "job-env-cleared-nodetype",
+					isJob:           true,
+					expectedRuntime: cfgScenario.expectedEmpty,
+				},
+			}
+
+			for testName, sc := range scenarios {
+				s.T().Run(testName, func(t *testing.T) {
+					if sc.isJob {
+						job := rd.GetJobComponentByName(sc.name)
+						s.Require().NotNil(job, "expected job %s in RadixDeployment", sc.name)
+						assert.Equal(t, sc.expectedRuntime, job.Runtime)
+					} else {
+						comp := rd.GetComponentByName(sc.name)
+						s.Require().NotNil(comp, "expected component %s in RadixDeployment", sc.name)
+						assert.Equal(t, sc.expectedRuntime, comp.Runtime)
+					}
+				})
+			}
 		})
 	}
 }

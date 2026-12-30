@@ -7,6 +7,7 @@ import (
 
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
@@ -94,7 +95,7 @@ func TestConstructForTargetEnvironment_PicksTheCorrectEnvironmentConfig(t *testi
 					Branch:   "anybranch",
 				},
 			}
-			rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: testcase.environment}, testcase.expectedGitCommitHash, testcase.expectedGitTags, "anyhash", "anybuildsecrethash")
+			rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: testcase.environment}, testcase.expectedGitCommitHash, testcase.expectedGitTags, "anyhash", "anybuildsecrethash")
 			require.NoError(t, err)
 
 			assert.Equal(t, testcase.expectedReplicas, *rd.Spec.Components[0].Replicas, "Number of replicas wasn't as expected")
@@ -161,11 +162,11 @@ func TestConstructForTargetEnvironments_PicksTheCorrectReplicas(t *testing.T) {
 					Branch:   "anybranch",
 				},
 			}
-			rdEnv1, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: envName1}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
+			rdEnv1, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: envName1}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
 			require.NoError(t, err)
 			assert.Equal(t, ts.expectedEnvironment1Replicas, rdEnv1.Spec.Components[0].Replicas, "Environment 1 Number of replicas wasn't as expected")
 
-			rdEnv2, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: envName2}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
+			rdEnv2, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: envName2}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
 			require.NoError(t, err)
 			assert.Equal(t, ts.expectedEnvironment2Replicas, rdEnv2.Spec.Components[0].Replicas, "Environment 2 Number of replicas wasn't as expected")
 		})
@@ -221,7 +222,7 @@ func TestConstructForTargetEnvironment_AlwaysPullImageOnDeployOverride(t *testin
 			Branch:   "anybranch",
 		},
 	}
-	rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: "dev"}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
+	rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: "dev"}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
 	require.NoError(t, err)
 
 	t.Log(rd.Spec.Components[0].Name)
@@ -231,7 +232,7 @@ func TestConstructForTargetEnvironment_AlwaysPullImageOnDeployOverride(t *testin
 	t.Log(rd.Spec.Components[2].Name)
 	assert.False(t, rd.Spec.Components[2].AlwaysPullImageOnDeploy)
 
-	rd, err = ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: "prod"}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
+	rd, err = ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: "prod"}, "anycommit", "anytag", "anyhash", "anybuildsecrethash")
 	require.NoError(t, err)
 
 	t.Log(rd.Spec.Components[0].Name)
@@ -258,7 +259,7 @@ func TestConstructForTargetEnvironment_GetCommitID(t *testing.T) {
 			Branch:   "anybranch",
 		},
 	}
-	rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: "dev"}, "commit-abc", "anytags", "anyhash", "anybuildsecrethash")
+	rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: "dev"}, "commit-abc", "anytags", "anyhash", "anybuildsecrethash")
 	require.NoError(t, err)
 
 	assert.Equal(t, "commit-abc", rd.ObjectMeta.Labels[kube.RadixCommitLabel])
@@ -318,7 +319,7 @@ func TestConstructForTargetEnvironment_GetCommitsToDeploy(t *testing.T) {
 				ComponentsToDeploy: []string{"comp1", "job1"},
 			},
 		}
-		rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: "dev", ActiveRadixDeployment: activeRadixDeployment}, commit2, gitTag2, "anyhash", "anybuildsecrethash")
+		rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: "dev", ActiveRadixDeployment: activeRadixDeployment}, commit2, gitTag2, "anyhash", "anybuildsecrethash")
 		require.NoError(t, err)
 
 		comp1, ok := slice.FindFirst(rd.Spec.Components, func(component radixv1.RadixDeployComponent) bool { return component.GetName() == "comp1" })
@@ -356,7 +357,7 @@ func TestConstructForTargetEnvironment_GetCommitsToDeploy(t *testing.T) {
 				Branch:   "anybranch",
 			},
 		}
-		rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: "dev", ActiveRadixDeployment: activeRadixDeployment}, commit2, gitTag2, "anyhash", "anybuildsecrethash")
+		rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: "dev", ActiveRadixDeployment: activeRadixDeployment}, commit2, gitTag2, "anyhash", "anybuildsecrethash")
 		require.NoError(t, err)
 
 		comp1, ok := slice.FindFirst(rd.Spec.Components, func(component radixv1.RadixDeployComponent) bool { return component.GetName() == "comp1" })
@@ -429,7 +430,7 @@ func Test_ConstructForTargetEnvironment_Identity(t *testing.T) {
 			},
 		}
 
-		rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: envName}, "anycommit", "anytags", "anyhash", "anybuildsecrethash")
+		rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: envName}, "anycommit", "anytags", "anyhash", "anybuildsecrethash")
 		require.NoError(t, err)
 		assert.Equal(t, scenario.expected, rd.Spec.Components[0].Identity)
 	}
@@ -451,7 +452,7 @@ func Test_ConstructForTargetEnvironment_Identity(t *testing.T) {
 				Branch:   "anybranch",
 			},
 		}
-		rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: envName}, "anycommit", "anytags", "anyhash", "anybuildsecrethash")
+		rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: envName}, "anycommit", "anytags", "anyhash", "anybuildsecrethash")
 		require.NoError(t, err)
 		assert.Equal(t, scenario.expected, rd.Spec.Jobs[0].Identity)
 	}
@@ -537,7 +538,7 @@ func Test_ConstructForTargetEnvironment_BuildCacheAnnotations(t *testing.T) {
 				},
 			}
 
-			rd, err := ConstructForTargetEnvironment(context.Background(), pipelineInfo, model.TargetEnvironment{Environment: envName}, "anycommit", "anytags", "anyhash", "anybuildsecrethash")
+			rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: envName}, "anycommit", "anytags", "anyhash", "anybuildsecrethash")
 			require.NoError(t, err)
 			assert.Equal(t, scenario.expectedAnnotationUseBuildCache, rd.Annotations[kube.RadixUseBuildCache], "UseBuildCache annotation not as expected")
 			assert.Equal(t, scenario.expectedAnnotationRefreshBuildCache, rd.Annotations[kube.RadixRefreshBuildCache], "RefreshBuildCache annotation not as expected")
@@ -569,6 +570,61 @@ func Test_GetGitRefNameFromDeployment(t *testing.T) {
 
 	rd = utils.NewDeploymentBuilder().BuildRD()
 	assert.Equal(t, "", GetGitRefNameFromDeployment(rd))
+}
+
+func Test_ConstructForTargetEnvironment_SetsRuntimeOnComponentsAndJobs(t *testing.T) {
+	const envName = "dev"
+
+	scenarios := map[string]struct {
+		componentRuntime *radixv1.Runtime
+		jobRuntime       *radixv1.Runtime
+	}{
+		"default architecture on component and job": {
+			componentRuntime: &radixv1.Runtime{Architecture: "amd64"},
+			jobRuntime:       &radixv1.Runtime{Architecture: "amd64"},
+		},
+		"explicit architecture and nodeType": {
+			componentRuntime: &radixv1.Runtime{Architecture: "arm64"},
+			jobRuntime:       &radixv1.Runtime{NodeType: new("gpu")},
+		},
+	}
+
+	for name, sc := range scenarios {
+		t.Run(name, func(t *testing.T) {
+			ra := utils.ARadixApplication().
+				WithAppName("runtime-app").
+				WithEnvironment(envName, "main").
+				WithComponents(
+					utils.AnApplicationComponent().WithName("comp1"),
+				).
+				WithJobComponents(
+					utils.AnApplicationJobComponent().WithName("job1"),
+				).
+				BuildRA()
+
+			pipelineInfo := &model.PipelineInfo{
+				RadixApplication: ra,
+				DeployEnvironmentComponentImages: pipeline.DeployEnvironmentComponentImages{
+					envName: {
+						"comp1": {ImagePath: "comp1:latest", Runtime: sc.componentRuntime},
+						"job1":  {ImagePath: "job1:latest", Runtime: sc.jobRuntime},
+					},
+				},
+				PipelineArguments: model.PipelineArguments{
+					JobName:  "anyjob",
+					ImageTag: "anytag",
+					Branch:   "main",
+				},
+			}
+
+			rd, err := ConstructForTargetEnvironment(context.Background(), config.Config{}, pipelineInfo, model.TargetEnvironment{Environment: envName}, "anycommit", "anytags", "anyhash", "anybuildsecrethash")
+			require.NoError(t, err)
+			require.Len(t, rd.Spec.Components, 1)
+			require.Len(t, rd.Spec.Jobs, 1)
+			assert.Equal(t, sc.componentRuntime, rd.Spec.Components[0].Runtime)
+			assert.Equal(t, sc.jobRuntime, rd.Spec.Jobs[0].Runtime)
+		})
+	}
 }
 
 func Test_GetGitRefTypeFromDeployment(t *testing.T) {
