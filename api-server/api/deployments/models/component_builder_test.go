@@ -11,6 +11,103 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+type componentRuntimeScenario struct {
+	runtime *radixv1.Runtime
+	want    *Runtime
+}
+
+func componentRuntimeScenarios() (config.RuntimeConfig, map[string]componentRuntimeScenario) {
+	cfg := config.RuntimeConfig{
+		DefaultArchitecture: "amd64",
+		Architectures: map[string]config.ArchitectureSpec{
+			"amd64": {},
+			"arm64": {},
+		},
+		NodeTypes: map[string]config.NodeTypeConfig{
+			"amd64-node": {Architecture: "amd64"},
+			"arm64-node": {Architecture: "arm64"},
+		},
+	}
+
+	return cfg, map[string]componentRuntimeScenario{
+		"runtime unset": {want: &Runtime{Architecture: "amd64"}},
+		"runtime empty": {runtime: &radixv1.Runtime{}, want: &Runtime{Architecture: "amd64"}},
+		"amd64 architecture": {
+			runtime: &radixv1.Runtime{Architecture: "amd64"}, want: &Runtime{Architecture: "amd64"},
+		},
+		"arm64 architecture": {
+			runtime: &radixv1.Runtime{Architecture: "arm64"}, want: &Runtime{Architecture: "arm64"},
+		},
+		"empty node type": {
+			runtime: &radixv1.Runtime{NodeType: new("")}, want: &Runtime{Architecture: "amd64"},
+		},
+		"amd64 architecture and empty node type": {
+			runtime: &radixv1.Runtime{Architecture: "amd64", NodeType: new("")}, want: &Runtime{Architecture: "amd64"},
+		},
+		"arm64 architecture and empty node type": {
+			runtime: &radixv1.Runtime{Architecture: "arm64", NodeType: new("")}, want: &Runtime{Architecture: "arm64"},
+		},
+		"amd64 node type": {
+			runtime: &radixv1.Runtime{NodeType: new("amd64-node")}, want: &Runtime{Architecture: "amd64", NodeType: "amd64-node"},
+		},
+		"amd64 architecture and amd64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "amd64", NodeType: new("amd64-node")}, want: &Runtime{Architecture: "amd64", NodeType: "amd64-node"},
+		},
+		"arm64 architecture and amd64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "arm64", NodeType: new("amd64-node")}, want: &Runtime{Architecture: "amd64", NodeType: "amd64-node"},
+		},
+		"arm64 node type": {
+			runtime: &radixv1.Runtime{NodeType: new("arm64-node")}, want: &Runtime{Architecture: "arm64", NodeType: "arm64-node"},
+		},
+		"amd64 architecture and arm64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "amd64", NodeType: new("arm64-node")}, want: &Runtime{Architecture: "arm64", NodeType: "arm64-node"},
+		},
+		"arm64 architecture and arm64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "arm64", NodeType: new("arm64-node")}, want: &Runtime{Architecture: "arm64", NodeType: "arm64-node"},
+		},
+	}
+}
+
+func Test_ComponentBuilder_BuildComponent_Runtime(t *testing.T) {
+	cfg, scenarios := componentRuntimeScenarios()
+	for name, scenario := range scenarios {
+		for componentType, component := range map[string]radixv1.RadixCommonDeployComponent{
+			"component": &radixv1.RadixDeployComponent{Runtime: scenario.runtime},
+			"job":       &radixv1.RadixDeployJobComponent{Runtime: scenario.runtime},
+		} {
+			t.Run(name+"/"+componentType, func(t *testing.T) {
+				t.Parallel()
+				actual, err := NewComponentBuilder(&radixv1.RadixDeployment{}, cfg).
+					WithComponent(component).BuildComponent()
+
+				require.NoError(t, err)
+				require.NotNil(t, actual)
+				assert.Equal(t, scenario.want, actual.Runtime)
+			})
+		}
+	}
+}
+
+func Test_ComponentBuilder_BuildComponentSummary_Runtime(t *testing.T) {
+	cfg, scenarios := componentRuntimeScenarios()
+	for name, scenario := range scenarios {
+		for componentType, component := range map[string]radixv1.RadixCommonDeployComponent{
+			"component": &radixv1.RadixDeployComponent{Runtime: scenario.runtime},
+			"job":       &radixv1.RadixDeployJobComponent{Runtime: scenario.runtime},
+		} {
+			t.Run(name+"/"+componentType, func(t *testing.T) {
+				t.Parallel()
+				actual, err := NewComponentBuilder(&radixv1.RadixDeployment{}, cfg).
+					WithComponent(component).BuildComponentSummary()
+
+				require.NoError(t, err)
+				require.NotNil(t, actual)
+				assert.Equal(t, scenario.want, actual.Runtime)
+			})
+		}
+	}
+}
+
 func Test_nextCronRun(t *testing.T) {
 	t.Run("nil cron schedule is unset", func(t *testing.T) {
 		t.Parallel()
