@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 
+	"github.com/tektoncd/pipeline/pkg/apis/pipeline/pod"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/util/strategicpatch"
 )
@@ -41,43 +42,61 @@ func MergePodTemplate(templates ...corev1.PodTemplateSpec) (corev1.PodTemplateSp
 	return base, nil
 }
 
+// MergeTektonPodTemplate applies overlay onto base using the same semantics as MergePodTemplate,
+// except that imagePullSecrets is atomic in the Tekton pod template and is replaced by overlay.
+func MergeTektonPodTemplate(base, overlay pod.Template) (pod.Template, error) {
+	overlay = *overlay.DeepCopy()
+	keepBaseProjectedSources(base.Volumes, overlay.Volumes)
+	return strategicMerge(base, overlay)
+}
+
 func mergeTwoPodTemplates(base, overlay corev1.PodTemplateSpec) (corev1.PodTemplateSpec, error) {
 	overlay = *overlay.DeepCopy()
-	original, err := json.Marshal(base)
-	if err != nil {
-		return corev1.PodTemplateSpec{}, err
-	}
 
 	// Fields without omitempty marshal nil as null, which deletes the base value.
 	if overlay.Spec.Containers == nil {
 		overlay.Spec.Containers = []corev1.Container{}
 	}
-	// projected.sources is atomic, so an empty list would replace base; reuse base sources instead.
-	for i, vol := range overlay.Spec.Volumes {
-		if vol.Projected != nil && vol.Projected.Sources == nil {
-			overlay.Spec.Volumes[i].Projected.Sources = projectedSources(base, vol.Name)
-		}
-	}
+	keepBaseProjectedSources(base.Spec.Volumes, overlay.Spec.Volumes)
 
+	return strategicMerge(base, overlay)
+}
+
+func strategicMerge[T any](base, overlay T) (T, error) {
+	var empty, got T
+
+	original, err := json.Marshal(base)
+	if err != nil {
+		return empty, err
+	}
 	patch, err := json.Marshal(overlay)
 	if err != nil {
-		return corev1.PodTemplateSpec{}, err
+		return empty, err
 	}
 
 	// dataStruct carries the patchStrategy/patchMergeKey schema for the merge.
-	mergedJSON, err := strategicpatch.StrategicMergePatch(original, patch, corev1.PodTemplateSpec{})
+	mergedJSON, err := strategicpatch.StrategicMergePatch(original, patch, empty)
 	if err != nil {
-		return corev1.PodTemplateSpec{}, err
+		return empty, err
 	}
-	var got corev1.PodTemplateSpec
 	if err := json.Unmarshal(mergedJSON, &got); err != nil {
-		return corev1.PodTemplateSpec{}, err
+		return empty, err
 	}
 	return got, nil
 }
 
-func projectedSources(base corev1.PodTemplateSpec, volumeName string) []corev1.VolumeProjection {
-	for _, vol := range base.Spec.Volumes {
+// keepBaseProjectedSources sets unset projected.sources in overlay to the base sources.
+// projected.sources is atomic, so an empty list would replace base.
+func keepBaseProjectedSources(base, overlay []corev1.Volume) {
+	for i, vol := range overlay {
+		if vol.Projected != nil && vol.Projected.Sources == nil {
+			overlay[i].Projected.Sources = projectedSources(base, vol.Name)
+		}
+	}
+}
+
+func projectedSources(volumes []corev1.Volume, volumeName string) []corev1.VolumeProjection {
+	for _, vol := range volumes {
 		if vol.Name == volumeName && vol.Projected != nil && vol.Projected.Sources != nil {
 			return vol.Projected.Sources
 		}

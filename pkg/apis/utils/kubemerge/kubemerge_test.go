@@ -6,9 +6,11 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tektoncd/pipeline/pkg/apis/pipeline/pod"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/util/intstr"
+	"sigs.k8s.io/yaml"
 )
 
 func Test_MergePodTemplate_HappyPath(t *testing.T) {
@@ -283,6 +285,70 @@ func Test_MergePodTemplate_ProbeHandlerIsNotReplaced(t *testing.T) {
 	assert.Equal(t, &corev1.TCPSocketAction{Port: intstr.FromInt32(6379)}, probe.TCPSocket, "nil is omitted from the patch, so base handler is kept and the probe ends up invalid")
 	assert.Equal(t, int32(10), probe.InitialDelaySeconds)
 	assert.Equal(t, int32(5), probe.PeriodSeconds)
+}
+
+func Test_MergeTektonPodTemplate(t *testing.T) {
+	tests := map[string]struct {
+		base     string
+		overlay  string
+		expected string
+	}{
+		"empty overlay keeps base": {
+			base: `
+nodeSelector: {disk: ssd}
+automountServiceAccountToken: false
+imagePullSecrets: [{name: base}]`,
+			expected: `
+nodeSelector: {disk: ssd}
+automountServiceAccountToken: false
+imagePullSecrets: [{name: base}]`,
+		},
+		"maps and nested structs are merged and overlay wins": {
+			base: `
+nodeSelector: {disk: ssd, zone: a}
+securityContext: {runAsNonRoot: true, seccompProfile: {type: RuntimeDefault}}`,
+			overlay: `
+nodeSelector: {zone: b}
+securityContext: {runAsUser: 1000}`,
+			expected: `
+nodeSelector: {disk: ssd, zone: b}
+securityContext: {runAsNonRoot: true, runAsUser: 1000, seccompProfile: {type: RuntimeDefault}}`,
+		},
+		"env is merged by name": {
+			base:     `env: [{name: A, value: base}, {name: B, value: base}]`,
+			overlay:  `env: [{name: B, value: overlay}]`,
+			expected: `env: [{name: A, value: base}, {name: B, value: overlay}]`,
+		},
+		"tolerations and imagePullSecrets are replaced": {
+			base: `
+tolerations: [{key: base, operator: Exists}]
+imagePullSecrets: [{name: base}]`,
+			overlay: `
+tolerations: [{key: overlay, operator: Exists}]
+imagePullSecrets: [{name: overlay}]`,
+			expected: `
+tolerations: [{key: overlay, operator: Exists}]
+imagePullSecrets: [{name: overlay}]`,
+		},
+		"unset projected sources keeps base sources": {
+			base:     `volumes: [{name: proj, projected: {sources: [{configMap: {name: cm}}]}}]`,
+			overlay:  `volumes: [{name: proj, projected: {defaultMode: 292}}]`,
+			expected: `volumes: [{name: proj, projected: {defaultMode: 292, sources: [{configMap: {name: cm}}]}}]`,
+		},
+	}
+
+	for name, test := range tests {
+		t.Run(name, func(t *testing.T) {
+			var base, overlay, expected pod.Template
+			require.NoError(t, yaml.UnmarshalStrict([]byte(test.base), &base))
+			require.NoError(t, yaml.UnmarshalStrict([]byte(test.overlay), &overlay))
+			require.NoError(t, yaml.UnmarshalStrict([]byte(test.expected), &expected))
+
+			got, err := kubemerge.MergeTektonPodTemplate(base, overlay)
+			require.NoError(t, err)
+			assert.Equal(t, expected, got)
+		})
+	}
 }
 
 func podWithContainer(c corev1.Container) corev1.PodTemplateSpec {

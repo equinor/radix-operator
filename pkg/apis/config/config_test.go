@@ -15,6 +15,7 @@ import (
 	"github.com/rs/zerolog/log"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/tektoncd/pipeline/pkg/apis/pipeline/pod"
 
 	corev1 "k8s.io/api/core/v1"
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
@@ -348,6 +349,20 @@ func TestParse_HappyPath(t *testing.T) {
 								Image: "ghcr.io/equinor/radix/builder:1.2.0",
 							},
 						},
+					},
+				},
+			},
+			TektonPodTemplate: config.RuntimeBaseOverlayTektonPodConfig{
+				Base: pod.Template{
+					AutomountServiceAccountToken: new(false),
+					SecurityContext: &corev1.PodSecurityContext{
+						RunAsNonRoot: new(true),
+					},
+				},
+				Overlay: pod.Template{
+					NodeSelector: map[string]string{
+						"kubernetes.io/arch": "amd64-tekton",
+						"kubernetes.io/os":   "linux",
 					},
 				},
 			},
@@ -889,6 +904,10 @@ func TestParse_RuntimeTemplatesBaseRequiredValidation(t *testing.T) {
 		"missing JobTemplate.Base should fail": {
 			templateKey:   "jobTemplate",
 			expectedError: `failed to validate config: field "Runtime.JobTemplate.Base" is required but not set`,
+		},
+		"missing TektonPodTemplate.Base should fail": {
+			templateKey:   "tektonPodTemplate",
+			expectedError: `failed to validate config: field "Runtime.TektonPodTemplate.Base" is required but not set`,
 		},
 	}
 

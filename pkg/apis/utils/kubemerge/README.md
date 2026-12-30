@@ -2,6 +2,8 @@
 
 Merges a typed `corev1.PodTemplateSpec` overlay onto a base template, e.g. operator config + Radix-generated values.
 
+`MergeTektonPodTemplate` does the same for the Tekton `pod.Template` used by sub-pipelines. The Tekton type has no merge key on `imagePullSecrets`, so that list is atomic and is replaced by overlay.
+
 ## How
 
 Kubernetes [strategic merge patch](https://kubernetes.io/docs/tasks/manage-kubernetes-objects/update-api-object-kubectl-patch/) using the `patchMergeKey`/`patchStrategy` tags on the k8s types:

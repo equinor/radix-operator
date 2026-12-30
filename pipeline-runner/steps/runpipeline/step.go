@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -21,6 +22,7 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
+	"github.com/equinor/radix-operator/pkg/apis/utils/kubemerge"
 	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
 	"github.com/rs/zerolog/log"
 	"github.com/tektoncd/pipeline/pkg/apis/pipeline/pod"
@@ -189,6 +191,10 @@ func (step *RunPipelinesStepImplementation) buildPipelineRun(pipeline *pipelinev
 	if err != nil {
 		return pipelinev1.PipelineRun{}, fmt.Errorf("failed to build params for pipeline: %w", err)
 	}
+	podTemplate, err := step.buildPipelineRunPodTemplate(pipelineInfo)
+	if err != nil {
+		return pipelinev1.PipelineRun{}, fmt.Errorf("failed to build pod template for pipeline: %w", err)
+	}
 
 	pipelineRun := pipelinev1.PipelineRun{
 		Name:   pipelineRunName,
@@ -203,7 +209,7 @@ func (step *RunPipelinesStepImplementation) buildPipelineRun(pipeline *pipelinev
 			PipelineRef: &pipelinev1.PipelineRef{Name: pipeline.GetName()},
 			Params:      pipelineParams,
 			TaskRunTemplate: pipelinev1.PipelineTaskRunTemplate{
-				PodTemplate:        step.buildPipelineRunPodTemplate(pipelineInfo),
+				PodTemplate:        podTemplate,
 				ServiceAccountName: utils.GetSubPipelineServiceAccountName(targetEnv),
 			},
 		},
@@ -221,10 +227,13 @@ func (step *RunPipelinesStepImplementation) buildPipelineRun(pipeline *pipelinev
 	return pipelineRun, nil
 }
 
-func (step *RunPipelinesStepImplementation) buildPipelineRunPodTemplate(pipelineInfo *model.PipelineInfo) *pod.Template {
+func (step *RunPipelinesStepImplementation) buildPipelineRunPodTemplate(pipelineInfo *model.PipelineInfo) (*pod.Template, error) {
+	podTemplate, err := kubemerge.MergeTektonPodTemplate(step.Cfg.Runtime.TektonPodTemplate.Base, step.Cfg.Runtime.TektonPodTemplate.Overlay)
+	if err != nil {
+		return nil, fmt.Errorf("failed to merge tekton pod template: %w", err)
+	}
 
 	var imagePullSecrets []corev1.LocalObjectReference
-
 	ra := pipelineInfo.GetRadixApplication()
 	if ra != nil && len(ra.Spec.PrivateImageHubs) > 0 {
 		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: operatorDefaults.PrivateImageHubSecretName})
@@ -232,18 +241,13 @@ func (step *RunPipelinesStepImplementation) buildPipelineRunPodTemplate(pipeline
 	if step.Cfg.Common.ExternalRegistryAuthSecret != "" {
 		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: step.Cfg.Common.ExternalRegistryAuthSecret})
 	}
-
-	return &pod.Template{
-		ImagePullSecrets: imagePullSecrets,
-		SecurityContext: &corev1.PodSecurityContext{
-			RunAsNonRoot: new(true),
-		},
-		NodeSelector: map[string]string{
-			corev1.LabelArchStable: "amd64",
-			corev1.LabelOSStable:   "linux",
-		},
-		AutomountServiceAccountToken: new(false),
+	for _, secret := range imagePullSecrets {
+		if !slices.Contains(podTemplate.ImagePullSecrets, secret) {
+			podTemplate.ImagePullSecrets = append(podTemplate.ImagePullSecrets, secret)
+		}
 	}
+
+	return &podTemplate, nil
 }
 
 func (step *RunPipelinesStepImplementation) getPipelineParams(pipeline *pipelinev1.Pipeline, targetEnv string, pipelineInfo *model.PipelineInfo) ([]pipelinev1.Param, error) {
