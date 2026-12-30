@@ -1,0 +1,69 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixDeployment
+metadata:
+  name: deployment1
+  namespace: any-app-test
+  uid: 11111111-2222-3333-4444-555555555555
+spec:
+  appname: any-app
+  environment: test
+  components:
+    - name: comp-defaults
+      image: any-image:latest
+    - name: comp-vars
+      image: any-image:latest
+      environmentVariables:
+        D_KEY: "4"
+        A_KEY: "1"
+        C_KEY: "3"
+        B_KEY: "2"
+        RADIX_GIT_COMMIT_HASH: abc123
+        RADIX_RESTART_TRIGGERED: "2026-12-21T09:00:00Z"
+    - name: comp-ports
+      image: any-image:latest
+      ports:
+        - name: http
+          port: 8080
+        - name: metrics
+          port: 9090
+      publicPort: http
+    - name: comp-secrets
+      image: any-image:latest
+      environmentVariables:
+        VAR1: val1
+      secrets:
+        - SECRET1
+        - SECRET2
+    - name: comp-secretrefs
+      image: any-image:latest
+      environmentVariables:
+        VAR1: val1
+      secrets:
+        - SECRET1
+      secretRefs:
+        azureKeyVaults:
+          - name: kv1
+            items:
+              - name: secret1
+                envVar: SECRET_REF_1
+              - name: secret1
+                envVar: SECRET_REF_2
+              - name: secret3
+                envVar: SECRET_REF_3
+                type: secret
+              - name: key1
+                envVar: KEY_REF_1
+                type: key
+              - name: cert1
+                envVar: CERT_REF_1
+                type: cert
+          - name: kv2
+            items:
+              - name: secret1
+                envVar: SECRET_REF_21
+              - name: key1
+                envVar: KEY_REF_21
+                type: key
+              - name: cert1
+                envVar: CERT_REF_21
+                type: cert

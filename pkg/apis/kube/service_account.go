@@ -109,11 +109,6 @@ func (kubeutil *Kube) GetServiceAccount(ctx context.Context, namespace, name str
 	return serviceAccount, nil
 }
 
-// ListServiceAccounts List service accounts in namespace
-func (kubeutil *Kube) ListServiceAccounts(ctx context.Context, namespace string) ([]*corev1.ServiceAccount, error) {
-	return kubeutil.ListServiceAccountsWithSelector(ctx, namespace, "")
-}
-
 // ListServiceAccountsWithSelector List service accounts with selector in namespace
 func (kubeutil *Kube) ListServiceAccountsWithSelector(ctx context.Context, namespace string, labelSelectorString string) ([]*corev1.ServiceAccount, error) {
 	var serviceAccounts []*corev1.ServiceAccount

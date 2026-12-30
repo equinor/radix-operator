@@ -32,12 +32,14 @@ echo:
 	@echo "radix-operator : " $(DOCKER_REGISTRY)/radix-operator:$(TAG)
 	@echo "radix-webhook : " $(DOCKER_REGISTRY)/radix-webhook:$(TAG)
 	@echo "radix-api-server : " $(DOCKER_REGISTRY)/radix-api-server:$(TAG)
+	@echo "radix-job-scheduler : " $(DOCKER_REGISTRY)/radix-job-scheduler:$(TAG)
 
 .PHONY: test
 test:
 	LOG_LEVEL=warn go test -cover `go list ./... | grep -v 'github.com/equinor/radix-operator/pkg/client' | grep -v 'github.com/equinor/radix-operator/e2e'`
 
 .PHONY: test-e2e
+test-e2e: export E2E_KIND_NODE_VERSION ?= v1.36.4
 test-e2e: generate
 	cd e2e && go test -count=1 -v -p 1 -timeout 30m ./...
 	# Note: -p 1 is used to run tests sequentially to allow printing logs sequentially
@@ -132,6 +134,15 @@ build-api-server:
 deploy-api-server: 
 	az acr login --name $(CONTAINER_REPO) --subscription S941-Radix-Development
 	docker buildx build -t $(DOCKER_REGISTRY)/radix-api-server:$(VERSION) -t $(DOCKER_REGISTRY)/radix-api-server:$(BRANCH)-$(VERSION) -t $(DOCKER_REGISTRY)/radix-api-server:$(TAG) --platform linux/arm64,linux/amd64 -f api-server.Dockerfile --push .
+
+.PHONY: build-job-scheduler
+build-job-scheduler:
+	docker buildx build -t $(DOCKER_REGISTRY)/radix-job-scheduler:$(VERSION) -t $(DOCKER_REGISTRY)/radix-job-scheduler:$(BRANCH)-$(VERSION) -t $(DOCKER_REGISTRY)/radix-job-scheduler:$(TAG) --platform linux/arm64,linux/amd64 -f job-scheduler.Dockerfile .
+
+.PHONY: deploy-job-scheduler
+deploy-job-scheduler:
+	az acr login --name $(CONTAINER_REPO) --subscription S941-Radix-Development
+	docker buildx build -t $(DOCKER_REGISTRY)/radix-job-scheduler:$(VERSION) -t $(DOCKER_REGISTRY)/radix-job-scheduler:$(BRANCH)-$(VERSION) -t $(DOCKER_REGISTRY)/radix-job-scheduler:$(TAG) --platform linux/arm64,linux/amd64 -f job-scheduler.Dockerfile --push .
 
 ROOT_PACKAGE=github.com/equinor/radix-operator
 CUSTOM_RESOURCE_NAME=radix

@@ -7,6 +7,7 @@ import (
 
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/deployment"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -27,7 +28,7 @@ type PreservingDeployComponents struct {
 }
 
 // ConstructForTargetEnvironment Will build a deployment for target environment
-func ConstructForTargetEnvironment(ctx context.Context, pipelineInfo *model.PipelineInfo, targetEnv model.TargetEnvironment, commitID, gitTags, radixConfigHash, buildSecretHash string) (*radixv1.RadixDeployment, error) {
+func ConstructForTargetEnvironment(ctx context.Context, cfg config.Config, pipelineInfo *model.PipelineInfo, targetEnv model.TargetEnvironment, commitID, gitTags, radixConfigHash, buildSecretHash string) (*radixv1.RadixDeployment, error) {
 	preservingDeployComponents := getPreservingDeployComponents(ctx, pipelineInfo, targetEnv)
 
 	defaultEnvVars := radixv1.EnvVarsMap{
@@ -36,12 +37,12 @@ func ConstructForTargetEnvironment(ctx context.Context, pipelineInfo *model.Pipe
 	}
 	componentImages := pipelineInfo.DeployEnvironmentComponentImages[targetEnv.Environment]
 
-	deployComponents, err := deployment.GetRadixComponentsForEnv(ctx, pipelineInfo.RadixApplication, targetEnv.ActiveRadixDeployment, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployComponents, pipelineInfo.Cfg.Common.CertificateAutomation.DefaultIssuer)
+	deployComponents, err := deployment.GetRadixComponentsForEnv(pipelineInfo.RadixApplication, targetEnv.ActiveRadixDeployment, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployComponents, cfg.Common.CertificateAutomation.DefaultIssuer)
 	if err != nil {
 		return nil, err
 	}
 
-	jobs, err := deployment.NewJobComponentsBuilder(pipelineInfo.RadixApplication, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployJobComponents).JobComponents(ctx)
+	jobs, err := deployment.NewJobComponentsBuilder(pipelineInfo.RadixApplication, targetEnv.Environment, componentImages, defaultEnvVars, preservingDeployComponents.DeployJobComponents).JobComponents()
 	if err != nil {
 		return nil, err
 	}

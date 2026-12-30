@@ -20,6 +20,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/utils/tlsvalidation"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	"github.com/equinor/radix-operator/api-server/internal/http"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	deployUtils "github.com/equinor/radix-operator/pkg/apis/deployment"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -36,22 +37,6 @@ import (
 // EnvironmentHandlerOptions defines a configuration function
 type EnvironmentHandlerOptions func(*EnvironmentHandler)
 
-// WithAccounts configures all EnvironmentHandler fields
-func WithAccounts(accounts accounts.Accounts) EnvironmentHandlerOptions {
-	return func(eh *EnvironmentHandler) {
-		eh.deployHandler = deployments.Init(accounts)
-		eh.eventHandler = events.Init(accounts)
-		eh.accounts = accounts
-	}
-}
-
-// WithEventHandler configures the eventHandler used by EnvironmentHandler
-func WithEventHandler(eventHandler events.EventHandler) EnvironmentHandlerOptions {
-	return func(eh *EnvironmentHandler) {
-		eh.eventHandler = eventHandler
-	}
-}
-
 // WithTLSValidator configures the tlsValidator used by EnvironmentHandler
 func WithTLSValidator(validator tlsvalidation.Validator) EnvironmentHandlerOptions {
 	return func(eh *EnvironmentHandler) {
@@ -61,23 +46,17 @@ func WithTLSValidator(validator tlsvalidation.Validator) EnvironmentHandlerOptio
 
 func WithComponentStatuserFunc(statuser deploymentModels.ComponentStatuserFunc) EnvironmentHandlerOptions {
 	return func(eh *EnvironmentHandler) {
-		eh.ComponentStatuser = statuser
+		eh.componentStatuser = statuser
 	}
 }
 
 // EnvironmentHandlerFactory defines a factory function for EnvironmentHandler
-type EnvironmentHandlerFactory func(accounts accounts.Accounts) EnvironmentHandler
+type EnvironmentHandlerFactory func(accounts accounts.Accounts, cfg config.Config) EnvironmentHandler
 
 // NewEnvironmentHandlerFactory creates a new EnvironmentHandlerFactory
 func NewEnvironmentHandlerFactory(opts ...EnvironmentHandlerOptions) EnvironmentHandlerFactory {
-	return func(accounts accounts.Accounts) EnvironmentHandler {
-		// We must make a new slice and copy values from opts into it.
-		// Appending to the original opts will modify its underlying array and cause a memory leak.
-		newOpts := make([]EnvironmentHandlerOptions, len(opts), len(opts)+1)
-		copy(newOpts, opts)
-		newOpts = append(newOpts, WithAccounts(accounts))
-		eh := Init(newOpts...)
-		return eh
+	return func(accounts accounts.Accounts, cfg config.Config) EnvironmentHandler {
+		return NewEnvironmentHandler(accounts, cfg, opts...)
 	}
 }
 
@@ -87,15 +66,19 @@ type EnvironmentHandler struct {
 	eventHandler      events.EventHandler
 	accounts          accounts.Accounts
 	tlsValidator      tlsvalidation.Validator
-	ComponentStatuser deploymentModels.ComponentStatuserFunc
+	componentStatuser deploymentModels.ComponentStatuserFunc
+	cfg               config.Config
 }
 
-// Init Constructor.
-// Use the WithAccounts configuration function to configure a 'ready to use' EnvironmentHandler.
+// NewEnvironmentHandler Constructor.
 // EnvironmentHandlerOptions are processed in the sequence they are passed to this function.
-func Init(opts ...EnvironmentHandlerOptions) EnvironmentHandler {
+func NewEnvironmentHandler(accounts accounts.Accounts, cfg config.Config, opts ...EnvironmentHandlerOptions) EnvironmentHandler {
 	eh := EnvironmentHandler{
-		ComponentStatuser: deploymentModels.ComponentStatusFromDeployment,
+		accounts:          accounts,
+		deployHandler:     deployments.NewDeployHandler(accounts, cfg),
+		eventHandler:      events.NewEventHandler(accounts),
+		componentStatuser: deploymentModels.ComponentStatusFromDeployment,
+		cfg:               cfg,
 	}
 
 	for _, opt := range opts {
@@ -133,7 +116,7 @@ func (eh EnvironmentHandler) GetEnvironmentSummary(ctx context.Context, appName 
 		return nil, err
 	}
 
-	environments := apimodels.BuildEnvironmentSummaryList(rr, ra, reList, rdList, rjList)
+	environments := apimodels.BuildEnvironmentSummaryList(rr, ra, reList, rdList, rjList, eh.cfg.Runtime)
 	return environments, nil
 }
 
@@ -204,7 +187,7 @@ func (eh EnvironmentHandler) GetEnvironment(ctx context.Context, appName, envNam
 		return nil, err
 	}
 
-	env := apimodels.BuildEnvironment(ctx, rr, ra, re, rdList, rjList, deploymentList, componentPodList, hpaList, secretList, secretProviderClassList, eventList, certs, certRequests, eh.tlsValidator, scaledObjects)
+	env := apimodels.BuildEnvironment(ctx, rr, ra, re, rdList, rjList, deploymentList, componentPodList, hpaList, secretList, secretProviderClassList, eventList, certs, certRequests, scaledObjects, eh.tlsValidator, eh.cfg.Runtime)
 	return env, nil
 }
 
@@ -343,19 +326,19 @@ func (eh EnvironmentHandler) getNotOrphanedEnvNames(ctx context.Context, appName
 
 // GetLogs handler for GetLogs
 func (eh EnvironmentHandler) GetLogs(ctx context.Context, appName, envName, podName string, sinceTime *time.Time, logLines *int64, previousLog bool, follow bool) (io.ReadCloser, error) {
-	podHandler := pods.Init(eh.accounts.UserAccount.Client)
+	podHandler := pods.NewPodHandler(eh.accounts.UserAccount.Client)
 	return podHandler.HandleGetEnvironmentPodLog(ctx, appName, envName, podName, "", sinceTime, logLines, previousLog, follow)
 }
 
 // GetScheduledJobLogs handler for GetScheduledJobLogs
 func (eh EnvironmentHandler) GetScheduledJobLogs(ctx context.Context, appName, envName, scheduledJobName, replicaName string, sinceTime *time.Time, logLines *int64, follow bool) (io.ReadCloser, error) {
-	handler := pods.Init(eh.accounts.UserAccount.Client)
+	handler := pods.NewPodHandler(eh.accounts.UserAccount.Client)
 	return handler.HandleGetEnvironmentScheduledJobLog(ctx, appName, envName, scheduledJobName, replicaName, "", sinceTime, logLines, follow)
 }
 
 // GetAuxiliaryResourcePodLog handler for GetAuxiliaryResourcePodLog
 func (eh EnvironmentHandler) GetAuxiliaryResourcePodLog(ctx context.Context, appName, envName, componentName, auxType, podName string, sinceTime *time.Time, logLines *int64, previousLog bool, follow bool) (io.ReadCloser, error) {
-	podHandler := pods.Init(eh.accounts.UserAccount.Client)
+	podHandler := pods.NewPodHandler(eh.accounts.UserAccount.Client)
 	return podHandler.HandleGetEnvironmentAuxiliaryResourcePodLog(ctx, appName, envName, componentName, auxType, podName, sinceTime, logLines, previousLog, follow)
 }
 

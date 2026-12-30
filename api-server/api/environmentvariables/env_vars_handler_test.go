@@ -6,6 +6,7 @@ import (
 
 	"github.com/equinor/radix-common/utils/slice"
 	envvarsmodels "github.com/equinor/radix-operator/api-server/api/environmentvariables/models"
+	controllertest "github.com/equinor/radix-operator/api-server/api/test"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
@@ -18,19 +19,20 @@ import (
 	"github.com/stretchr/testify/require"
 	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 func Test_GetEnvVars(t *testing.T) {
 	namespace := operatorutils.GetEnvironmentNamespace(appName, environmentName)
 	t.Run("Get existing env vars", func(t *testing.T) {
 		t.Parallel()
-		kubeClient, radixClient, _, promClient, commonTestUtils, kubeUtil, _, certClient := setupTest(t)
+		kubeClient, radixClient, _, promClient, commonTestUtils, kubeUtil, _, _ := setupTest(t)
 
 		envVarsMap := map[string]string{
 			"VAR1": "val1",
 			"VAR2": "val2",
 		}
-		err := setupDeployment(&commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, func(builder operatorutils.DeployComponentBuilder) {
+		err := setupDeployment(&commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, func(builder operatorutils.DeployComponentBuilder) {
 			builder.WithEnvironmentVariables(envVarsMap).
 				WithSecrets([]string{"SECRET1", "SECRET2"})
 		})
@@ -63,7 +65,7 @@ func Test_GetEnvVars(t *testing.T) {
 
 	t.Run("Get and change env vars for job component", func(t *testing.T) {
 		t.Parallel()
-		kubeClient, radixClient, _, dynamicClient, commonTestUtils, kubeUtil, _, certClient := setupTest(t)
+		kubeClient, radixClient, _, dynamicClient, commonTestUtils, kubeUtil, _, _ := setupTest(t)
 
 		const jobName = "compute-job"
 		jobBuilder := operatorutils.NewDeployJobComponentBuilder().
@@ -120,8 +122,12 @@ func Test_GetEnvVars(t *testing.T) {
 				},
 			},
 		}
-		deploymentSyncer := deployment.NewDeploymentSyncer(kubeClient, kubeUtil, radixClient, dynamicClient, certClient, radixRegistration, rd, nil, cfg)
-		require.NoError(t, deploymentSyncer.OnSync(context.Background()))
+		ctx := context.Background()
+		require.NoError(t, controllertest.SyncRadixDeploymentToDynamic(ctx, dynamicClient, radixClient, rd.Namespace))
+		require.NoError(t, dynamicClient.Get(ctx, client.ObjectKeyFromObject(rd), rd))
+		deploymentSyncer := deployment.NewDeploymentSyncer(dynamicClient, radixRegistration, rd, nil, cfg)
+		require.NoError(t, deploymentSyncer.OnSync(ctx))
+		require.NoError(t, controllertest.MirrorDynamicToStaticClients(ctx, rd.Namespace, dynamicClient, kubeClient, radixClient, nil, nil, nil))
 
 		handler := envVarsHandler{
 			kubeUtil:        kubeUtil,
@@ -159,14 +165,14 @@ func Test_ChangeGetEnvVars(t *testing.T) {
 	namespace := operatorutils.GetEnvironmentNamespace(appName, environmentName)
 	t.Run("Change existing env var", func(t *testing.T) {
 		t.Parallel()
-		kubeClient, radixClient, _, promClient, commonTestUtils, kubeUtil, _, certClient := setupTest(t)
+		kubeClient, radixClient, _, promClient, commonTestUtils, kubeUtil, _, _ := setupTest(t)
 
 		envVarsMap := map[string]string{
 			"VAR1": "val1",
 			"VAR2": "val2",
 			"VAR3": "val3",
 		}
-		err := setupDeployment(&commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, func(builder operatorutils.DeployComponentBuilder) {
+		err := setupDeployment(&commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, func(builder operatorutils.DeployComponentBuilder) {
 			builder.WithEnvironmentVariables(envVarsMap)
 		})
 		require.NoError(t, err)
@@ -207,13 +213,13 @@ func Test_ChangeGetEnvVars(t *testing.T) {
 	})
 	t.Run("Skipped changing not-existing env vars", func(t *testing.T) {
 		t.Parallel()
-		kubeClient, radixClient, _, promClient, commonTestUtils, kubeUtil, _, certClient := setupTest(t)
+		kubeClient, radixClient, _, promClient, commonTestUtils, kubeUtil, _, _ := setupTest(t)
 
 		envVarsMap := map[string]string{
 			"VAR1": "val1",
 			"VAR2": "val2",
 		}
-		err := setupDeployment(&commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, func(builder operatorutils.DeployComponentBuilder) {
+		err := setupDeployment(&commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, func(builder operatorutils.DeployComponentBuilder) {
 			builder.WithEnvironmentVariables(envVarsMap)
 		})
 		require.NoError(t, err)

@@ -2,18 +2,13 @@ package metrics
 
 import (
 	"context"
-	"errors"
-	"fmt"
 	"time"
 
-	"github.com/equinor/radix-operator/pkg/apis/config"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promauto"
 	"github.com/rs/zerolog/log"
-	corev1 "k8s.io/api/core/v1"
-	"k8s.io/apimachinery/pkg/api/resource"
 )
 
 var (
@@ -42,19 +37,6 @@ var (
 		[]string{"cr_type"},
 	)
 
-	radixRequestedCPU = promauto.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "radix_operator_requested_cpu",
-		Help: "Requested cpu in millicore by environment and component",
-	}, []string{"application", "environment", "component"})
-	radixRequestedMemory = promauto.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "radix_operator_requested_memory",
-		Help: "Requested memory in megabyte by environment and component. 1Mi = 1024 * 1024 bytes > 1MB = 1000000 bytes (ref https://simple.wikipedia.org/wiki/Mebibyte)",
-	}, []string{"application", "environment", "component"})
-	radixRequestedReplicas = promauto.NewGaugeVec(prometheus.GaugeOpts{
-		Name: "radix_operator_requested_replicas",
-		Help: "Requested replicas by environment and component",
-	}, []string{"application", "environment", "component"})
-
 	radixJobProcessed = promauto.NewCounterVec(prometheus.CounterOpts{
 		Name: "radix_operator_radix_job_processed",
 		Help: "The number of radix jobs processed with status",
@@ -67,50 +49,6 @@ var (
 
 func init() {
 	prometheus.MustRegister(recTimeBucket)
-}
-
-// RequestedResources adds metrics for requested resources
-func RequestedResources(cfg config.Config, rr *v1.RadixRegistration, rd *v1.RadixDeployment) error {
-	var errs []error
-
-	if rd == nil || rd.Status.Condition == v1.DeploymentInactive || rr == nil {
-		return nil
-	}
-
-	for _, comp := range rd.Spec.Components {
-		resources, err := utils.GetResourceRequirements(cfg, &comp)
-		if err != nil {
-			errs = append(errs, fmt.Errorf("component %s: error getting resource requirements: %w", comp.Name, err))
-		}
-		nrReplicas := float64(comp.GetNrOfReplicas())
-		var cpu, memory resource.Quantity
-
-		if cfg.Operator.EnvNsLimitRange.DefaultRequestCPU != nil {
-			cpu = *cfg.Operator.EnvNsLimitRange.DefaultRequestCPU
-		}
-		if cfg.Operator.EnvNsLimitRange.DefaultRequestMemory != nil {
-			memory = *cfg.Operator.EnvNsLimitRange.DefaultRequestMemory
-		}
-
-		if componentCpu, ok := resources.Requests[corev1.ResourceCPU]; ok {
-			cpu = componentCpu
-		}
-		if componentMemory, ok := resources.Requests[corev1.ResourceMemory]; ok {
-			memory = componentMemory
-		}
-
-		radixRequestedCPU.
-			With(prometheus.Labels{"application": rd.Spec.AppName, "environment": rd.Spec.Environment, "component": comp.Name}). //nolint:staticcheck
-			Set(float64(cpu.MilliValue()))
-		radixRequestedMemory.
-			With(prometheus.Labels{"application": rd.Spec.AppName, "environment": rd.Spec.Environment, "component": comp.Name}). //nolint:staticcheck
-			Set(float64(memory.ScaledValue(resource.Mega)))
-		radixRequestedReplicas.
-			With(prometheus.Labels{"application": rd.Spec.AppName, "environment": rd.Spec.Environment, "component": comp.Name}). //nolint:staticcheck
-			Set(nrReplicas)
-	}
-
-	return errors.Join(errs...)
 }
 
 // InitiateRadixJobStatusChanged initiate metric with value 0 to count the number of radix jobs processed.

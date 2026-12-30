@@ -10,134 +10,145 @@ import (
 
 func Test_GetRuntimeForEnvironment(t *testing.T) {
 	tests := map[string]struct {
-		runtime  *v1.Runtime
-		env      []v1.RadixEnvironmentConfig
-		getEnv   string
-		expected *v1.Runtime
+		runtime             *v1.Runtime
+		env                 []v1.RadixEnvironmentConfig
+		getEnv              string
+		defaultArchitecture string
+		expected            *v1.Runtime
 	}{
-		"all nil": {
+		"all nil without default architecture": {
 			runtime:  nil,
 			env:      nil,
 			getEnv:   "dev",
 			expected: nil,
 		},
-		"common empty, env nil": {
+		"all nil with default architecture": {
+			runtime:             nil,
+			env:                 nil,
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "defaultarch"},
+		},
+		"common empty, env nil without default architecture": {
 			runtime:  &v1.Runtime{Architecture: ""},
 			env:      nil,
 			getEnv:   "dev",
 			expected: &v1.Runtime{},
 		},
-		"common set, env nil": {
-			runtime:  &v1.Runtime{Architecture: "commonarch"},
-			env:      nil,
-			getEnv:   "dev",
-			expected: &v1.Runtime{Architecture: "commonarch"},
+		"common empty, env nil with default architecture": {
+			runtime:             &v1.Runtime{Architecture: ""},
+			env:                 nil,
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "defaultarch"},
 		},
-		"common set, env empty - clears architecture": {
-			runtime:  &v1.Runtime{Architecture: "commonarch"},
-			env:      []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: ""}}},
-			getEnv:   "dev",
-			expected: &v1.Runtime{Architecture: ""},
+		"common empty nodeType pointer with default architecture": {
+			runtime:             &v1.Runtime{NodeType: new("")},
+			env:                 nil,
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "defaultarch"},
+		},
+		"common set, env nil": {
+			runtime:             &v1.Runtime{Architecture: "commonarch"},
+			env:                 nil,
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "commonarch"},
+		},
+		"common set, env empty - clears architecture and applies default": {
+			runtime:             &v1.Runtime{Architecture: "commonarch"},
+			env:                 []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: ""}}},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "defaultarch"},
 		},
 		"common nil, env set": {
-			runtime:  nil,
-			env:      []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: "devarch"}}},
-			getEnv:   "dev",
-			expected: &v1.Runtime{Architecture: "devarch"},
+			runtime:             nil,
+			env:                 []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: "devarch"}}},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "devarch"},
 		},
 		"common empty, env set": {
-			runtime:  &v1.Runtime{Architecture: ""},
-			env:      []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: "devarch"}}},
-			getEnv:   "dev",
-			expected: &v1.Runtime{Architecture: "devarch"},
+			runtime:             &v1.Runtime{Architecture: ""},
+			env:                 []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: "devarch"}}},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "devarch"},
 		},
 		"common set, env set": {
-			runtime:  &v1.Runtime{Architecture: "commonarch"},
-			env:      []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: "devarch"}}},
-			getEnv:   "dev",
-			expected: &v1.Runtime{Architecture: "devarch"},
+			runtime:             &v1.Runtime{Architecture: "commonarch"},
+			env:                 []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{Architecture: "devarch"}}},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "devarch"},
 		},
 		"common set, other env set": {
-			runtime:  &v1.Runtime{Architecture: "commonarch"},
-			env:      []v1.RadixEnvironmentConfig{{Environment: "other", Runtime: &v1.Runtime{Architecture: "devarch"}}},
-			getEnv:   "dev",
-			expected: &v1.Runtime{Architecture: "commonarch"},
+			runtime:             &v1.Runtime{Architecture: "commonarch"},
+			env:                 []v1.RadixEnvironmentConfig{{Environment: "other", Runtime: &v1.Runtime{Architecture: "devarch"}}},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "commonarch"},
 		},
-		"preserves existing NodeType": {
+		"preserves existing NodeType without setting default architecture": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureAmd64,
+				Architecture: "amd64",
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
 				NodeType: new("gpu-nodes"),
 			}}},
-			getEnv: "dev",
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
 			expected: &v1.Runtime{
 				NodeType: new("gpu-nodes"),
-				// Architecture should be cleared
+			},
+		},
+		"preserves component NodeType without setting default architecture": {
+			runtime: &v1.Runtime{
+				NodeType: new("gpu-nodes"),
+			},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected: &v1.Runtime{
+				NodeType: new("gpu-nodes"),
 			},
 		},
 		"preserves existing Architecture if NodeType not set": {
 			runtime: &v1.Runtime{},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			}}},
-			getEnv: "dev",
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
 		"preserves job Architecture if NodeType not set": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureAmd64,
+				Architecture: "amd64",
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			}}},
-			getEnv: "dev",
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
-		"preserves job Architecture when there is no default runtime": {
-			runtime: &v1.Runtime{},
-			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
-			}}},
-			getEnv: "dev",
-			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
-			},
-		},
-		"sets job Architecture by default runtime": {
+		"clears Architecture if NodeType set in environmentConfig": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
-			},
-			env:    []v1.RadixEnvironmentConfig{},
-			getEnv: "dev",
-			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
-			},
-		},
-		"no job Architecture if no default runtime and job runtime": {
-			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
-			},
-			env: []v1.RadixEnvironmentConfig{},
-			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
-			},
-		},
-		"clears Architecture if both present after merge": {
-			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureAmd64,
+				Architecture: "amd64",
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
 				NodeType: new("edge-nodes"),
 			}}},
-			getEnv: "dev",
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
 			expected: &v1.Runtime{
 				NodeType: new("edge-nodes"),
-				// Architecture must be cleared
 			},
 		},
 		"overrides nodeType with architecture from environmentConfig": {
@@ -145,24 +156,35 @@ func Test_GetRuntimeForEnvironment(t *testing.T) {
 				NodeType: new("edge-nodes"),
 			},
 			env: []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			}}},
-			getEnv: "dev",
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
 			expected: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
 			},
 		},
-		"removed nodeType when environmentConfig has empty Runtime": {
+		"removed nodeType when environmentConfig has empty Runtime falls back to default architecture": {
 			runtime: &v1.Runtime{
 				NodeType: new("edge-nodes"),
 			},
-			env:      []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{}}},
-			getEnv:   "dev",
-			expected: &v1.Runtime{},
+			env:                 []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{}}},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "defaultarch"},
 		},
-		"removed architecture when environmentConfig has empty Runtime": {
+		"removed architecture when environmentConfig has empty Runtime falls back to default architecture": {
 			runtime: &v1.Runtime{
-				Architecture: v1.RuntimeArchitectureArm64,
+				Architecture: "arm64",
+			},
+			env:                 []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{}}},
+			getEnv:              "dev",
+			defaultArchitecture: "defaultarch",
+			expected:            &v1.Runtime{Architecture: "defaultarch"},
+		},
+		"removed nodeType when environmentConfig has empty Runtime without default architecture": {
+			runtime: &v1.Runtime{
+				NodeType: new("edge-nodes"),
 			},
 			env:      []v1.RadixEnvironmentConfig{{Environment: "dev", Runtime: &v1.Runtime{}}},
 			getEnv:   "dev",
@@ -173,7 +195,7 @@ func Test_GetRuntimeForEnvironment(t *testing.T) {
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
 			comp := v1.RadixComponent{Runtime: test.runtime, EnvironmentConfig: test.env}
-			actual := internal.GetRuntimeForEnvironment(&comp, test.getEnv)
+			actual := internal.GetRuntimeForEnvironment(&comp, test.getEnv, test.defaultArchitecture)
 			if test.expected == nil {
 				assert.Nil(t, actual)
 			} else {

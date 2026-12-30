@@ -1,0 +1,11 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixRegistration
+metadata:
+  name: any-app
+  uid: 06f85c67-1b2e-11e9-8b32-460b5df101fc
+spec:
+  appID: "00000000000000000000000001"
+  repository: "https://github.com/equinor/any-app"
+  cloneURL: "git@github.com:equinor/any-app.git"
+  adGroups: ["any-ad-group"]
+  configBranch: "main"

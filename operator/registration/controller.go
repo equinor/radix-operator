@@ -85,6 +85,10 @@ func NewController(ctx context.Context,
 		panic(err)
 	}
 
+	getObject := func(ctx context.Context, namespace, name string) (any, error) {
+		return radixClient.RadixV1().RadixRegistrations().Get(ctx, name, metav1.GetOptions{})
+	}
+
 	namespaceInformer := kubeInformerFactory.Core().V1().Namespaces()
 	if _, err := namespaceInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		DeleteFunc: func(obj any) {
@@ -155,8 +159,4 @@ func deepEqual(old, new *v1.RadixRegistration) bool {
 	}
 
 	return true
-}
-
-func getObject(ctx context.Context, radixClient radixclient.Interface, namespace, name string) (any, error) {
-	return radixClient.RadixV1().RadixRegistrations().Get(ctx, name, metav1.GetOptions{})
 }

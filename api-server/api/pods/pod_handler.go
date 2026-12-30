@@ -22,8 +22,8 @@ type PodHandler struct {
 	client kubernetes.Interface
 }
 
-// Init Constructor
-func Init(client kubernetes.Interface) PodHandler {
+// NewPodHandler Constructor
+func NewPodHandler(client kubernetes.Interface) PodHandler {
 	return PodHandler{client}
 }
 

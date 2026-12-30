@@ -2,7 +2,6 @@ package deployment
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -18,10 +17,8 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
-	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubelabels "k8s.io/apimachinery/pkg/labels"
-	"k8s.io/apimachinery/pkg/util/strategicpatch"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 	"sigs.k8s.io/controller-runtime/pkg/controller/controllerutil"
 	gatewayapiv1 "sigs.k8s.io/gateway-api/apis/v1"
@@ -259,9 +256,11 @@ func (deploy *Deployment) garbageCollectExternalDnsResourcesNoLongerInSpec(ctx c
 }
 
 func (deploy *Deployment) garbageCollectExternalDnsSecretsNoLongerInSpec(ctx context.Context) error {
-	selector := labels.ForApplicationName(deploy.registration.Name).AsSelector()
-	secrets, err := deploy.kubeclient.CoreV1().Secrets(deploy.radixDeployment.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
-	if err != nil {
+	secrets := &corev1.SecretList{}
+	if err := deploy.dynamicClient.List(ctx, secrets,
+		client.InNamespace(deploy.radixDeployment.Namespace),
+		client.MatchingLabels(labels.ForApplicationName(deploy.registration.Name)),
+	); err != nil {
 		return err
 	}
 
@@ -275,17 +274,19 @@ func (deploy *Deployment) garbageCollectExternalDnsSecretsNoLongerInSpec(ctx con
 		if slice.Any(externalDnsAliases, func(rded radixv1.RadixDeployExternalDNS) bool { return rded.FQDN == fqdn }) {
 			continue
 		}
-		if err := deploy.kubeutil.DeleteSecret(ctx, deploy.radixDeployment.Namespace, secret.Name); err != nil {
-			return nil
+		if err := deploy.dynamicClient.Delete(ctx, &secret); client.IgnoreNotFound(err) != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func (deploy *Deployment) garbageCollectExternalDnsCertificatesNoLongerInSpec(ctx context.Context) error {
-	selector := labels.ForApplicationName(deploy.registration.Name).AsSelector()
-	certificates, err := deploy.certClient.CertmanagerV1().Certificates(deploy.radixDeployment.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
-	if err != nil {
+	certificates := &cmv1.CertificateList{}
+	if err := deploy.dynamicClient.List(ctx, certificates,
+		client.InNamespace(deploy.radixDeployment.Namespace),
+		client.MatchingLabels(labels.ForApplicationName(deploy.registration.Name)),
+	); err != nil {
 		return err
 	}
 
@@ -300,22 +301,24 @@ func (deploy *Deployment) garbageCollectExternalDnsCertificatesNoLongerInSpec(ct
 			continue
 		}
 
-		if err := deploy.certClient.CertmanagerV1().Certificates(cert.Namespace).Delete(ctx, cert.Name, metav1.DeleteOptions{}); err != nil {
-			return nil
+		if err := deploy.dynamicClient.Delete(ctx, &cert); client.IgnoreNotFound(err) != nil {
+			return err
 		}
 	}
 	return nil
 }
 
 func (deploy *Deployment) garbageCollectExternalDnsCertificate(ctx context.Context, externalDns radixv1.RadixDeployExternalDNS) error {
-	selector := labels.ForExternalDNSResource(deploy.registration.Name, externalDns).AsSelector()
-	certs, err := deploy.certClient.CertmanagerV1().Certificates(deploy.radixDeployment.Namespace).List(ctx, metav1.ListOptions{LabelSelector: selector.String()})
-	if err != nil {
+	certs := &cmv1.CertificateList{}
+	if err := deploy.dynamicClient.List(ctx, certs,
+		client.InNamespace(deploy.radixDeployment.Namespace),
+		client.MatchingLabels(labels.ForExternalDNSResource(deploy.registration.Name, externalDns)),
+	); err != nil {
 		return err
 	}
 
 	for _, cert := range certs.Items {
-		if err := deploy.certClient.CertmanagerV1().Certificates(cert.Namespace).Delete(ctx, cert.Name, metav1.DeleteOptions{}); err != nil {
+		if err := deploy.dynamicClient.Delete(ctx, &cert); client.IgnoreNotFound(err) != nil {
 			return err
 		}
 	}
@@ -344,11 +347,13 @@ func (deploy *Deployment) createOrUpdateExternalDnsCertificate(ctx context.Conte
 	duration := max(selectedIssuer.Duration, minCertDuration)
 	renewBefore := max(selectedIssuer.RenewBefore, minCertRenewBefore)
 
-	certificate := &cmv1.Certificate{
+	cert := &cmv1.Certificate{
 		Name:      externalDns.FQDN,
 		Namespace: deploy.radixDeployment.Namespace,
-		Labels:    labels.ForExternalDNSResource(deploy.registration.Name, externalDns),
-		Spec: cmv1.CertificateSpec{
+	}
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, cert, func() error {
+		cert.Labels = labels.Merge(cert.Labels, labels.ForExternalDNSResource(deploy.registration.Name, externalDns))
+		cert.Spec = cmv1.CertificateSpec{
 			DNSNames: []string{externalDns.FQDN},
 			IssuerRef: cmmeta.IssuerReference{
 				Group: cm.GroupName,
@@ -364,86 +369,42 @@ func (deploy *Deployment) createOrUpdateExternalDnsCertificate(ctx context.Conte
 			PrivateKey: &cmv1.CertificatePrivateKey{
 				RotationPolicy: cmv1.RotationPolicyAlways,
 			},
-		},
-	}
-
-	return deploy.applyCertificate(ctx, certificate)
-}
-
-func (deploy *Deployment) applyCertificate(ctx context.Context, cert *cmv1.Certificate) error {
-	existingCert, err := deploy.certClient.CertmanagerV1().Certificates(cert.Namespace).Get(ctx, cert.Name, metav1.GetOptions{})
-	if err != nil {
-		if k8serrors.IsNotFound(err) {
-			_, err = deploy.certClient.CertmanagerV1().Certificates(cert.Namespace).Create(ctx, cert, metav1.CreateOptions{})
-			return err
 		}
+		return nil
+	})
+	if err != nil {
 		return err
 	}
-
-	newCert := existingCert.DeepCopy()
-	newCert.ObjectMeta.Labels = cert.ObjectMeta.Labels
-	newCert.ObjectMeta.Annotations = cert.ObjectMeta.Annotations
-	newCert.ObjectMeta.OwnerReferences = cert.ObjectMeta.OwnerReferences
-	newCert.Spec = cert.Spec
-
-	exitingCertBytes, err := json.Marshal(existingCert)
-	if err != nil {
-		return fmt.Errorf("failed to marshal existing certificate %s/%s: %w", existingCert.Namespace, existingCert.Name, err)
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", cert.Namespace).Str("certificate", cert.Name).Str("op", string(op)).Msg("reconcile Certificate")
 	}
-
-	newCertBytes, err := json.Marshal(newCert)
-	if err != nil {
-		return fmt.Errorf("failed to marshal new certificate %s/%s: %w", newCert.Namespace, newCert.Name, err)
-	}
-
-	patchBytes, err := strategicpatch.CreateTwoWayMergePatch(exitingCertBytes, newCertBytes, &cmv1.Certificate{})
-	if err != nil {
-		return fmt.Errorf("failed to create two way merge patch for certificate %s/%s: %w", newCert.Namespace, newCert.Name, err)
-	}
-
-	if !kube.IsEmptyPatch(patchBytes) {
-		_, err = deploy.certClient.CertmanagerV1().Certificates(newCert.Namespace).Update(ctx, newCert, metav1.UpdateOptions{})
-		if err != nil {
-			return fmt.Errorf("failed to update certificate %s/%s: %w", newCert.Namespace, newCert.Name, err)
-		}
-	}
-
 	return nil
 }
 
 func (deploy *Deployment) createOrUpdateExternalDnsTlsSecret(ctx context.Context, externalDns radixv1.RadixDeployExternalDNS, secretName string) error {
-	ns := deploy.radixDeployment.Namespace
-	var currentSecret, desiredSecret *corev1.Secret
-	currentSecret, err := deploy.kubeclient.CoreV1().Secrets(ns).Get(ctx, secretName, metav1.GetOptions{})
-	if err != nil {
-		if !k8serrors.IsNotFound(err) {
-			return fmt.Errorf("failed to get current external DNS secret: %w", err)
+	secret := &corev1.Secret{
+		Name:      secretName,
+		Namespace: deploy.radixDeployment.Namespace,
+	}
+
+	op, err := controllerutil.CreateOrUpdate(ctx, deploy.dynamicClient, secret, func() error {
+		if secret.Type == "" {
+			secret.Type = corev1.SecretTypeTLS
 		}
-		desiredSecret = &corev1.Secret{
-			Type:      corev1.SecretTypeTLS,
-			Name:      secretName,
-			Namespace: ns,
-			Data: map[string][]byte{
+		if secret.Data == nil {
+			secret.Data = map[string][]byte{
 				corev1.TLSCertKey:       nil,
 				corev1.TLSPrivateKeyKey: nil,
-			},
+			}
 		}
-		currentSecret = nil
-	} else {
-		desiredSecret = currentSecret.DeepCopy()
-	}
-
-	desiredSecret.Labels = labels.ForExternalDNSResource(deploy.registration.Name, externalDns)
-
-	if currentSecret == nil {
-		if _, err := deploy.kubeutil.CreateSecret(ctx, ns, desiredSecret); err != nil {
-			return fmt.Errorf("failed to create external DNS secret: %w", err)
-		}
+		secret.Labels = labels.Merge(secret.Labels, labels.ForExternalDNSResource(deploy.registration.Name, externalDns))
 		return nil
+	})
+	if err != nil {
+		return fmt.Errorf("failed to create or update external DNS secret: %w", err)
 	}
-
-	if _, err := deploy.kubeutil.UpdateSecret(ctx, currentSecret, desiredSecret); err != nil {
-		return fmt.Errorf("failed to update external DNS secret: %w", err)
+	if op != controllerutil.OperationResultNone {
+		log.Ctx(ctx).Info().Str("namespace", secret.Namespace).Str("secret", secret.Name).Str("op", string(op)).Msg("reconcile external DNS Secret")
 	}
 
 	return nil

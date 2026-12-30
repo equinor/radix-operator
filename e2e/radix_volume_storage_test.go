@@ -4,7 +4,6 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -446,7 +445,6 @@ func setupVolumeTestApp(t *testing.T, c client.Client, appName, container string
 			Components: []v1.RadixComponent{{
 				Name:         volumeTestComponentName,
 				Image:        volumeTestImage,
-				Runtime:      volumeTestRuntime(),
 				Resources:    volumeTestResurces(),
 				VolumeMounts: []v1.RadixVolumeMount{volumeTestVolumeMount(container)},
 			}},
@@ -463,11 +461,6 @@ func setupVolumeTestApp(t *testing.T, c client.Client, appName, container string
 		return err == nil, nil
 	}), "environment namespace %s should be created", envNamespace)
 	return envNamespace
-}
-
-// volumeTestRuntime schedules the component on the architecture of the local kind node
-func volumeTestRuntime() *v1.Runtime {
-	return &v1.Runtime{Architecture: v1.RuntimeArchitecture(runtime.GOARCH)}
 }
 
 func volumeTestVolumeMount(container string) v1.RadixVolumeMount {
@@ -487,7 +480,6 @@ func volumeTestComponent(volumeMounts []v1.RadixVolumeMount) v1.RadixDeployCompo
 		Replicas:     new(1),
 		RunAsUser:    new(int64(101)),
 		Resources:    volumeTestResurces(),
-		Runtime:      volumeTestRuntime(),
 		Command:      volumeTestCommand(volumeMounts),
 		VolumeMounts: volumeMounts,
 	}
@@ -513,7 +505,6 @@ func volumeTestJobComponent(name, container string) v1.RadixDeployJobComponent {
 		Name:         name,
 		Image:        volumeTestImage,
 		RunAsUser:    new(int64(101)),
-		Runtime:      volumeTestRuntime(),
 		Resources:    volumeTestResurces(),
 		Command:      volumeTestCommand(volumeMounts),
 		VolumeMounts: volumeMounts,

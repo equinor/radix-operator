@@ -7,6 +7,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
+
 	internalbuild "github.com/equinor/radix-operator/pipeline-runner/internal/jobs/build"
 	internalwait "github.com/equinor/radix-operator/pipeline-runner/internal/wait"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
@@ -47,8 +49,8 @@ func NewBuildStep(jobWaiter internalwait.JobCompletionWaiter, jobsBuilder intern
 	return step
 }
 
-func (step *BuildStepImplementation) Init(ctx context.Context, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *v1.RadixRegistration) {
-	step.DefaultStepImplementation.Init(ctx, kubeClient, radixClient, dynamicClient, tektonClient, rr)
+func (step *BuildStepImplementation) Init(ctx context.Context, cfg config.Config, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *v1.RadixRegistration) {
+	step.DefaultStepImplementation.Init(ctx, cfg, kubeClient, radixClient, dynamicClient, tektonClient, rr)
 	if step.jobWaiter == nil {
 		step.jobWaiter = internalwait.NewJobCompletionWaiter(ctx, kubeClient)
 	}
@@ -87,12 +89,16 @@ func (step *BuildStepImplementation) Run(ctx context.Context, pipelineInfo *mode
 		return err
 	}
 
-	jobs := step.getBuildJobs(pipelineInfo)
+	jobs, err := step.getBuildJobs(pipelineInfo)
+	if err != nil {
+		return err
+	}
+
 	namespace := utils.GetAppNamespace(step.GetAppName())
 	return step.applyBuildJobs(ctx, pipelineInfo, jobs, namespace)
 }
 
-func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineInfo) []batchv1.Job {
+func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineInfo) ([]batchv1.Job, error) {
 	var secrets []string
 	if pipelineInfo.RadixApplication.Spec.Build != nil {
 		secrets = pipelineInfo.RadixApplication.Spec.Build.Secrets
@@ -101,7 +107,7 @@ func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineIn
 
 	var buildJobs []batchv1.Job
 	for _, componentImage := range imagesToBuild {
-		job := step.jobsBuilder.BuildJob(
+		job, err := step.jobsBuilder.BuildJob(
 			componentImage,
 			secrets,
 			pipelineInfo.GitCommitHash,
@@ -109,9 +115,13 @@ func (step *BuildStepImplementation) getBuildJobs(pipelineInfo *model.PipelineIn
 			pipelineInfo.IsUsingBuildCache(),
 			pipelineInfo.IsRefreshingBuildCache(),
 		)
+
+		if err != nil {
+			return nil, fmt.Errorf("failed to create build job for %s: %w", componentImage.ComponentName, err)
+		}
 		buildJobs = append(buildJobs, job)
 	}
-	return buildJobs
+	return buildJobs, nil
 }
 
 func (step *BuildStepImplementation) applyBuildJobs(ctx context.Context, pipelineInfo *model.PipelineInfo, jobs []batchv1.Job, namespace string) error {

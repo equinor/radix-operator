@@ -75,7 +75,7 @@ func (bsc *buildStatusController) GetBuildStatus(accounts accounts.Accounts, w h
 		pipeline = html.EscapeString(queryPipeline)
 	}
 
-	buildStatusHandler := Init(accounts, bsc.PipelineBadge)
+	buildStatusHandler := NewBuildStatusHandler(accounts, bsc.PipelineBadge)
 	buildStatus, err := buildStatusHandler.GetBuildStatusForApplication(r.Context(), appName, env, pipeline)
 
 	if err != nil {

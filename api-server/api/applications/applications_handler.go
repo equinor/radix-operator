@@ -56,11 +56,11 @@ type ApplicationHandler struct {
 }
 
 // NewApplicationHandler Constructor
-func NewApplicationHandler(accounts accounts.Accounts, config config.Config, hasAccessToGetConfigMap hasAccessToGetConfigMapFunc, options ...ApplicationHandlerOption) ApplicationHandler {
+func NewApplicationHandler(accounts accounts.Accounts, cfg config.Config, hasAccessToGetConfigMap hasAccessToGetConfigMapFunc, options ...ApplicationHandlerOption) ApplicationHandler {
 	ah := ApplicationHandler{
-		environmentHandler:              environments.Init(environments.WithAccounts(accounts)),
+		environmentHandler:              environments.NewEnvironmentHandler(accounts, cfg),
 		accounts:                        accounts,
-		cfg:                             config,
+		cfg:                             cfg,
 		hasAccessToGetConfigMap:         hasAccessToGetConfigMap,
 		getWarningCollectionFromContext: warningcollector.GetWarningCollectionFromContext,
 		pipelineSvc:                     &pipelineservice.PipelineService{RadixClient: accounts.UserAccount.RadixClient},
@@ -111,7 +111,7 @@ func (ah *ApplicationHandler) GetApplication(ctx context.Context, appName string
 	}
 
 	dnsAliases := kubequery.GetDNSAliases(ctx, ah.accounts.UserAccount.RadixClient, ra)
-	application := apimodels.BuildApplication(rr, ra, reList, rdList, rjList, userIsAdmin, dnsAliases, ah.cfg.Common.DNSZone)
+	application := apimodels.BuildApplication(rr, ra, reList, rdList, rjList, userIsAdmin, dnsAliases, ah.cfg.Common.DNSZone, ah.cfg.Runtime)
 	return application, nil
 }
 
@@ -185,7 +185,7 @@ func (ah *ApplicationHandler) ChangeRegistrationDetails(ctx context.Context, app
 	updatedRegistration.Spec.ConfigBranch = radixRegistration.Spec.ConfigBranch
 	updatedRegistration.Spec.RadixConfigFullName = radixRegistration.Spec.RadixConfigFullName
 
-	warnings, err := ah.ValidateRadixRegistration(ctx, radixRegistration, true)
+	warnings, err := ah.ValidateRadixRegistration(ctx, updatedRegistration, true)
 	if err != nil {
 		return nil, err
 	}

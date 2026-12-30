@@ -2,7 +2,6 @@
 package deployment
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -32,7 +31,7 @@ func Test_GetRadixJobComponents_BuildAllJobComponents(t *testing.T) {
 		env:             "any",
 		componentImages: make(pipeline.DeployComponentImages),
 	}
-	jobs, err := cfg.JobComponents(context.Background())
+	jobs, err := cfg.JobComponents()
 	require.NoError(t, err)
 	assert.Len(t, jobs, 2)
 	assert.Equal(t, "job1", jobs[0].Name)
@@ -41,34 +40,6 @@ func Test_GetRadixJobComponents_BuildAllJobComponents(t *testing.T) {
 	assert.Equal(t, "job2", jobs[1].Name)
 	assert.Zero(t, jobs[1].SchedulerPort)
 	assert.Nil(t, jobs[1].Payload)
-}
-
-func Test_GetRadixJobComponentsWithNode_BuildAllJobComponents(t *testing.T) {
-	gpu := "any-gpu"
-	gpuCount := "12"
-	ra := utils.ARadixApplication().
-		WithJobComponents(
-			utils.AnApplicationJobComponent().
-				WithName("job1").
-				WithSchedulerPort(new(int32(8888))).
-				WithPayloadPath(new("/path/to/payload")).
-				WithNode(radixv1.RadixNode{Gpu: gpu, GpuCount: gpuCount}),
-			utils.AnApplicationJobComponent().
-				WithName("job2"),
-		).BuildRA()
-
-	cfg := jobComponentsBuilder{
-		ra:              ra,
-		env:             "any",
-		componentImages: make(pipeline.DeployComponentImages),
-	}
-	jobs, err := cfg.JobComponents(context.Background())
-	require.NoError(t, err)
-	assert.Len(t, jobs, 2)
-	assert.Equal(t, gpu, jobs[0].Node.Gpu)
-	assert.Equal(t, gpuCount, jobs[0].Node.GpuCount)
-	assert.Empty(t, jobs[1].Node.Gpu)
-	assert.Empty(t, jobs[1].Node.GpuCount)
 }
 
 func Test_GetRadixJobComponents_EnvironmentVariables(t *testing.T) {
@@ -98,7 +69,7 @@ func Test_GetRadixJobComponents_EnvironmentVariables(t *testing.T) {
 		componentImages: make(pipeline.DeployComponentImages),
 		defaultEnvVars:  envVarsMap,
 	}
-	jobComponents, err := cfg.JobComponents(context.Background())
+	jobComponents, err := cfg.JobComponents()
 	require.NoError(t, err)
 	jobComponent := jobComponents[0]
 	assert.Len(t, jobComponent.EnvironmentVariables, 5)
@@ -139,7 +110,7 @@ func Test_GetRadixJobComponents_Monitoring(t *testing.T) {
 		).BuildRA()
 
 	cfg := jobComponentsBuilder{ra: ra, env: "env1", componentImages: make(pipeline.DeployComponentImages)}
-	jobComponents, err := cfg.JobComponents(context.Background())
+	jobComponents, err := cfg.JobComponents()
 	require.NoError(t, err)
 	job := jobComponents[0]
 	assert.True(t, job.Monitoring)
@@ -147,7 +118,7 @@ func Test_GetRadixJobComponents_Monitoring(t *testing.T) {
 	assert.Empty(t, job.MonitoringConfig.Path)
 
 	cfg = jobComponentsBuilder{ra: ra, env: "env2", componentImages: make(pipeline.DeployComponentImages)}
-	jobComponents, err = cfg.JobComponents(context.Background())
+	jobComponents, err = cfg.JobComponents()
 	require.NoError(t, err)
 	job = jobComponents[0]
 	assert.False(t, job.Monitoring)
@@ -155,7 +126,7 @@ func Test_GetRadixJobComponents_Monitoring(t *testing.T) {
 	assert.Empty(t, job.MonitoringConfig.Path)
 
 	cfg = jobComponentsBuilder{ra: ra, env: "env1", componentImages: make(pipeline.DeployComponentImages)}
-	jobComponents, err = cfg.JobComponents(context.Background())
+	jobComponents, err = cfg.JobComponents()
 	require.NoError(t, err)
 	job = jobComponents[1]
 	assert.True(t, job.Monitoring)
@@ -163,7 +134,7 @@ func Test_GetRadixJobComponents_Monitoring(t *testing.T) {
 	assert.Equal(t, monitoringConfig.Path, job.MonitoringConfig.Path)
 
 	cfg = jobComponentsBuilder{ra: ra, env: "env2", componentImages: make(pipeline.DeployComponentImages)}
-	jobComponents, err = cfg.JobComponents(context.Background())
+	jobComponents, err = cfg.JobComponents()
 	require.NoError(t, err)
 	job = jobComponents[1]
 	assert.False(t, job.Monitoring)
@@ -207,7 +178,7 @@ func Test_GetRadixJobComponents_Identity(t *testing.T) {
 			}
 			ra := utils.ARadixApplication().WithJobComponents(jobComponent).BuildRA()
 			sut := jobComponentsBuilder{ra: ra, env: envName, componentImages: make(pipeline.DeployComponentImages)}
-			jobs, err := sut.JobComponents(context.Background())
+			jobs, err := sut.JobComponents()
 			require.NoError(t, err)
 			assert.Equal(t, scenario.expected, jobs[0].Identity)
 		})
@@ -236,71 +207,10 @@ func Test_GetRadixJobComponents_ImageTagName(t *testing.T) {
 		).BuildRA()
 
 	cfg := jobComponentsBuilder{ra: ra, env: "env2", componentImages: componentImages}
-	jobs, err := cfg.JobComponents(context.Background())
+	jobs, err := cfg.JobComponents()
 	require.NoError(t, err)
 	assert.Equal(t, "img:release", jobs[0].Image)
 	assert.Equal(t, "job2:tag", jobs[1].Image)
-}
-
-func Test_GetRadixJobComponents_NodeName(t *testing.T) {
-	compGpu := "comp gpu"
-	compGpuCount := "10"
-	envGpu1 := "env1 gpu"
-	envGpuCount1 := "20"
-	envGpuCount2 := "30"
-	envGpu3 := "env3 gpu"
-	ra := utils.ARadixApplication().
-		WithJobComponents(
-			utils.AnApplicationJobComponent().
-				WithName("job").
-				WithNode(radixv1.RadixNode{Gpu: compGpu, GpuCount: compGpuCount}).
-				WithEnvironmentConfigs(
-					utils.NewJobComponentEnvironmentBuilder().
-						WithEnvironment("env1").
-						WithNode(radixv1.RadixNode{Gpu: envGpu1, GpuCount: envGpuCount1}),
-					utils.NewJobComponentEnvironmentBuilder().
-						WithEnvironment("env2").
-						WithNode(radixv1.RadixNode{GpuCount: envGpuCount2}),
-					utils.NewJobComponentEnvironmentBuilder().
-						WithEnvironment("env3").
-						WithNode(radixv1.RadixNode{Gpu: envGpu3}),
-					utils.NewJobComponentEnvironmentBuilder().
-						WithEnvironment("env4"),
-				),
-		).BuildRA()
-
-	t.Run("override job gpu and gpu-count with environment gpu and gpu-count", func(t *testing.T) {
-		t.Parallel()
-		cfg := jobComponentsBuilder{ra: ra, env: "env1"}
-		jobs, err := cfg.JobComponents(context.Background())
-		require.NoError(t, err)
-		assert.Equal(t, envGpu1, jobs[0].Node.Gpu)
-		assert.Equal(t, envGpuCount1, jobs[0].Node.GpuCount)
-	})
-	t.Run("override job gpu-count with environment gpu-count", func(t *testing.T) {
-		t.Parallel()
-		cfg := jobComponentsBuilder{ra: ra, env: "env2"}
-		jobs, err := cfg.JobComponents(context.Background())
-		require.NoError(t, err)
-		assert.Equal(t, compGpu, jobs[0].Node.Gpu)
-		assert.Equal(t, envGpuCount2, jobs[0].Node.GpuCount)
-	})
-	t.Run("override job gpu with environment gpu", func(t *testing.T) {
-		t.Parallel()
-		cfg := jobComponentsBuilder{ra: ra, env: "env3"}
-		jobs, err := cfg.JobComponents(context.Background())
-		require.NoError(t, err)
-		assert.Equal(t, envGpu3, jobs[0].Node.Gpu)
-		assert.Equal(t, compGpuCount, jobs[0].Node.GpuCount)
-	})
-	t.Run("do not override job gpu or gpu-count with environment gpu or gpu-count", func(t *testing.T) {
-		t.Parallel()
-		cfg := jobComponentsBuilder{ra: ra, env: "env4"}
-		jobs, err := cfg.JobComponents(context.Background())
-		require.NoError(t, err)
-		assert.Equal(t, compGpu, jobs[0].Node.Gpu)
-		assert.Equal(t, compGpuCount, jobs[0].Node.GpuCount)
-	})
 }
 
 func Test_GetRadixJobComponents_Resources(t *testing.T) {
@@ -331,7 +241,7 @@ func Test_GetRadixJobComponents_Resources(t *testing.T) {
 		).BuildRA()
 
 	cfg := jobComponentsBuilder{ra: ra, env: "env1", componentImages: make(pipeline.DeployComponentImages)}
-	jobs, err := cfg.JobComponents(context.Background())
+	jobs, err := cfg.JobComponents()
 	require.NoError(t, err)
 	assert.Equal(t, "1100Mi", jobs[0].Resources.Requests["memory"])
 	assert.Equal(t, "1150m", jobs[0].Resources.Requests["cpu"])
@@ -340,7 +250,7 @@ func Test_GetRadixJobComponents_Resources(t *testing.T) {
 	assert.Empty(t, jobs[1].Resources)
 
 	cfg = jobComponentsBuilder{ra: ra, env: "env2", componentImages: make(pipeline.DeployComponentImages)}
-	jobs, err = cfg.JobComponents(context.Background())
+	jobs, err = cfg.JobComponents()
 	require.NoError(t, err)
 	assert.Equal(t, "100Mi", jobs[0].Resources.Requests["memory"])
 	assert.Equal(t, "150m", jobs[0].Resources.Requests["cpu"])
@@ -360,7 +270,7 @@ func Test_GetRadixJobComponents_Ports(t *testing.T) {
 		).BuildRA()
 
 	cfg := jobComponentsBuilder{ra: ra, env: "env1", componentImages: make(pipeline.DeployComponentImages)}
-	jobs, err := cfg.JobComponents(context.Background())
+	jobs, err := cfg.JobComponents()
 	require.NoError(t, err)
 	assert.Len(t, jobs[0].Ports, 2)
 	portMap := make(map[string]radixv1.ComponentPort)
@@ -383,7 +293,7 @@ func Test_GetRadixJobComponents_Secrets(t *testing.T) {
 		).BuildRA()
 
 	cfg := jobComponentsBuilder{ra: ra, env: "env1", componentImages: make(pipeline.DeployComponentImages)}
-	jobs, err := cfg.JobComponents(context.Background())
+	jobs, err := cfg.JobComponents()
 	require.NoError(t, err)
 	assert.Len(t, jobs[0].Secrets, 2)
 	assert.ElementsMatch(t, []string{"SECRET1", "SECRET2"}, jobs[0].Secrets)
@@ -410,9 +320,9 @@ func Test_GetRadixJobComponents_TimeLimitSeconds(t *testing.T) {
 
 	cfgEnv1 := jobComponentsBuilder{ra: ra, env: "env1", componentImages: make(pipeline.DeployComponentImages)}
 	cfgEnv2 := jobComponentsBuilder{ra: ra, env: "env2", componentImages: make(pipeline.DeployComponentImages)}
-	env1Job, err := cfgEnv1.JobComponents(context.Background())
+	env1Job, err := cfgEnv1.JobComponents()
 	require.NoError(t, err)
-	env2Job, err := cfgEnv2.JobComponents(context.Background())
+	env2Job, err := cfgEnv2.JobComponents()
 	require.NoError(t, err)
 	assert.Equal(t, new(int64(100)), env1Job[0].TimeLimitSeconds)
 	assert.Equal(t, new(int64(200)), env2Job[0].TimeLimitSeconds)
@@ -462,7 +372,7 @@ func Test_GetRadixJobComponents_Cron(t *testing.T) {
 				BuildRA()
 
 			builder := jobComponentsBuilder{ra: ra, env: envName, componentImages: pipeline.DeployComponentImages{}}
-			jobs, err := builder.JobComponents(context.Background())
+			jobs, err := builder.JobComponents()
 			require.NoError(t, err)
 			require.Len(t, jobs, 1)
 			assert.Equal(t, scenario.expected, jobs[0].Cron)
@@ -502,13 +412,13 @@ func Test_GetRadixJobComponents_BackoffLimit(t *testing.T) {
 				BuildRA()
 
 			devBuilder := jobComponentsBuilder{ra: ra, env: devEnvName, componentImages: pipeline.DeployComponentImages{}}
-			devJobs, err := devBuilder.JobComponents(context.Background())
+			devJobs, err := devBuilder.JobComponents()
 			require.NoError(t, err, "devJobs build error")
 			require.Len(t, devJobs, 1, "devJobs length")
 			assert.Equal(t, scenario.expectedEnvDevBackoffLimit, devJobs[0].BackoffLimit, "devJobs backoffLimit")
 
 			prodBuilder := jobComponentsBuilder{ra: ra, env: prodEnvName, componentImages: pipeline.DeployComponentImages{}}
-			prodJobs, err := prodBuilder.JobComponents(context.Background())
+			prodJobs, err := prodBuilder.JobComponents()
 			require.NoError(t, err, "prodJobs build error")
 			require.Len(t, prodJobs, 1, "prodJobs length")
 			assert.Equal(t, scenario.expectedEnvProdBackoffLimit, prodJobs[0].BackoffLimit, "prodJobs bacoffLimit")
@@ -549,7 +459,7 @@ func Test_GetRadixJobComponents_Notifications(t *testing.T) {
 			}
 			ra := utils.ARadixApplication().WithJobComponents(jobComponent).BuildRA()
 			sut := jobComponentsBuilder{ra: ra, env: envName, componentImages: make(pipeline.DeployComponentImages)}
-			jobs, err := sut.JobComponents(context.Background())
+			jobs, err := sut.JobComponents()
 			require.NoError(t, err)
 			assert.Equal(t, scenario.expected, jobs[0].Notifications)
 		})
@@ -659,7 +569,7 @@ func Test_GetRadixJobComponents_FailurePolicy(t *testing.T) {
 			}
 			ra := utils.ARadixApplication().WithJobComponents(jobComponent).BuildRA()
 			sut := jobComponentsBuilder{ra: ra, env: envName, componentImages: make(pipeline.DeployComponentImages)}
-			jobs, err := sut.JobComponents(context.Background())
+			jobs, err := sut.JobComponents()
 			require.NoError(t, err)
 			assert.Equal(t, test.expected, jobs[0].FailurePolicy)
 		})
@@ -780,7 +690,7 @@ func TestGetRadixJobComponentsForEnv_ImageWithImageTagName(t *testing.T) {
 
 			ra := utils.ARadixApplication().WithEnvironment(environment, "master").WithJobComponents(componentBuilders...).BuildRA()
 
-			deployJobComponents, err := NewJobComponentsBuilder(ra, environment, componentImages, make(radixv1.EnvVarsMap), nil).JobComponents(context.Background())
+			deployJobComponents, err := NewJobComponentsBuilder(ra, environment, componentImages, make(radixv1.EnvVarsMap), nil).JobComponents()
 			if err != nil && ts.expectedError == nil {
 				assert.Fail(t, fmt.Sprintf("unexpected error %v", err))
 				return
@@ -842,7 +752,7 @@ func TestGetRadixJobComponentsForEnv_ReadOnlyFileSystem(t *testing.T) {
 
 			ra := utils.ARadixApplication().WithEnvironment(environment, "master").WithJobComponents(componentBuilders...).BuildRA()
 
-			deployComponents, err := NewJobComponentsBuilder(ra, environment, componentImages, make(radixv1.EnvVarsMap), nil).JobComponents(context.Background())
+			deployComponents, err := NewJobComponentsBuilder(ra, environment, componentImages, make(radixv1.EnvVarsMap), nil).JobComponents()
 			assert.NoError(t, err)
 			deployComponent, exists := slice.FindFirst(deployComponents, func(component radixv1.RadixDeployJobComponent) bool {
 				return component.Name == "jobComponentName"
@@ -896,7 +806,7 @@ func TestGetRadixJobComponentsForEnv_RunAsUser(t *testing.T) {
 
 			ra := utils.ARadixApplication().WithEnvironment(environment, "master").WithJobComponents(componentBuilders...).BuildRA()
 
-			deployComponents, err := NewJobComponentsBuilder(ra, environment, componentImages, make(radixv1.EnvVarsMap), nil).JobComponents(context.Background())
+			deployComponents, err := NewJobComponentsBuilder(ra, environment, componentImages, make(radixv1.EnvVarsMap), nil).JobComponents()
 			assert.NoError(t, err)
 			deployComponent, exists := slice.FindFirst(deployComponents, func(component radixv1.RadixDeployJobComponent) bool {
 				return component.Name == "jobComponentName"
@@ -954,7 +864,7 @@ func Test_GetRadixJobComponentAndEnv_Monitoring(t *testing.T) {
 								WithMonitoring(new(false)),
 						)).BuildRA()
 
-			deployComponents, _ := NewJobComponentsBuilder(ra, env, componentImages, envVarsMap, nil).JobComponents(context.Background())
+			deployComponents, _ := NewJobComponentsBuilder(ra, env, componentImages, envVarsMap, nil).JobComponents()
 			deployComponent, exists := slice.FindFirst(deployComponents, func(component radixv1.RadixDeployJobComponent) bool {
 				return component.Name == componentName
 			})
@@ -1552,7 +1462,7 @@ func Test_GetRadixJobComponents_VolumeMounts(t *testing.T) {
 								WithVolumeMounts(testCase.environmentVolumeMounts),
 						)).BuildRA()
 
-			deployComponents, _ := NewJobComponentsBuilder(ra, env, nil, nil, nil).JobComponents(context.Background())
+			deployComponents, _ := NewJobComponentsBuilder(ra, env, nil, nil, nil).JobComponents()
 			deployComponent, exists := slice.FindFirst(deployComponents, func(component radixv1.RadixDeployJobComponent) bool {
 				return component.Name == componentName
 			})
@@ -1614,7 +1524,7 @@ func Test_JobCompopnentBuilder_Runtime(t *testing.T) {
 
 	for name, test := range tests {
 		t.Run(name, func(t *testing.T) {
-			deployJobComponents, err := NewJobComponentsBuilder(ra, test.env, test.deployImages, make(radixv1.EnvVarsMap), nil).JobComponents(context.Background())
+			deployJobComponents, err := NewJobComponentsBuilder(ra, test.env, test.deployImages, make(radixv1.EnvVarsMap), nil).JobComponents()
 			require.NoError(t, err)
 			require.Len(t, deployJobComponents, 1)
 			deployJobComponent := deployJobComponents[0]

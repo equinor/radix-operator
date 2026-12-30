@@ -7,7 +7,6 @@ import (
 
 	"github.com/equinor/radix-operator/pipeline-runner/flags"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
-	"github.com/equinor/radix-operator/pkg/apis/git"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	pipelineJob "github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -18,10 +17,18 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 )
 
+const (
+	gitSSHKeyVolumeName    = "git-ssh-keys"
+	buildContextVolumeName = "build-context"
+	podLabelsVolumeName    = "pod-labels"
+	podLabelsFileName      = "labels"
+	workspaceDirectory     = "/workspace"
+)
+
 func (job *Job) createPipelineJob(ctx context.Context) error {
 	namespace := job.radixJob.Namespace
 
-	jobConfig, err := job.getPipelineJobConfig()
+	jobConfig, err := job.buildPipelineJob()
 	if err != nil {
 		return err
 	}
@@ -30,14 +37,8 @@ func (job *Job) createPipelineJob(ctx context.Context) error {
 	return err
 }
 
-func (job *Job) getPipelineJobConfig() (*batchv1.Job, error) {
+func (job *Job) buildPipelineJob() (*batchv1.Job, error) {
 	radixConfigFullName := getRadixConfigFullName(job.registration)
-
-	var imagePullSecrets []corev1.LocalObjectReference
-
-	if job.cfg.Common.ExternalRegistryAuthSecret != "" {
-		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: job.cfg.Common.ExternalRegistryAuthSecret})
-	}
 
 	appName := job.radixJob.Spec.AppName
 	jobName := job.radixJob.Name
@@ -47,25 +48,23 @@ func (job *Job) getPipelineJobConfig() (*batchv1.Job, error) {
 		return nil, err
 	}
 
-	workspace := git.Workspace
-	containerArguments := job.getPipelineJobArguments(appName, jobName, workspace, radixConfigFullName, job.radixJob.Spec, pipeline)
-	initContainers := job.getInitContainersForRadixConfig(workspace)
-
 	podTemplate, err := kubemerge.MergePodTemplate(job.cfg.Runtime.PipelineRunnerTemplate.Base, job.cfg.Runtime.PipelineRunnerTemplate.Overlay, corev1.PodTemplateSpec{
-		Labels: getPipelineJobPodLabels(jobName, appName, job.registration.Spec.AppID),
+		Labels: job.podLabels(jobName, appName),
 		Spec: corev1.PodSpec{
-			ImagePullSecrets:             imagePullSecrets,
+			InitContainers: []corev1.Container{{
+				Name:         defaults.PipelineRunnerCloneContainerName,
+				Env:          job.cloneConfigContainerEnv(),
+				VolumeMounts: job.cloneConfigContainerVolumeMounts(),
+			}},
+			Containers: []corev1.Container{{
+				Name:         defaults.PipelineRunnerOrchestratorContainerName,
+				VolumeMounts: job.pipelineContainerVolumeMounts(),
+				Args:         job.pipelineContainerArgs(appName, jobName, radixConfigFullName, job.radixJob.Spec, pipeline),
+			}},
+			Volumes:                      job.podVolumes(),
+			ImagePullSecrets:             job.podImagePullSecrets(),
 			ServiceAccountName:           defaults.PipelineServiceAccountName,
 			AutomountServiceAccountToken: new(true),
-			InitContainers:               initContainers,
-			Containers: []corev1.Container{
-				{
-					Name:         defaults.RadixPipelineJobPipelineContainerName,
-					VolumeMounts: git.GetJobContainerVolumeMounts(workspace),
-					Args:         containerArguments,
-				},
-			},
-			Volumes: git.GetJobVolumes(),
 		},
 	})
 	if err != nil {
@@ -74,7 +73,7 @@ func (job *Job) getPipelineJobConfig() (*batchv1.Job, error) {
 
 	jobCfg := batchv1.Job{
 		Name:   jobName,
-		Labels: getPipelineJobLabels(appName, jobName, job.radixJob.Spec, pipeline),
+		Labels: job.jobLabels(appName, jobName, pipeline.Type),
 		Annotations: map[string]string{
 			kube.RadixBranchAnnotation:     job.radixJob.Spec.Build.Branch, //nolint:staticcheck
 			kube.RadixGitRefAnnotation:     job.radixJob.Spec.Build.GitRef,
@@ -91,21 +90,107 @@ func (job *Job) getPipelineJobConfig() (*batchv1.Job, error) {
 	return &jobCfg, nil
 }
 
-func getRadixConfigFullName(radixRegistration *radixv1.RadixRegistration) string {
-	radixConfigFullName := radixRegistration.Spec.RadixConfigFullName
-	if len(radixConfigFullName) == 0 {
-		radixConfigFullName = defaults.DefaultRadixConfigFileName
+func (job *Job) jobLabels(appName, jobName string, pipelineType radixv1.RadixPipelineType) map[string]string {
+	// Base labels for all types of pipeline
+	labels := radixlabels.Merge(
+		radixlabels.ForApplicationName(appName),
+		radixlabels.ForPipelineJobName(jobName),
+		radixlabels.ForPipelineJobType(),
+		radixlabels.ForPipelineJobPipelineType(pipelineType),
+	)
+
+	switch pipelineType {
+	case radixv1.BuildDeploy, radixv1.Build:
+		labels = radixlabels.Merge(
+			labels,
+			radixlabels.ForCommitId(job.radixJob.Spec.Build.CommitID),
+			radixlabels.ForRadixImageTag(job.radixJob.Spec.Build.ImageTag),
+		)
 	}
-	return radixConfigFullName
+
+	return labels
 }
 
-func (job *Job) getInitContainersForRadixConfig(workspace string) []corev1.Container {
-	rr := job.registration
-	return git.CloneInitContainersWithContainerName(rr.Spec.CloneURL, rr.Spec.ConfigBranch, "", workspace, git.CloneConfigContainerName)
+func (job *Job) podLabels(jobName string, appName string) map[string]string {
+	return radixlabels.Merge(
+		radixlabels.ForApplicationName(appName),
+		radixlabels.ForApplicationID(job.registration.Spec.AppID),
+		radixlabels.ForPipelineJobName(jobName),
+	)
 }
 
-func (job *Job) getPipelineJobArguments(appName, jobName, workspace, radixConfigFullName string, jobSpec radixv1.RadixJobSpec, pipeline *pipelineJob.Definition) []string {
+func (job *Job) podImagePullSecrets() []corev1.LocalObjectReference {
+	var imagePullSecrets []corev1.LocalObjectReference
 
+	if job.cfg.Common.ExternalRegistryAuthSecret != "" {
+		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: job.cfg.Common.ExternalRegistryAuthSecret})
+	}
+
+	return imagePullSecrets
+}
+
+func (*Job) podVolumes() []corev1.Volume {
+	return []corev1.Volume{
+		{
+			Name: buildContextVolumeName,
+		},
+		{
+			Name: gitSSHKeyVolumeName,
+			Secret: &corev1.SecretVolumeSource{
+				SecretName:  defaults.GitPrivateKeySecretName,
+				DefaultMode: new(int32(256)),
+			},
+		},
+		{
+			Name: podLabelsVolumeName,
+			DownwardAPI: &corev1.DownwardAPIVolumeSource{
+				Items: []corev1.DownwardAPIVolumeFile{
+					{
+						Path:     podLabelsFileName,
+						FieldRef: &corev1.ObjectFieldSelector{FieldPath: "metadata.labels"},
+					},
+				},
+			},
+		},
+	}
+}
+
+func (job *Job) cloneConfigContainerEnv() []corev1.EnvVar {
+	return []corev1.EnvVar{
+		{Name: "RADIX_CLONE_REPO", Value: job.registration.Spec.CloneURL},
+		{Name: "RADIX_CLONE_BRANCH", Value: job.registration.Spec.ConfigBranch},
+		{Name: "RADIX_CLONE_DIR", Value: workspaceDirectory},
+	}
+}
+
+func (*Job) cloneConfigContainerVolumeMounts() []corev1.VolumeMount {
+	return []corev1.VolumeMount{
+		{
+			Name:      buildContextVolumeName,
+			MountPath: workspaceDirectory,
+		},
+		{
+			Name:      gitSSHKeyVolumeName,
+			MountPath: "/.ssh",
+			ReadOnly:  true,
+		},
+	}
+}
+
+func (*Job) pipelineContainerVolumeMounts() []corev1.VolumeMount {
+	return []corev1.VolumeMount{
+		{
+			Name:      buildContextVolumeName,
+			MountPath: workspaceDirectory,
+		},
+		{
+			Name:      podLabelsVolumeName,
+			MountPath: fmt.Sprintf("/%s", podLabelsVolumeName),
+		},
+	}
+}
+
+func (job *Job) pipelineContainerArgs(appName, jobName, radixConfigFullName string, jobSpec radixv1.RadixJobSpec, pipeline *pipelineJob.Definition) []string {
 	// Base arguments for all types of pipeline
 	args := []string{
 		fmt.Sprintf("--%s=%s", flags.AppName, appName),
@@ -113,7 +198,7 @@ func (job *Job) getPipelineJobArguments(appName, jobName, workspace, radixConfig
 		fmt.Sprintf("--%s=%s", flags.PipelineType, pipeline.Type),
 
 		// Used for tagging source of image
-		fmt.Sprintf("--%s=%s", flags.GitWorkspace, workspace),
+		fmt.Sprintf("--%s=%s", flags.GitWorkspace, workspaceDirectory),
 		fmt.Sprintf("--%s=%s", flags.RadixConfigFile, radixConfigFullName),
 		fmt.Sprintf("--%s=%v", flags.TriggeredFromWebhook, job.radixJob.Spec.TriggeredFromWebhook),
 
@@ -131,7 +216,9 @@ func (job *Job) getPipelineJobArguments(appName, jobName, workspace, radixConfig
 		args = append(args, fmt.Sprintf("--%s=%s", flags.GitRefType, jobSpec.Build.GitRefType))
 		args = append(args, fmt.Sprintf("--%s=%s", flags.ToEnvironment, jobSpec.Build.ToEnvironment))
 		args = append(args, fmt.Sprintf("--%s=%s", flags.CommitID, jobSpec.Build.CommitID))
-		args = append(args, fmt.Sprintf("--%s=%s", flags.PushImage, getPushImageTag(jobSpec.Build.PushImage)))
+		if jobSpec.Build.PushImage {
+			args = append(args, fmt.Sprintf("--%s=1", flags.PushImage))
+		}
 		if jobSpec.Build.OverrideUseBuildCache != nil {
 			args = append(args, fmt.Sprintf("--%s=%v", flags.OverrideUseBuildCache, *jobSpec.Build.OverrideUseBuildCache))
 		}
@@ -156,55 +243,10 @@ func (job *Job) getPipelineJobArguments(appName, jobName, workspace, radixConfig
 	return args
 }
 
-func getPipelineJobLabels(appName, jobName string, jobSpec radixv1.RadixJobSpec, pipeline *pipelineJob.Definition) map[string]string {
-	// Base labels for all types of pipeline
-	labels := radixlabels.Merge(
-		radixlabels.ForApplicationName(appName),
-		radixlabels.ForPipelineJobName(jobName),
-		radixlabels.ForPipelineJobType(),
-		radixlabels.ForPipelineJobPipelineType(pipeline.Type),
-	)
-
-	switch pipeline.Type {
-	case radixv1.BuildDeploy, radixv1.Build:
-		labels = radixlabels.Merge(
-			labels,
-			radixlabels.ForCommitId(jobSpec.Build.CommitID),
-			radixlabels.ForRadixImageTag(jobSpec.Build.ImageTag),
-		)
+func getRadixConfigFullName(radixRegistration *radixv1.RadixRegistration) string {
+	radixConfigFullName := radixRegistration.Spec.RadixConfigFullName
+	if len(radixConfigFullName) == 0 {
+		radixConfigFullName = defaults.DefaultRadixConfigFileName
 	}
-
-	return labels
-}
-
-func getPipelineJobPodLabels(jobName string, appName string, appID radixv1.ULID) map[string]string {
-	return radixlabels.Merge(
-		radixlabels.ForApplicationName(appName),
-		radixlabels.ForApplicationID(appID),
-		radixlabels.ForPipelineJobName(jobName),
-	)
-}
-
-func getPushImageTag(pushImage bool) string {
-	if pushImage {
-		return "1"
-	}
-
-	return "0"
-}
-
-func (job *Job) findJobCondition(jobStatus batchv1.JobStatus) radixv1.RadixJobCondition {
-	switch {
-	case kube.IsJobFailed(jobStatus):
-		return radixv1.JobFailed
-	case kube.IsJobSucceeded(jobStatus):
-		if job.radixJob != nil && job.radixJob.Status.PipelineRunStatus != nil && job.radixJob.Status.PipelineRunStatus.Status != "" {
-			return job.radixJob.Status.PipelineRunStatus.Status
-		}
-		return radixv1.JobSucceeded
-	case kube.IsJobRunning(jobStatus):
-		return radixv1.JobRunning
-	default:
-		return radixv1.JobWaiting
-	}
+	return radixConfigFullName
 }

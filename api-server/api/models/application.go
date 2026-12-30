@@ -5,11 +5,12 @@ import (
 
 	"github.com/equinor/radix-common/utils/slice"
 	applicationModels "github.com/equinor/radix-operator/api-server/api/applications/models"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 )
 
 // BuildApplication builds an Application model.
-func BuildApplication(rr *radixv1.RadixRegistration, ra *radixv1.RadixApplication, reList []radixv1.RadixEnvironment, rdList []radixv1.RadixDeployment, rjList []radixv1.RadixJob, userIsAdmin bool, dnsAliasList []radixv1.RadixDNSAlias, dnsZone string) *applicationModels.Application {
+func BuildApplication(rr *radixv1.RadixRegistration, ra *radixv1.RadixApplication, reList []radixv1.RadixEnvironment, rdList []radixv1.RadixDeployment, rjList []radixv1.RadixJob, userIsAdmin bool, dnsAliasList []radixv1.RadixDNSAlias, dnsZone string, runtimeCfg config.RuntimeConfig) *applicationModels.Application {
 	application := applicationModels.Application{
 		Name:               rr.Name,
 		Registration:       *BuildApplicationRegistration(rr),
@@ -21,7 +22,7 @@ func BuildApplication(rr *radixv1.RadixRegistration, ra *radixv1.RadixApplicatio
 		UseBuildCache:      useBuildCache(ra),
 	}
 	if ra != nil {
-		application.Environments = BuildEnvironmentSummaryList(rr, ra, reList, rdList, rjList)
+		application.Environments = BuildEnvironmentSummaryList(rr, ra, reList, rdList, rjList, runtimeCfg)
 	}
 	return &application
 }

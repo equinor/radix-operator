@@ -17,6 +17,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/utils/tlsvalidation"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	radixhttp "github.com/equinor/radix-operator/api-server/internal/http"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -30,9 +31,7 @@ import (
 )
 
 const (
-	secretDefaultData          = "xx"
-	secretStoreCsiManagedLabel = "secrets-store.csi.k8s.io/managed"
-	k8sJobNameLabel            = "job-name" // A label that k8s automatically adds to a Pod created by a Job
+	k8sJobNameLabel = "job-name" // A label that k8s automatically adds to a Pod created by a Job
 )
 
 type podNameToSecretVersionMap map[string]string
@@ -40,15 +39,6 @@ type secretIdToPodNameToSecretVersionMap map[string]podNameToSecretVersionMap
 
 // SecretHandlerOptions defines a configuration function
 type SecretHandlerOptions func(*SecretHandler)
-
-// WithAccounts configures all SecretHandler fields
-func WithAccounts(accounts accounts.Accounts) SecretHandlerOptions {
-	return func(eh *SecretHandler) {
-		eh.userAccount = accounts.UserAccount
-		eh.serviceAccount = accounts.ServiceAccount
-		eh.deployHandler = deployments.Init(accounts)
-	}
-}
 
 // WithAccounts configures all SecretHandler fields
 func WithTLSValidator(tlsValidator tlsvalidation.Validator) SecretHandlerOptions {
@@ -65,11 +55,14 @@ type SecretHandler struct {
 	tlsValidator   tlsvalidation.Validator
 }
 
-// Init Constructor.
-// Use the WithAccounts configuration function to configure a 'ready to use' SecretHandler.
+// NewSecretHandler Constructor.
 // SecretHandlerOptions are processed in the sequence they are passed to this function.
-func Init(opts ...SecretHandlerOptions) *SecretHandler {
-	eh := &SecretHandler{}
+func NewSecretHandler(accounts accounts.Accounts, cfg config.Config, opts ...SecretHandlerOptions) *SecretHandler {
+	eh := &SecretHandler{
+		userAccount:    accounts.UserAccount,
+		serviceAccount: accounts.ServiceAccount,
+		deployHandler:  deployments.NewDeployHandler(accounts, cfg),
+	}
 
 	for _, opt := range opts {
 		opt(eh)

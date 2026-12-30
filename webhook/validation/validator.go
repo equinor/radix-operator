@@ -15,7 +15,6 @@ const RadixRegistrationValidatorWebhookPath = "/radix/v1/radixregistration/valid
 const RadixApplicationValidatorWebhookPath = "/radix/v1/radixapplication/validation"
 const RadixEnvironmentValidatorWebhookPath = "/radix/v1/radixenvironment/validation"
 const RadixBatchValidatorWebhookPath = "/radix/v1/radixbatch/validation"
-const RadixDeploymentValidatorWebhookPath = "/radix/v1/radixdeployment/validation"
 const HttpRouteValidatorWebhookPath = "/gateway/v1/httproute/validation"
 
 func SetupWebhook(mgr manager.Manager, cfg config.Config) {

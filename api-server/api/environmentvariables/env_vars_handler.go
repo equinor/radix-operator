@@ -67,7 +67,7 @@ func (eh *envVarsHandler) GetComponentEnvVars(ctx context.Context, appName strin
 	var envVars []corev1.EnvVar
 	if radixDeployComponent.GetType() == v1.RadixComponentTypeJob {
 		envVars = slice.FindAll(
-			deployment.GetEnvironmentVariables(appName, eh.cfg, rd, radixDeployComponent, envVarsConfigMap),
+			deployment.GetEnvironmentVariables(eh.cfg, appName, rd, radixDeployComponent),
 			isNonSecretEnvVar,
 		)
 	} else {

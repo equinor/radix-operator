@@ -13,6 +13,7 @@ import (
 	secretModels "github.com/equinor/radix-operator/api-server/api/secrets/models"
 	controllertest "github.com/equinor/radix-operator/api-server/api/test"
 	authnmock "github.com/equinor/radix-operator/api-server/api/utils/token/mock"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	commontest "github.com/equinor/radix-operator/pkg/apis/test"
 	operatorutils "github.com/equinor/radix-operator/pkg/apis/utils"
@@ -58,9 +59,9 @@ func (s *secretsTestSuite) SetupTest() {
 
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(s.T()))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
-	envController := controllertest.NewTestUtils(s.kubeClient, s.radixClient, s.kedaClient, s.secretProviderClient, s.certClient, nil, mockValidator, NewEnvironmentController(NewEnvironmentHandlerFactory()))
+	envController := controllertest.NewTestUtils(s.kubeClient, s.radixClient, s.kedaClient, s.secretProviderClient, s.certClient, nil, mockValidator, NewEnvironmentController(NewEnvironmentHandlerFactory(), config.Config{}))
 	s.envController = &envController
-	secretController := controllertest.NewTestUtils(s.kubeClient, s.radixClient, s.kedaClient, s.secretProviderClient, s.certClient, nil, mockValidator, secrets.NewSecretController(nil))
+	secretController := controllertest.NewTestUtils(s.kubeClient, s.radixClient, s.kedaClient, s.secretProviderClient, s.certClient, nil, mockValidator, secrets.NewSecretController(nil, config.Config{}))
 	s.secretController = &secretController
 }
 

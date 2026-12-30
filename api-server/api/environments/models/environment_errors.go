@@ -27,11 +27,6 @@ func NonExistingComponent(appName, componentName string) error {
 	return radixhttp.TypeMissingError(fmt.Sprintf("Unable to get component %s for app %s", componentName, appName), nil)
 }
 
-// NonExistingComponentAuxiliaryType Auxiliary resource for component component not found
-func NonExistingComponentAuxiliaryType(appName, componentName, auxType string) error {
-	return radixhttp.TypeMissingError(fmt.Sprintf("%s resource does not exist for component %s in app %s", auxType, componentName, appName), nil)
-}
-
 // CannotStopComponent Component cannot be stopped
 func CannotStopComponent(appName, componentName, state string) error {
 	return radixhttp.ValidationError("Radix Application Component", fmt.Sprintf("Component %s for app %s cannot be stopped when in %s state", componentName, appName, strings.ToLower(state)))
@@ -60,11 +55,6 @@ func MissingAuxiliaryResourceDeployment(appName, componentName string) error {
 // JobComponentCanOnlyBeRestarted Job component cannot be started or stopped, but only restarted
 func JobComponentCanOnlyBeRestarted() error {
 	return radixhttp.UnexpectedError("Radix Application Job Component", fmt.Errorf("job component can only be restarted"))
-}
-
-// CannotScaleComponent Component cannot be scaled
-func CannotScaleComponent(appName, envName, componentName, state string) error {
-	return radixhttp.ValidationError("Radix Application Component", fmt.Sprintf("Component %s for app %s, environment %s cannot be scaled when in %s state", componentName, appName, envName, strings.ToLower(state)))
 }
 
 // CannotScaleComponentToNegativeReplicas Component cannot be scaled to negative replica amount

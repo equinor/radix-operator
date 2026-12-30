@@ -37,24 +37,21 @@ func Test_valid_rr_returns_true(t *testing.T) {
 }
 
 func TestCanRadixApplicationBeUpdated(t *testing.T) {
-	var testScenarios = []struct {
-		name                     string
+	testScenarios := map[string]struct {
 		updateRR                 func(rr *radixv1.RadixRegistration)
 		requireAdGroups          bool
 		requireConfigurationItem bool
 		expectedWarnings         admission.Warnings
 		expectedError            error
 	}{
-		{
-			name:                     "optional ConfigurationItem is empty is allowed",
+		"optional ConfigurationItem is empty is allowed": {
 			updateRR:                 func(rr *radixv1.RadixRegistration) { rr.Spec.ConfigurationItem = "" },
 			requireAdGroups:          false,
 			requireConfigurationItem: false,
 			expectedWarnings:         nil,
 			expectedError:            nil,
 		},
-		{
-			name: "registration name longer than 40 chars fails",
+		"registration name longer than 40 chars fails": {
 			updateRR: func(rr *radixv1.RadixRegistration) {
 				rr.Name = strings.Repeat("a", 41)
 			},
@@ -63,34 +60,38 @@ func TestCanRadixApplicationBeUpdated(t *testing.T) {
 			expectedWarnings:         nil,
 			expectedError:            radixregistration.ErrAppNameTooLong,
 		},
-		{
-			name:                     "required ConfigurationItem is empty fails",
+		"required ConfigurationItem is empty fails": {
 			updateRR:                 func(rr *radixv1.RadixRegistration) { rr.Spec.ConfigurationItem = "" },
 			requireAdGroups:          false,
 			requireConfigurationItem: true,
 			expectedWarnings:         nil,
 			expectedError:            radixregistration.ErrConfigurationItemIsRequired,
 		},
-		{
-			name:                     "optional groups is empty returns warning",
+		"optional groups is empty returns warning": {
 			updateRR:                 func(rr *radixv1.RadixRegistration) { rr.Spec.AdGroups = nil },
 			requireAdGroups:          false,
 			requireConfigurationItem: false,
 			expectedWarnings:         admission.Warnings{radixregistration.WarningGroupsShouldHaveAtleastOneItem},
 			expectedError:            nil,
 		},
-		{
-			name:                     "required groups is empty fails",
+		"required groups is empty fails": {
 			updateRR:                 func(rr *radixv1.RadixRegistration) { rr.Spec.AdGroups = nil },
 			requireAdGroups:          true,
 			requireConfigurationItem: false,
 			expectedWarnings:         nil,
 			expectedError:            radixregistration.ErrGroupIsRequired,
 		},
+		"zero appID fails": {
+			updateRR:                 func(rr *radixv1.RadixRegistration) { rr.Spec.AppID = radixv1.ULID{} },
+			requireAdGroups:          false,
+			requireConfigurationItem: false,
+			expectedWarnings:         nil,
+			expectedError:            radixregistration.ErrAppIdIsRequired,
+		},
 	}
 
-	for _, testcase := range testScenarios {
-		t.Run(testcase.name, func(t *testing.T) {
+	for name, testcase := range testScenarios {
+		t.Run(name, func(t *testing.T) {
 			client := test.CreateClient()
 			c := cfg
 			c.Webhook.RequireGroups = testcase.requireAdGroups

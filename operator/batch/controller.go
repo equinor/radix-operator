@@ -7,13 +7,12 @@ import (
 	"github.com/equinor/radix-operator/operator/common"
 	"github.com/equinor/radix-operator/pkg/apis/metrics"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	informers "github.com/equinor/radix-operator/pkg/client/informers/externalversions"
 	"github.com/rs/zerolog/log"
+	batchv1 "k8s.io/api/batch/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	kubeinformers "k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
+	ctrlcache "sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -22,30 +21,42 @@ const (
 )
 
 // NewController creates a new controller that handles RadixBatches
-func NewController(ctx context.Context,
-	kubeClient kubernetes.Interface,
-	radixClient radixclient.Interface,
+func NewController(
+	ctx context.Context,
+	dynamicClient client.Client,
+	dynamicCache ctrlcache.Cache,
 	handler common.Handler,
-	kubeInformerFactory kubeinformers.SharedInformerFactory,
-	radixInformerFactory informers.SharedInformerFactory) *common.Controller {
+) *common.Controller {
 	logger := log.With().Str("controller", controllerAgentName).Logger()
-	batchInformer := radixInformerFactory.Radix().V1().RadixBatches()
-	jobInformer := kubeInformerFactory.Batch().V1().Jobs()
+
+	batchInformer, err := dynamicCache.GetInformer(ctx, &radixv1.RadixBatch{}, ctrlcache.BlockUntilSynced(false))
+	if err != nil {
+		logger.Fatal().Err(err).Msg("Failed to get deployment informer")
+	}
+	jobInformer, err := dynamicCache.GetInformer(ctx, &batchv1.Job{}, ctrlcache.BlockUntilSynced(false))
+	if err != nil {
+		logger.Fatal().Err(err).Msg("Failed to get deployment informer")
+	}
 
 	controller := &common.Controller{
-		Name:                 controllerAgentName,
-		HandlerOf:            crType,
-		KubeClient:           kubeClient,
-		RadixClient:          radixClient,
-		KubeInformerFactory:  kubeInformerFactory,
-		RadixInformerFactory: radixInformerFactory,
-		WorkQueue:            common.NewRateLimitedWorkQueue(ctx, crType),
-		Handler:              handler,
-		LockKey:              common.NamespacePartitionKey,
+		Name:         controllerAgentName,
+		HandlerOf:    crType,
+		DynamicCache: dynamicCache,
+		WorkQueue:    common.NewRateLimitedWorkQueue(ctx, crType),
+		Handler:      handler,
+		LockKey:      common.NamespacePartitionKey,
+	}
+
+	getRadixBatch := func(ctx context.Context, namespace, name string) (any, error) {
+		rb := &radixv1.RadixBatch{}
+		if err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, rb); err != nil {
+			return nil, err
+		}
+		return rb, nil
 	}
 
 	logger.Info().Msg("Setting up event handlers")
-	if _, err := batchInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	if _, err := batchInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(cur any) {
 			if err := controller.Enqueue(cur); err != nil {
 				logger.Error().Err(err).Msg("Failed to enqueue object received from RadixBatch informer AddFunc")
@@ -82,17 +93,17 @@ func NewController(ctx context.Context,
 		panic(err)
 	}
 
-	if _, err := jobInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	if _, err := jobInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		UpdateFunc: func(oldObj, newObj any) {
 			oldMeta := oldObj.(metav1.Object)
 			newMeta := newObj.(metav1.Object)
 			if oldMeta.GetResourceVersion() == newMeta.GetResourceVersion() {
 				return
 			}
-			controller.HandleObject(ctx, newObj, radixv1.KindRadixBatch, getOwner)
+			controller.HandleObject(ctx, newObj, radixv1.KindRadixBatch, getRadixBatch)
 		},
 		DeleteFunc: func(obj any) {
-			controller.HandleObject(ctx, obj, radixv1.KindRadixBatch, getOwner)
+			controller.HandleObject(ctx, obj, radixv1.KindRadixBatch, getRadixBatch)
 		},
 	}); err != nil {
 		panic(err)
@@ -102,8 +113,4 @@ func NewController(ctx context.Context,
 
 func deepEqual(old, new *radixv1.RadixBatch) bool {
 	return reflect.DeepEqual(new.Spec, old.Spec)
-}
-
-func getOwner(ctx context.Context, radixClient radixclient.Interface, namespace, name string) (any, error) {
-	return radixClient.RadixV1().RadixBatches(namespace).Get(ctx, name, metav1.GetOptions{})
 }

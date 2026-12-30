@@ -230,12 +230,6 @@ type RadixDeployComponent struct {
 	// +optional
 	VolumeMounts []RadixVolumeMount `json:"volumeMounts,omitempty"`
 
-	// Deprecated: use Runtime.NodeType instead.
-	// Defines GPU requirements for the component.
-	// More info: https://www.radix.equinor.com/radix-config#node
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
-
 	// +optional
 	Authentication *Authentication `json:"authentication,omitempty"`
 
@@ -382,10 +376,6 @@ func (deployComponent *RadixDeployComponent) IsDNSAppAlias() bool {
 	return deployComponent.DNSAppAlias
 }
 
-func (deployComponent *RadixDeployComponent) GetNode() *RadixNode {
-	return &deployComponent.Node //nolint:staticcheck
-}
-
 func (deployComponent *RadixDeployComponent) GetAuthentication() *Authentication {
 	return deployComponent.Authentication
 }
@@ -501,20 +491,12 @@ func (deployJobComponent *RadixDeployJobComponent) IsDNSAppAlias() bool {
 	return false
 }
 
-func (deployJobComponent *RadixDeployJobComponent) GetNode() *RadixNode {
-	return &deployJobComponent.Node //nolint:staticcheck
-}
-
 func (deployJobComponent *RadixDeployJobComponent) GetAuthentication() *Authentication {
 	return nil
 }
 
 func (deployJobComponent *RadixDeployJobComponent) GetIdentity() *Identity {
 	return deployJobComponent.Identity
-}
-
-func (deployJobComponent *RadixDeployJobComponent) GetNotifications() *Notifications {
-	return deployJobComponent.Notifications
 }
 
 func (deployJobComponent *RadixDeployJobComponent) GetReadOnlyFileSystem() *bool {
@@ -543,17 +525,6 @@ func (deployJobComponent *RadixDeployJobComponent) GetRunAsUser() *int64 {
 
 func (deployJobComponent *RadixDeployJobComponent) HasZeroReplicas() bool {
 	return deployJobComponent.GetReplicas() != nil && *deployJobComponent.GetReplicas() == 0
-}
-
-// GetNrOfReplicas gets number of replicas component will run
-func (deployComponent *RadixDeployComponent) GetNrOfReplicas() int32 {
-	replicas := int32(1)
-	if deployComponent.HorizontalScaling != nil && deployComponent.HorizontalScaling.MinReplicas != nil {
-		replicas = *deployComponent.HorizontalScaling.MinReplicas
-	} else if deployComponent.Replicas != nil {
-		replicas = int32(*deployComponent.Replicas)
-	}
-	return replicas
 }
 
 // RadixDeployJobComponent defines a single job component within a RadixDeployment
@@ -607,10 +578,6 @@ type RadixDeployJobComponent struct {
 
 	// +optional
 	AlwaysPullImageOnDeploy bool `json:"alwaysPullImageOnDeploy"`
-
-	// Deprecated: use Runtime.NodeType instead.
-	// +optional
-	Node RadixNode `json:"node,omitempty"`
 
 	// +kubebuilder:validation:Minimum=1
 	// +optional
@@ -697,7 +664,6 @@ type RadixCommonDeployComponent interface {
 	IsPublic() bool
 	GetExternalDNS() []RadixDeployExternalDNS
 	IsDNSAppAlias() bool
-	GetNode() *RadixNode
 	GetAuthentication() *Authentication
 	GetIdentity() *Identity
 	GetReadOnlyFileSystem() *bool

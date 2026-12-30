@@ -16,6 +16,7 @@ import (
 	controllertest "github.com/equinor/radix-operator/api-server/api/test"
 	authnmock "github.com/equinor/radix-operator/api-server/api/utils/token/mock"
 	"github.com/equinor/radix-operator/api-server/internal/pipelineservice"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	operatorDefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	operatorpipeline "github.com/equinor/radix-operator/pkg/apis/pipeline"
@@ -65,7 +66,7 @@ func setupTest(t *testing.T) (*commontest.Utils, *controllertest.TestUtils, kube
 	// controllerTestUtils is used for issuing HTTP request and processing responses
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
-	controllerTestUtils := controllertest.NewTestUtils(kubeclient, radixclient, kedaClient, secretproviderclient, certClient, tektonClient, mockValidator, jobs.NewJobController())
+	controllerTestUtils := controllertest.NewTestUtils(kubeclient, radixclient, kedaClient, secretproviderclient, certClient, tektonClient, mockValidator, jobs.NewJobController(config.Config{}))
 
 	return &commonTestUtils, &controllerTestUtils, kubeclient, radixclient, kedaClient, secretproviderclient, certClient, tektonClient
 }
@@ -286,7 +287,7 @@ func TestGetApplicationJob_SubPipelineSteps(t *testing.T) {
 						defaults.TektonTaskName:        "task1",
 						defaults.TektonTaskKubeName:    "task-kube1",
 					},
-					Annotations: map[string]string{operatorDefaults.PipelineNameAnnotation: "pipeline1"},
+					Annotations: map[string]string{operatorDefaults.SubPipelineNameAnnotation: "pipeline1"},
 					Status: pipelinev1.TaskRunStatus{
 						Status: duckv1.Status{Conditions: duckv1.Conditions{{Type: apis.ConditionSucceeded, Status: corev1.ConditionUnknown, Reason: string(pipelinev1.TaskRunReasonRunning)}}},
 						TaskRunStatusFields: pipelinev1.TaskRunStatusFields{Steps: []pipelinev1.StepState{
@@ -678,7 +679,7 @@ func TestGetTektonPipelineRunTaskStep(t *testing.T) {
 						defaults.TektonTaskName:        "task1",
 						defaults.TektonTaskKubeName:    "task-kube1",
 					},
-					Annotations: map[string]string{operatorDefaults.PipelineNameAnnotation: "pipeline1"},
+					Annotations: map[string]string{operatorDefaults.SubPipelineNameAnnotation: "pipeline1"},
 					Status: pipelinev1.TaskRunStatus{
 						Status: duckv1.Status{Conditions: duckv1.Conditions{{Type: apis.ConditionSucceeded, Status: corev1.ConditionFalse, Reason: string(pipelinev1.TaskRunReasonStepFailed), Message: "any message"}}},
 						TaskRunStatusFields: pipelinev1.TaskRunStatusFields{Steps: []pipelinev1.StepState{

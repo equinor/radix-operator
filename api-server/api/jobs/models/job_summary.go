@@ -229,11 +229,3 @@ func (job *JobSummary) GetCreated() *time.Time {
 func (job *JobSummary) GetStarted() *time.Time {
 	return job.Started
 }
-
-func (job *JobSummary) GetEnded() *time.Time {
-	return job.Ended
-}
-
-func (job *JobSummary) GetStatus() string {
-	return job.Status
-}

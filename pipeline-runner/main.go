@@ -9,10 +9,10 @@ import (
 	"syscall"
 
 	"github.com/equinor/radix-operator/pipeline-runner/flags"
+	"github.com/equinor/radix-operator/pipeline-runner/internal/configloader"
 	"github.com/equinor/radix-operator/pipeline-runner/internal/runner"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/utils/logger"
-	"github.com/equinor/radix-operator/pkg/apis/git"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/scheme"
@@ -64,13 +64,18 @@ func main() {
 }
 
 func prepareRunner(ctx context.Context, pipelineArgs model.PipelineArguments) (*runner.PipelineRunner, error) {
-	kubeclient, radixClient, _, _, _, tektonClient := utils.GetKubernetesClient()
+	kubeclient, radixClient, _, _, tektonClient := utils.GetKubernetesClient()
 
-	cfg := k8sconfig.GetConfigOrDie()
-	cfg.WarningHandler = utils.ZerologWarningHandlerAdapter(log.Warn)
-	dynamicClient, err := client.New(cfg, client.Options{Scheme: scheme.NewScheme()})
+	kubeCfg := k8sconfig.GetConfigOrDie()
+	kubeCfg.WarningHandler = utils.ZerologWarningHandlerAdapter(log.Warn)
+	dynamicClient, err := client.New(kubeCfg, client.Options{Scheme: scheme.NewScheme()})
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialize dynamic client: %w", err)
+	}
+
+	cfg, err := configloader.LoadConfig(ctx, dynamicClient, pipelineArgs)
+	if err != nil {
+		return nil, fmt.Errorf("failed to load config: %w", err)
 	}
 
 	pipelineDefinition, err := pipeline.GetPipelineFromName(pipelineArgs.PipelineType)
@@ -78,7 +83,7 @@ func prepareRunner(ctx context.Context, pipelineArgs model.PipelineArguments) (*
 		return nil, err
 	}
 
-	pipelineRunner := runner.NewRunner(kubeclient, radixClient, dynamicClient, tektonClient, pipelineDefinition, pipelineArgs.AppName)
+	pipelineRunner := runner.NewRunner(cfg, kubeclient, radixClient, dynamicClient, tektonClient, pipelineDefinition, pipelineArgs.AppName)
 
 	err = pipelineRunner.PrepareRun(ctx, pipelineArgs)
 	if err != nil {
@@ -105,7 +110,7 @@ func setPipelineArgsFromArguments(cmd *cobra.Command, pipelineArgs *model.Pipeli
 	cmd.Flags().StringToStringVar(&pipelineArgs.ImageTagNames, flags.ComponentsImageTagName, make(map[string]string), "Image tag names for components (optional)")
 	cmd.Flags().StringSliceVar(&pipelineArgs.ComponentsToDeploy, flags.ComponentsToDeploy, make([]string, 0), "The list of components to deploy (optional)")
 	cmd.Flags().BoolVar(&pipelineArgs.ApplyConfigOptions.DeployExternalDNS, flags.ApplyConfigDeployExternalDNS, false, "Deploy changes to External DNS configuration with the 'apply-config' pipeline")
-	cmd.Flags().StringVar(&pipelineArgs.GitWorkspace, flags.GitWorkspace, git.Workspace, fmt.Sprintf("(Optional) Workspace path to the cloned GitHub repository. Default %s", git.Workspace))
+	cmd.Flags().StringVar(&pipelineArgs.GitWorkspace, flags.GitWorkspace, "/workspace", "(Optional) Workspace path to the cloned GitHub repository")
 	cmd.Flags().BoolVar(&pipelineArgs.TriggeredFromWebhook, flags.TriggeredFromWebhook, false, "Indicates if the pipeline was triggered from a webhook")
 	cmd.Flags().StringVar(&pipelineArgs.ConfigMapName, flags.ConfigMapName, "", "Config map name containing the pipeline configuration")
 	cmd.Flags().StringVar(&pipelineArgs.ConfigMapNamespace, flags.ConfigMapNamespace, "", "Config map namespace containing the pipeline configuration")

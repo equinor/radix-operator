@@ -1,0 +1,123 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixApplication
+metadata:
+  name: runtime-arch-app
+spec:
+  environments:
+    - name: dev
+      build:
+        from: main
+  components:
+    - name: comp-no-runtime
+      image: nginx:latest
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-empty-runtime
+      image: nginx:latest
+      runtime: {}
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-explicit-arch
+      image: nginx:latest
+      runtime:
+        architecture: arm64
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-env-override-arch
+      image: nginx:latest
+      runtime:
+        architecture: amd64
+      ports:
+        - name: http
+          port: 8080
+      environmentConfig:
+        - environment: dev
+          runtime:
+            architecture: arm64
+    - name: comp-env-cleared-runtime
+      image: nginx:latest
+      runtime:
+        architecture: arm64
+      ports:
+        - name: http
+          port: 8080
+      environmentConfig:
+        - environment: dev
+          runtime: {}
+    - name: comp-nodetype
+      image: nginx:latest
+      runtime:
+        nodeType: gpu
+      ports:
+        - name: http
+          port: 8080
+    - name: comp-env-cleared-nodetype
+      image: nginx:latest
+      runtime:
+        nodeType: gpu
+      ports:
+        - name: http
+          port: 8080
+      environmentConfig:
+        - environment: dev
+          runtime: {}
+  jobs:
+    - name: job-no-runtime
+      image: busybox:latest
+      schedulerPort: 8000
+      payload:
+        path: /payload
+    - name: job-empty-runtime
+      image: busybox:latest
+      schedulerPort: 8001
+      payload:
+        path: /payload
+      runtime: {}
+    - name: job-explicit-arch
+      image: busybox:latest
+      schedulerPort: 8002
+      payload:
+        path: /payload
+      runtime:
+        architecture: arm64
+    - name: job-env-override-arch
+      image: busybox:latest
+      schedulerPort: 8003
+      payload:
+        path: /payload
+      runtime:
+        architecture: amd64
+      environmentConfig:
+        - environment: dev
+          runtime:
+            architecture: arm64
+    - name: job-env-cleared-runtime
+      image: busybox:latest
+      schedulerPort: 8004
+      payload:
+        path: /payload
+      runtime:
+        architecture: arm64
+      environmentConfig:
+        - environment: dev
+          runtime: {}
+    - name: job-nodetype
+      image: busybox:latest
+      schedulerPort: 8005
+      payload:
+        path: /payload
+      runtime:
+        nodeType: gpu
+    - name: job-env-cleared-nodetype
+      image: busybox:latest
+      schedulerPort: 8006
+      payload:
+        path: /payload
+      runtime:
+        nodeType: gpu
+      environmentConfig:
+        - environment: dev
+          runtime: {}

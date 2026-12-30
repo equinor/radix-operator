@@ -2,7 +2,6 @@ package deployment
 
 import (
 	"context"
-	"fmt"
 	"reflect"
 
 	"github.com/equinor/radix-common/utils/slice"
@@ -10,14 +9,11 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/metrics"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	radixclient "github.com/equinor/radix-operator/pkg/client/clientset/versioned"
-	informers "github.com/equinor/radix-operator/pkg/client/informers/externalversions"
 	"github.com/rs/zerolog/log"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	kubeinformers "k8s.io/client-go/informers"
-	"k8s.io/client-go/kubernetes"
 	"k8s.io/client-go/tools/cache"
+	ctrlcache "sigs.k8s.io/controller-runtime/pkg/cache"
+	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
 const (
@@ -26,32 +22,47 @@ const (
 )
 
 // NewController creates a new controller that handles RadixDeployments
-func NewController(ctx context.Context,
-	kubeClient kubernetes.Interface,
-	radixClient radixclient.Interface,
+func NewController(
+	ctx context.Context,
+	dynamicClient client.Client,
+	dynamicCache ctrlcache.Cache,
 	handler common.Handler,
-	kubeInformerFactory kubeinformers.SharedInformerFactory,
-	radixInformerFactory informers.SharedInformerFactory) *common.Controller {
+) *common.Controller {
 	logger := log.Ctx(ctx).With().Str("controller", controllerAgentName).Logger()
 	ctx = logger.WithContext(ctx)
-	deploymentInformer := radixInformerFactory.Radix().V1().RadixDeployments()
-	serviceInformer := kubeInformerFactory.Core().V1().Services()
-	registrationInformer := radixInformerFactory.Radix().V1().RadixRegistrations()
+
+	deploymentInformer, err := dynamicCache.GetInformer(ctx, &v1.RadixDeployment{}, ctrlcache.BlockUntilSynced(false))
+	if err != nil {
+		logger.Fatal().Err(err).Msg("Failed to get deployment informer")
+	}
+	serviceInformer, err := dynamicCache.GetInformer(ctx, &corev1.Service{}, ctrlcache.BlockUntilSynced(false))
+	if err != nil {
+		logger.Fatal().Err(err).Msg("Failed to get service informer")
+	}
+	registrationInformer, err := dynamicCache.GetInformer(ctx, &v1.RadixRegistration{}, ctrlcache.BlockUntilSynced(false))
+	if err != nil {
+		logger.Fatal().Err(err).Msg("Failed to get registration informer")
+	}
 
 	controller := &common.Controller{
-		Name:                 controllerAgentName,
-		HandlerOf:            crType,
-		KubeClient:           kubeClient,
-		RadixClient:          radixClient,
-		KubeInformerFactory:  kubeInformerFactory,
-		RadixInformerFactory: radixInformerFactory,
-		WorkQueue:            common.NewRateLimitedWorkQueue(ctx, crType),
-		Handler:              handler,
-		LockKey:              common.NamespacePartitionKey,
+		Name:         controllerAgentName,
+		HandlerOf:    crType,
+		DynamicCache: dynamicCache,
+		WorkQueue:    common.NewRateLimitedWorkQueue(ctx, crType),
+		Handler:      handler,
+		LockKey:      common.NamespacePartitionKey,
+	}
+
+	getRadixDeployment := func(ctx context.Context, namespace, name string) (any, error) {
+		rd := &v1.RadixDeployment{}
+		if err := dynamicClient.Get(ctx, client.ObjectKey{Namespace: namespace, Name: name}, rd); err != nil {
+			return nil, err
+		}
+		return rd, nil
 	}
 
 	logger.Info().Msg("Setting up event handlers")
-	if _, err := deploymentInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	if _, err := deploymentInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(cur any) {
 			radixDeployment, _ := cur.(*v1.RadixDeployment)
 			if radixDeployment.Status.Condition == v1.DeploymentInactive {
@@ -61,7 +72,7 @@ func NewController(ctx context.Context,
 			}
 
 			if err := controller.Enqueue(cur); err != nil {
-				logger.Error().Err(err).Msg("Failed to enqueue object received from RadixRegistration informer AddFunc")
+				logger.Error().Err(err).Msg("Failed to enqueue object received from RadixDeployment informer AddFunc")
 			}
 			metrics.CustomResourceAdded(crType)
 		},
@@ -105,22 +116,22 @@ func NewController(ctx context.Context,
 
 	// Only the service informer works with this, because it makes use of patch
 	// if not it will end up in an endless loop (deployment, ingress etc.)
-	if _, err := serviceInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	if _, err := serviceInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		AddFunc: func(obj any) {
 			service := obj.(*corev1.Service)
 			logger.Debug().Msgf("Service object added event received for %s. Do nothing", service.Name)
 		},
 		UpdateFunc: func(old, cur any) {
-			controller.HandleObject(ctx, cur, v1.KindRadixDeployment, getObject)
+			controller.HandleObject(ctx, cur, v1.KindRadixDeployment, getRadixDeployment)
 		},
 		DeleteFunc: func(obj any) {
-			controller.HandleObject(ctx, obj, v1.KindRadixDeployment, getObject)
+			controller.HandleObject(ctx, obj, v1.KindRadixDeployment, getRadixDeployment)
 		},
 	}); err != nil {
 		panic(err)
 	}
 
-	if _, err := registrationInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
+	if _, err := registrationInformer.AddEventHandler(cache.ResourceEventHandlerFuncs{
 		UpdateFunc: func(old, cur any) {
 			newRr := cur.(*v1.RadixRegistration)
 			oldRr := old.(*v1.RadixRegistration)
@@ -135,12 +146,8 @@ func NewController(ctx context.Context,
 			}
 
 			// Trigger sync of active RD, living in the namespaces of the app
-			rds, err := radixClient.RadixV1().RadixDeployments(corev1.NamespaceAll).List(
-				ctx,
-				metav1.ListOptions{
-					LabelSelector: fmt.Sprintf("%s=%s", kube.RadixAppLabel, newRr.Name),
-				})
-
+			rds := &v1.RadixDeploymentList{}
+			err := dynamicClient.List(ctx, rds, client.MatchingLabels{kube.RadixAppLabel: newRr.Name})
 			if err == nil && len(rds.Items) > 0 {
 				// Will sync the active RD (there can only be one within each namespace)
 				for _, rd := range rds.Items {
@@ -169,8 +176,4 @@ func deepEqual(old, new *v1.RadixDeployment) bool {
 	}
 
 	return true
-}
-
-func getObject(ctx context.Context, radixClient radixclient.Interface, namespace, name string) (any, error) {
-	return radixClient.RadixV1().RadixDeployments(namespace).Get(ctx, name, metav1.GetOptions{})
 }

@@ -22,6 +22,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/utils/annotations"
 	"github.com/equinor/radix-operator/pipeline-runner/utils/git"
 	"github.com/equinor/radix-operator/pkg/apis/applicationconfig"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
@@ -96,8 +97,8 @@ func NewPreparePipelinesStep(opt ...Option) model.Step {
 	return &implementation
 }
 
-func (step *PreparePipelinesStepImplementation) Init(ctx context.Context, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
-	step.DefaultStepImplementation.Init(ctx, kubeClient, radixClient, dynamicClient, tektonClient, rr)
+func (step *PreparePipelinesStepImplementation) Init(ctx context.Context, cfg config.Config, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
+	step.DefaultStepImplementation.Init(ctx, cfg, kubeClient, radixClient, dynamicClient, tektonClient, rr)
 	if step.contextBuilder == nil {
 		step.contextBuilder = prepareInternal.NewContextBuilder()
 	}
@@ -483,7 +484,7 @@ func (step *PreparePipelinesStepImplementation) buildSubPipelineTasks(envName st
 			}
 		}
 
-		task.ObjectMeta.Annotations[defaults.PipelineTaskNameAnnotation] = originalTaskName
+		task.ObjectMeta.Annotations[defaults.SubPipelineTaskNameAnnotation] = originalTaskName
 
 		if ownerReference := step.ownerReferenceFactory.Create(); ownerReference != nil {
 			task.ObjectMeta.OwnerReferences = []metav1.OwnerReference{*ownerReference}
@@ -635,10 +636,10 @@ func (step *PreparePipelinesStepImplementation) createSubPipelineAndTasks(envNam
 	pipeline.ObjectMeta.Name = pipelineName
 	pipeline.ObjectMeta.Labels = labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, envName, step.GetAppID())
 	pipeline.ObjectMeta.Annotations = map[string]string{
-		kube.RadixBranchAnnotation:      pipelineInfo.PipelineArguments.Branch, // nolint:staticcheck
-		kube.RadixGitRefAnnotation:      pipelineInfo.PipelineArguments.GitRef,
-		kube.RadixGitRefTypeAnnotation:  pipelineInfo.PipelineArguments.GitRefType,
-		defaults.PipelineNameAnnotation: originalPipelineName,
+		kube.RadixBranchAnnotation:         pipelineInfo.PipelineArguments.Branch, // nolint:staticcheck
+		kube.RadixGitRefAnnotation:         pipelineInfo.PipelineArguments.GitRef,
+		kube.RadixGitRefTypeAnnotation:     pipelineInfo.PipelineArguments.GitRefType,
+		defaults.SubPipelineNameAnnotation: originalPipelineName,
 	}
 	if ownerReference := step.ownerReferenceFactory.Create(); ownerReference != nil {
 		pipeline.ObjectMeta.OwnerReferences = []metav1.OwnerReference{*ownerReference}

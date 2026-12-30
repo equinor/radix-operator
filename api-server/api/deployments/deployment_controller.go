@@ -10,6 +10,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/utils/logs"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	"github.com/equinor/radix-operator/api-server/internal/controller"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/gorilla/mux"
 )
 
@@ -17,11 +18,14 @@ const rootPath = "/applications/{appName}"
 
 type deploymentController struct {
 	*controller.DefaultController
+	cfg config.Config
 }
 
 // NewDeploymentController Constructor
-func NewDeploymentController() controller.Controller {
-	return &deploymentController{}
+func NewDeploymentController(cfg config.Config) controller.Controller {
+	return &deploymentController{
+		cfg: cfg,
+	}
 }
 
 // GetRoutes List the supported routes of this handler
@@ -108,7 +112,7 @@ func (dc *deploymentController) GetDeployments(accounts accounts.Accounts, w htt
 		}
 	}
 
-	deployHandler := Init(accounts)
+	deployHandler := NewDeployHandler(accounts, dc.cfg)
 	appDeployments, err := deployHandler.GetDeploymentsForApplicationEnvironment(r.Context(), appName, environment, useLatest)
 
 	if err != nil {
@@ -157,7 +161,7 @@ func (dc *deploymentController) GetDeployment(accounts accounts.Accounts, w http
 	appName := mux.Vars(r)["appName"]
 	deploymentName := mux.Vars(r)["deploymentName"]
 
-	deployHandler := Init(accounts)
+	deployHandler := NewDeployHandler(accounts, dc.cfg)
 	appDeployment, err := deployHandler.GetDeploymentWithName(r.Context(), appName, deploymentName)
 
 	if err != nil {
@@ -206,7 +210,7 @@ func (dc *deploymentController) GetComponents(accounts accounts.Accounts, w http
 	appName := mux.Vars(r)["appName"]
 	deploymentName := mux.Vars(r)["deploymentName"]
 
-	deployHandler := Init(accounts)
+	deployHandler := NewDeployHandler(accounts, dc.cfg)
 	components, err := deployHandler.GetComponentsForDeploymentName(r.Context(), appName, deploymentName)
 	if err != nil {
 		dc.ErrorResponse(w, r, err)
@@ -298,7 +302,7 @@ func (dc *deploymentController) GetPodLog(accounts accounts.Accounts, w http.Res
 		return
 	}
 
-	deployHandler := Init(accounts)
+	deployHandler := NewDeployHandler(accounts, dc.cfg)
 	logs, err := deployHandler.GetLogs(r.Context(), appName, podName, &since, logLines, previousLog, asStream)
 	if err != nil {
 		dc.ErrorResponse(w, r, err)

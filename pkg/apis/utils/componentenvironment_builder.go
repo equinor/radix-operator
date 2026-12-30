@@ -18,7 +18,6 @@ type RadixEnvironmentConfigBuilder interface {
 	BuildEnvironmentConfig() radixv1.RadixEnvironmentConfig
 	WithAlwaysPullImageOnDeploy(bool) RadixEnvironmentConfigBuilder
 	WithMonitoring(monitoring *bool) RadixEnvironmentConfigBuilder
-	WithNode(radixv1.RadixNode) RadixEnvironmentConfigBuilder
 	WithAuthentication(*radixv1.Authentication) RadixEnvironmentConfigBuilder
 	WithSecretRefs(radixv1.RadixSecretRefs) RadixEnvironmentConfigBuilder
 	WithEnabled(bool) RadixEnvironmentConfigBuilder
@@ -43,7 +42,6 @@ type radixEnvironmentConfigBuilder struct {
 	alwaysPullImageOnDeploy *bool
 	volumeMounts            []radixv1.RadixVolumeMount
 	monitoring              *bool
-	node                    radixv1.RadixNode
 	secretRefs              radixv1.RadixSecretRefs
 	authentication          *radixv1.Authentication
 	enabled                 *bool
@@ -129,11 +127,6 @@ func (ceb *radixEnvironmentConfigBuilder) WithMonitoring(monitoring *bool) Radix
 	return ceb
 }
 
-func (ceb *radixEnvironmentConfigBuilder) WithNode(node radixv1.RadixNode) RadixEnvironmentConfigBuilder {
-	ceb.node = node
-	return ceb
-}
-
 func (ceb *radixEnvironmentConfigBuilder) WithAuthentication(authentication *radixv1.Authentication) RadixEnvironmentConfigBuilder {
 	ceb.authentication = authentication
 	return ceb
@@ -195,7 +188,6 @@ func (ceb *radixEnvironmentConfigBuilder) BuildEnvironmentConfig() radixv1.Radix
 		Replicas:                ceb.replicas,
 		Resources:               ceb.resources,
 		VolumeMounts:            ceb.volumeMounts,
-		Node:                    ceb.node, //nolint:staticcheck
 		SecretRefs:              ceb.secretRefs,
 		Monitoring:              ceb.monitoring,
 		AlwaysPullImageOnDeploy: ceb.alwaysPullImageOnDeploy,

@@ -117,6 +117,10 @@ func NewController(ctx context.Context,
 		panic(err)
 	}
 
+	getRadixJob := func(ctx context.Context, namespace, name string) (any, error) {
+		return radixClient.RadixV1().RadixJobs(namespace).Get(ctx, name, metav1.GetOptions{})
+	}
+
 	if _, err := kubernetesJobInformer.Informer().AddEventHandler(cache.ResourceEventHandlerFuncs{
 		UpdateFunc: func(old, cur any) {
 			controller.HandleObject(ctx, cur, v1.KindRadixJob, getRadixJob)
@@ -175,10 +179,6 @@ func requeueQueuedJobs(controller *common.Controller, namespace, deletedJobKey s
 			logger.Error().Err(err).Msgf("Failed to enqueue RadixJob %s after deleting %s", queuedJob.Name, deletedJobKey)
 		}
 	}
-}
-
-func getRadixJob(ctx context.Context, radixClient radixclient.Interface, namespace, name string) (any, error) {
-	return radixClient.RadixV1().RadixJobs(namespace).Get(ctx, name, metav1.GetOptions{})
 }
 
 func compare(a, b *v1.RadixJob) bool {

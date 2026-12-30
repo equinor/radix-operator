@@ -6,9 +6,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/equinor/radix-operator/pkg/apis/defaults"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	runtimeUtils "github.com/equinor/radix-operator/pkg/apis/runtime"
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	corev1 "k8s.io/api/core/v1"
@@ -523,14 +522,6 @@ type HorizontalScalingSummaryTrigger struct {
 	Error string `json:"error,omitempty"`
 }
 
-// Node Defines node attributes, where pod should be scheduled
-type Node struct {
-	// Gpu Holds lists of node GPU types, with dashed types to exclude
-	Gpu string `json:"gpu,omitempty"`
-	// GpuCount Holds minimum count of GPU on node
-	GpuCount string `json:"gpuCount,omitempty"`
-}
-
 // Resources Required for pods
 type Resources struct {
 	CPU    string `json:"cpu,omitempty"`
@@ -621,18 +612,16 @@ func GetReplicaSummary(pod corev1.Pod, lastEventWarning string) ReplicaSummary {
 	return replicaSummary
 }
 
-// NewRuntime creates an API runtime model by the Radix runtime
-func NewRuntime(radixRuntime *radixv1.Runtime) *Runtime {
+// ResolveRuntime creates an API runtime model by the Radix runtime
+func ResolveRuntime(radixRuntime *radixv1.Runtime, cfg config.RuntimeConfig) *Runtime {
 	runtimeModel := &Runtime{
-		Architecture: string(defaults.DefaultNodeSelectorArchitecture),
+		Architecture: cfg.ResolveArchitecture(radixRuntime),
 	}
-	if radixRuntime == nil {
-		return runtimeModel
+
+	if radixRuntime != nil && radixRuntime.NodeType != nil {
+		runtimeModel.NodeType = *radixRuntime.NodeType
 	}
-	runtimeModel.Architecture = runtimeUtils.GetArchitectureFromRuntimeOrDefault(radixRuntime)
-	if nodeType := radixRuntime.GetNodeType(); nodeType != nil && len(*nodeType) > 0 {
-		runtimeModel.NodeType = *nodeType
-	}
+
 	return runtimeModel
 }
 
@@ -685,28 +674,12 @@ func (job *ScheduledJobSummary) GetStarted() *time.Time {
 	return job.Started
 }
 
-func (job *ScheduledJobSummary) GetEnded() *time.Time {
-	return job.Ended
-}
-
-func (job *ScheduledJobSummary) GetStatus() string {
-	return string(job.Status)
-}
-
 func (job *ScheduledBatchSummary) GetCreated() *time.Time {
 	return job.Created
 }
 
 func (job *ScheduledBatchSummary) GetStarted() *time.Time {
 	return job.Started
-}
-
-func (job *ScheduledBatchSummary) GetEnded() *time.Time {
-	return job.Ended
-}
-
-func (job *ScheduledBatchSummary) GetStatus() string {
-	return string(job.Status)
 }
 
 func getReplicaStatusByPodStatus(podPhase corev1.PodPhase) ContainerStatus {

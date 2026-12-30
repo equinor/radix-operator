@@ -1,0 +1,12 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixDeployment
+metadata:
+  name: any-rd
+  namespace: any-app-env1
+spec:
+  appName: any-app
+  environment: env1
+  jobs:
+    - name: job1
+      image: radixdev.azurecr.io/job:imagetag
+      schedulerPort: 8080

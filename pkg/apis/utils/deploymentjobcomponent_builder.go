@@ -8,30 +8,21 @@ import (
 type DeployJobComponentBuilder interface {
 	WithName(string) DeployJobComponentBuilder
 	WithImage(string) DeployJobComponentBuilder
-	WithPort(string, int32) DeployJobComponentBuilder
 	WithPorts([]v1.ComponentPort) DeployJobComponentBuilder
 	WithEnvironmentVariable(string, string) DeployJobComponentBuilder
 	WithEnvironmentVariables(map[string]string) DeployJobComponentBuilder
 	WithMonitoring(bool) DeployJobComponentBuilder
-	WithMonitoringConfig(v1.MonitoringConfig) DeployJobComponentBuilder
 	WithAlwaysPullImageOnDeploy(bool) DeployJobComponentBuilder
-	WithResourceRequestsOnly(map[string]string) DeployJobComponentBuilder
 	WithResource(map[string]string, map[string]string) DeployJobComponentBuilder
 	WithVolumeMounts(...v1.RadixVolumeMount) DeployJobComponentBuilder
-	WithNodeGpu(gpu string) DeployJobComponentBuilder
-	WithNodeGpuCount(gpuCount string) DeployJobComponentBuilder
 	WithSecrets([]string) DeployJobComponentBuilder
 	WithSecretRefs(v1.RadixSecretRefs) DeployJobComponentBuilder
 	WithSchedulerPort(*int32) DeployJobComponentBuilder
 	WithPayloadPath(*string) DeployJobComponentBuilder
 	WithTimeLimitSeconds(*int64) DeployJobComponentBuilder
 	WithIdentity(*v1.Identity) DeployJobComponentBuilder
-	WithNotifications(*v1.Notifications) DeployJobComponentBuilder
 	WithRuntime(*v1.Runtime) DeployJobComponentBuilder
 	WithBatchStatusRules(batchStatusRules ...v1.BatchStatusRule) DeployJobComponentBuilder
-	WithFailurePolicy(*v1.RadixJobComponentFailurePolicy) DeployJobComponentBuilder
-	WithCommand(command []string) DeployJobComponentBuilder
-	WithArgs(args []string) DeployJobComponentBuilder
 	BuildJobComponent() v1.RadixDeployJobComponent
 }
 
@@ -41,7 +32,6 @@ type deployJobComponentBuilder struct {
 	ports                   []v1.ComponentPort
 	environmentVariables    map[string]string
 	monitoring              bool
-	monitoringConfig        v1.MonitoringConfig
 	alwaysPullImageOnDeploy bool
 	secrets                 []string
 	secretRefs              v1.RadixSecretRefs
@@ -49,36 +39,14 @@ type deployJobComponentBuilder struct {
 	volumeMounts            []v1.RadixVolumeMount
 	schedulerPort           *int32
 	payloadPath             *string
-	node                    v1.RadixNode
 	timeLimitSeconds        *int64
 	identity                *v1.Identity
-	notifications           *v1.Notifications
 	runtime                 *v1.Runtime
 	batchStatusRules        []v1.BatchStatusRule
-	failurePolicy           *v1.RadixJobComponentFailurePolicy
-	command                 []string
-	args                    []string
 }
 
 func (dcb *deployJobComponentBuilder) WithVolumeMounts(volumeMounts ...v1.RadixVolumeMount) DeployJobComponentBuilder {
 	dcb.volumeMounts = volumeMounts
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithNodeGpu(gpu string) DeployJobComponentBuilder {
-	dcb.node.Gpu = gpu
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithNodeGpuCount(gpuCount string) DeployJobComponentBuilder {
-	dcb.node.GpuCount = gpuCount
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithResourceRequestsOnly(request map[string]string) DeployJobComponentBuilder {
-	dcb.resources = v1.ResourceRequirements{
-		Requests: request,
-	}
 	return dcb
 }
 
@@ -100,29 +68,18 @@ func (dcb *deployJobComponentBuilder) WithImage(image string) DeployJobComponent
 	return dcb
 }
 
-func (dcb *deployJobComponentBuilder) WithPort(name string, port int32) DeployJobComponentBuilder {
+func (dcb *deployJobComponentBuilder) WithPorts(ports []v1.ComponentPort) DeployJobComponentBuilder {
 	if dcb.ports == nil {
 		dcb.ports = make([]v1.ComponentPort, 0)
 	}
-
-	dcb.ports = append(dcb.ports, v1.ComponentPort{Name: name, Port: port})
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithPorts(ports []v1.ComponentPort) DeployJobComponentBuilder {
 	for i := range ports {
-		dcb.WithPort(ports[i].Name, ports[i].Port)
+		dcb.ports = append(dcb.ports, v1.ComponentPort{Name: ports[i].Name, Port: ports[i].Port})
 	}
 	return dcb
 }
 
 func (dcb *deployJobComponentBuilder) WithMonitoring(monitoring bool) DeployJobComponentBuilder {
 	dcb.monitoring = monitoring
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithMonitoringConfig(monitoringConfig v1.MonitoringConfig) DeployJobComponentBuilder {
-	dcb.monitoringConfig = monitoringConfig
 	return dcb
 }
 
@@ -175,11 +132,6 @@ func (dcb *deployJobComponentBuilder) WithIdentity(identity *v1.Identity) Deploy
 	return dcb
 }
 
-func (dcb *deployJobComponentBuilder) WithNotifications(notifications *v1.Notifications) DeployJobComponentBuilder {
-	dcb.notifications = notifications
-	return dcb
-}
-
 func (dcb *deployJobComponentBuilder) WithRuntime(runtime *v1.Runtime) DeployJobComponentBuilder {
 	dcb.runtime = runtime
 	return dcb
@@ -187,21 +139,6 @@ func (dcb *deployJobComponentBuilder) WithRuntime(runtime *v1.Runtime) DeployJob
 
 func (dcb *deployJobComponentBuilder) WithBatchStatusRules(batchStatusRules ...v1.BatchStatusRule) DeployJobComponentBuilder {
 	dcb.batchStatusRules = batchStatusRules
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithFailurePolicy(failurePolicy *v1.RadixJobComponentFailurePolicy) DeployJobComponentBuilder {
-	dcb.failurePolicy = failurePolicy
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithCommand(command []string) DeployJobComponentBuilder {
-	dcb.command = command
-	return dcb
-}
-
-func (dcb *deployJobComponentBuilder) WithArgs(args []string) DeployJobComponentBuilder {
-	dcb.args = args
 	return dcb
 }
 
@@ -216,7 +153,6 @@ func (dcb *deployJobComponentBuilder) BuildJobComponent() v1.RadixDeployJobCompo
 		Name:                    dcb.name,
 		Ports:                   dcb.ports,
 		Monitoring:              dcb.monitoring,
-		MonitoringConfig:        dcb.monitoringConfig,
 		Secrets:                 dcb.secrets,
 		SecretRefs:              dcb.secretRefs,
 		EnvironmentVariables:    dcb.environmentVariables,
@@ -225,15 +161,10 @@ func (dcb *deployJobComponentBuilder) BuildJobComponent() v1.RadixDeployJobCompo
 		SchedulerPort:           dcb.schedulerPort,
 		Payload:                 payload,
 		AlwaysPullImageOnDeploy: dcb.alwaysPullImageOnDeploy,
-		Node:                    dcb.node, //nolint:staticcheck
 		TimeLimitSeconds:        dcb.timeLimitSeconds,
 		Identity:                dcb.identity,
-		Notifications:           dcb.notifications,
 		Runtime:                 dcb.runtime,
 		BatchStatusRules:        dcb.batchStatusRules,
-		FailurePolicy:           dcb.failurePolicy,
-		Command:                 dcb.command,
-		Args:                    dcb.args,
 	}
 }
 

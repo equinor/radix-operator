@@ -4,10 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"strings"
 
 	corev1 "k8s.io/api/core/v1"
-	k8sErrors "k8s.io/apimachinery/pkg/api/errors"
 )
 
 const (
@@ -32,7 +30,7 @@ func GetEnvVarsMetadataConfigMapName(componentName string) string {
 }
 
 // GetEnvVarsMetadataFromConfigMap Get environment-variables metadata from config-map
-func GetEnvVarsMetadataFromConfigMap(ctx context.Context, envVarsMetadataConfigMap *corev1.ConfigMap) (map[string]EnvVarMetadata, error) {
+func GetEnvVarsMetadataFromConfigMap(envVarsMetadataConfigMap *corev1.ConfigMap) (map[string]EnvVarMetadata, error) {
 	envVarsMetadata, ok := envVarsMetadataConfigMap.Data[envVarsMetadataPropertyName]
 	if !ok {
 		return map[string]EnvVarMetadata{}, nil
@@ -64,7 +62,7 @@ func (kubeutil *Kube) GetEnvVarsMetadataConfigMapAndMap(ctx context.Context, nam
 	if err != nil {
 		return nil, nil, err
 	}
-	envVarsMetadataMap, err := GetEnvVarsMetadataFromConfigMap(ctx, envVarsMetadataConfigMap)
+	envVarsMetadataMap, err := GetEnvVarsMetadataFromConfigMap(envVarsMetadataConfigMap)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -92,107 +90,4 @@ func SetEnvVarsMetadataMapToConfigMap(configMap *corev1.ConfigMap, envVarsMetada
 	}
 	configMap.Data[envVarsMetadataPropertyName] = string(envVarsMetadata)
 	return nil
-}
-
-// GetOrCreateEnvVarsConfigMapAndMetadataMap Get environment variables and its metadata config-maps
-func (kubeutil *Kube) GetOrCreateEnvVarsConfigMapAndMetadataMap(ctx context.Context, namespace, appName, componentName string) (*corev1.ConfigMap, *corev1.ConfigMap, error) {
-	envVarConfigMap, err := kubeutil.getOrCreateRadixConfigEnvVarsConfigMap(ctx, namespace, appName, componentName)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create config-map for environment variables metadata: %w", err)
-	}
-	if envVarConfigMap.Data == nil {
-		envVarConfigMap.Data = make(map[string]string)
-	}
-	envVarMetadataConfigMap, err := kubeutil.getOrCreateRadixConfigEnvVarsMetadataConfigMap(ctx, namespace, appName, componentName)
-	if err != nil {
-		return nil, nil, fmt.Errorf("failed to create config-map for environment variables metadata: %w", err)
-	}
-	if envVarMetadataConfigMap.Data == nil {
-		envVarMetadataConfigMap.Data = make(map[string]string)
-	}
-	return envVarConfigMap, envVarMetadataConfigMap, err
-}
-
-func (kubeutil *Kube) getOrCreateRadixConfigEnvVarsConfigMap(ctx context.Context, namespace, appName, componentName string) (*corev1.ConfigMap, error) {
-	configMap, err := kubeutil.getRadixConfigEnvVarsConfigMap(ctx, namespace, GetEnvVarsConfigMapName(componentName))
-	if err != nil && !k8sErrors.IsNotFound(err) {
-		return nil, err
-	}
-	if configMap != nil {
-		// HACK: fix a label radix-app, if it is wrong. Delete this code after radix-operator fix all env-var config-maps
-		configMap, err = kubeutil.fixRadixAppNameLabel(ctx, namespace, appName, configMap)
-		if err != nil {
-			return nil, err
-		}
-		return configMap, nil
-	}
-	configMap = BuildRadixConfigEnvVarsConfigMap(appName, componentName)
-	return kubeutil.CreateConfigMap(ctx, namespace, configMap)
-}
-
-func (kubeutil *Kube) getOrCreateRadixConfigEnvVarsMetadataConfigMap(ctx context.Context, namespace, appName, componentName string) (*corev1.ConfigMap, error) {
-	configMap, err := kubeutil.getRadixConfigEnvVarsConfigMap(ctx, namespace, GetEnvVarsMetadataConfigMapName(componentName))
-	if err != nil && !k8sErrors.IsNotFound(err) {
-		return nil, err
-	}
-	if configMap != nil {
-		// HACK: fix a label radix-app, if it is wrong. Delete this code after radix-operator fix all env-var config-maps
-		configMap, err = kubeutil.fixRadixAppNameLabel(ctx, namespace, appName, configMap)
-		if err != nil {
-			return nil, err
-		}
-		return configMap, nil
-	}
-	configMap = BuildRadixConfigEnvVarsMetadataConfigMap(appName, componentName)
-	return kubeutil.CreateConfigMap(ctx, namespace, configMap)
-}
-
-func (kubeutil *Kube) fixRadixAppNameLabel(ctx context.Context, namespace string, appName string, configMap *corev1.ConfigMap) (*corev1.ConfigMap, error) {
-	if appNameLabel, ok := configMap.ObjectMeta.Labels[RadixAppLabel]; ok && !strings.EqualFold(appNameLabel, appName) {
-		desiredConfigMap := configMap.DeepCopy()
-		desiredConfigMap.ObjectMeta.Labels[RadixAppLabel] = appName
-		err := kubeutil.ApplyConfigMap(ctx, namespace, configMap, desiredConfigMap)
-		if err != nil {
-			return nil, err
-		}
-		return desiredConfigMap, nil
-	}
-	return configMap, nil
-}
-
-// BuildRadixConfigEnvVarsConfigMap Build environment-variables config-map
-func BuildRadixConfigEnvVarsConfigMap(appName, componentName string) *corev1.ConfigMap {
-	return buildRadixConfigEnvVarsConfigMapForType(EnvVarsConfigMap, appName, componentName, GetEnvVarsConfigMapName(componentName))
-}
-
-// BuildRadixConfigEnvVarsMetadataConfigMap Build environment-variables metadata config-map
-func BuildRadixConfigEnvVarsMetadataConfigMap(appName, componentName string) *corev1.ConfigMap {
-	return buildRadixConfigEnvVarsConfigMapForType(EnvVarsMetadataConfigMap, appName, componentName, GetEnvVarsMetadataConfigMapName(componentName))
-}
-
-func buildRadixConfigEnvVarsConfigMapForType(configMapType RadixConfigMapType, appName, componentName, name string) *corev1.ConfigMap {
-	labels := map[string]string{
-		RadixAppLabel:           appName,
-		RadixComponentLabel:     componentName,
-		RadixConfigMapTypeLabel: string(configMapType),
-	}
-	return &corev1.ConfigMap{
-		Name:   name,
-		Labels: labels,
-		Data:   make(map[string]string, 0),
-	}
-}
-
-func (kubeutil *Kube) getRadixConfigEnvVarsConfigMap(ctx context.Context, namespace, configMapName string) (*corev1.ConfigMap, error) {
-	configMap, err := kubeutil.GetConfigMap(ctx, namespace, configMapName)
-	if err != nil {
-		if k8sErrors.IsNotFound(err) {
-			return nil, nil // due to k8s api returns pointer to an empty config-map
-		}
-		return nil, err
-	}
-	if configMap != nil && configMap.Data == nil {
-		configMap.Data = make(map[string]string, 0)
-	}
-	return configMap, nil
 }

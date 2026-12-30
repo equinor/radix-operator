@@ -17,7 +17,6 @@ type JobBuilder interface {
 	WithBranch(branch string) JobBuilder
 	WithGitRef(gitRef string) JobBuilder
 	WithGitRefType(gitRefType string) JobBuilder
-	WithFromEnvironment(envName string) JobBuilder
 	WithToEnvironment(envName string) JobBuilder
 	WithCommitID(string) JobBuilder
 	WithPushImage(bool) JobBuilder
@@ -50,7 +49,6 @@ type JobBuilderStruct struct {
 	created               time.Time
 	pushImage             bool
 	toEnvironment         string
-	fromEnvironment       string
 	overrideUseBuildCache *bool
 	refreshBuildCache     *bool
 	generation            int64
@@ -100,12 +98,6 @@ func (jb *JobBuilderStruct) WithGitRef(gitRef string) JobBuilder {
 // WithGitRefType Sets gitRefType
 func (jb *JobBuilderStruct) WithGitRefType(gitRefType string) JobBuilder {
 	jb.gitRefType = gitRefType
-	return jb
-}
-
-// WithFromEnvironment Sets source env
-func (jb *JobBuilderStruct) WithFromEnvironment(envName string) JobBuilder {
-	jb.fromEnvironment = envName
 	return jb
 }
 
@@ -281,7 +273,6 @@ type JobStatusBuilder interface {
 	WithStarted(time.Time) JobStatusBuilder
 	WithEnded(time.Time) JobStatusBuilder
 	WithSteps(...JobStepBuilder) JobStatusBuilder
-	WithStep(JobStepBuilder) JobStatusBuilder
 	Build() v1.RadixJobStatus
 }
 
@@ -309,11 +300,6 @@ func (jsb *jobStatusBuilder) WithEnded(ended time.Time) JobStatusBuilder {
 
 func (jsb *jobStatusBuilder) WithSteps(steps ...JobStepBuilder) JobStatusBuilder {
 	jsb.steps = steps
-	return jsb
-}
-
-func (jsb *jobStatusBuilder) WithStep(step JobStepBuilder) JobStatusBuilder {
-	jsb.steps = append(jsb.steps, step)
 	return jsb
 }
 
@@ -372,16 +358,14 @@ type JobStepBuilder interface {
 	WithName(string) JobStepBuilder
 	WithStarted(time.Time) JobStepBuilder
 	WithEnded(time.Time) JobStepBuilder
-	WithComponents(...string) JobStepBuilder
 	Build() v1.RadixJobStep
 }
 
 type jobStepBuilder struct {
-	condition  v1.RadixJobCondition
-	name       string
-	started    time.Time
-	ended      time.Time
-	components []string
+	condition v1.RadixJobCondition
+	name      string
+	started   time.Time
+	ended     time.Time
 }
 
 func (sb *jobStepBuilder) WithCondition(condition v1.RadixJobCondition) JobStepBuilder {
@@ -404,22 +388,16 @@ func (sb *jobStepBuilder) WithEnded(ended time.Time) JobStepBuilder {
 	return sb
 }
 
-func (sb *jobStepBuilder) WithComponents(components ...string) JobStepBuilder {
-	sb.components = components
-	return sb
-}
-
 func (sb *jobStepBuilder) Build() v1.RadixJobStep {
 	// Need to trim away milliseconds, as reading job status from annotation won't hold them
 	started := sb.started.Truncate(1 * time.Second)
 	ended := sb.ended.Truncate(1 * time.Second)
 
 	return v1.RadixJobStep{
-		Condition:  sb.condition,
-		Started:    &metav1.Time{Time: started},
-		Ended:      &metav1.Time{Time: ended},
-		Name:       sb.name,
-		Components: sb.components,
+		Condition: sb.condition,
+		Started:   &metav1.Time{Time: started},
+		Ended:     &metav1.Time{Time: ended},
+		Name:      sb.name,
 	}
 }
 

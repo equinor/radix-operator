@@ -11,11 +11,11 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/radixconfig"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
-	"github.com/equinor/radix-operator/pkg/apis/runtime"
 	operatorutils "github.com/equinor/radix-operator/pkg/apis/utils"
 	"github.com/equinor/radix-operator/pkg/apis/utils/hash"
 	"github.com/equinor/radix-operator/pkg/apis/utils/pointers"
@@ -128,14 +128,14 @@ func (step *ApplyConfigStepImplementation) setBuildAndDeployImages(ctx context.C
 		return fmt.Errorf("failed to resolve component image sources: %w", err)
 	}
 
-	if err := setPipelineBuildComponentImages(pipelineInfo, componentImageSourceMap); err != nil {
+	if err := step.setPipelineBuildComponentImages(pipelineInfo, componentImageSourceMap); err != nil {
 		return fmt.Errorf("failed to resolve build component images: %w", err)
 	}
 
 	setPipelineDeployEnvironmentComponentImages(pipelineInfo, componentImageSourceMap)
 
 	if pipelineInfo.IsPipelineType(radixv1.BuildDeploy) {
-		printEnvironmentComponentImageSources(ctx, componentImageSourceMap)
+		printEnvironmentComponentImageSources(ctx, componentImageSourceMap, step.Cfg.Runtime)
 	}
 
 	return nil
@@ -227,7 +227,7 @@ func getComponentMap(pipelineInfo *model.PipelineInfo) map[string]radixv1.RadixC
 	return componentsMap
 }
 
-func printEnvironmentComponentImageSources(ctx context.Context, imageSourceMap environmentComponentImageSourceMap) {
+func printEnvironmentComponentImageSources(ctx context.Context, imageSourceMap environmentComponentImageSourceMap, runtimeConfig config.RuntimeConfig) {
 	log.Ctx(ctx).Info().Msg("Component image source in environments:")
 	for envName, componentImageSources := range imageSourceMap {
 		log.Ctx(ctx).Info().Msgf("  %s:", envName)
@@ -236,12 +236,18 @@ func printEnvironmentComponentImageSources(ctx context.Context, imageSourceMap e
 			continue
 		}
 		for _, componentSource := range componentImageSources {
-			nodeArch := runtime.GetArchitectureFromRuntimeOrDefault(componentSource.Runtime)
-			attrs := fmt.Sprintf("arch: %s", nodeArch)
-			if nodeType := componentSource.Runtime.GetNodeType(); nodeType != nil {
-				attrs = fmt.Sprintf("%s, Node type: %s", attrs, *nodeType)
+			var attrs []string
+			if nodeArch := runtimeConfig.ResolveArchitecture(componentSource.Runtime); nodeArch != "" {
+				attrs = append(attrs, fmt.Sprintf("Arch: %s", nodeArch))
 			}
-			log.Ctx(ctx).Info().Msgf("    - %s (%s) from %s", componentSource.ComponentName, attrs, getImageSourceDescription(componentSource.ImageSource))
+			if nodeType := componentSource.Runtime.GetNodeType(); nodeType != nil && *nodeType != "" {
+				attrs = append(attrs, fmt.Sprintf("Node type: %s", *nodeType))
+			}
+			if len(attrs) > 0 {
+				log.Ctx(ctx).Info().Msgf("    - %s (%s) from %s", componentSource.ComponentName, strings.Join(attrs, ", "), getImageSourceDescription(componentSource.ImageSource))
+			} else {
+				log.Ctx(ctx).Info().Msgf("    - %s from %s", componentSource.ComponentName, getImageSourceDescription(componentSource.ImageSource))
+			}
 		}
 	}
 }
@@ -301,7 +307,7 @@ func (step *ApplyConfigStepImplementation) getComponentSources(appComponents []r
 	componentSource := make([]componentImageSource, 0)
 	componentsEnabledInEnv := slice.FindAll(appComponents, func(rcc radixv1.RadixCommonComponent) bool { return rcc.GetEnabledForEnvironment(envName) })
 	for _, component := range componentsEnabledInEnv {
-		imageSource := componentImageSource{ComponentName: component.GetName(), Runtime: internal.GetRuntimeForEnvironment(component, envName)}
+		imageSource := componentImageSource{ComponentName: component.GetName(), Runtime: internal.GetRuntimeForEnvironment(component, envName, step.Cfg.Runtime.DefaultArchitecture)}
 		if image := component.GetImageForEnvironment(envName); len(image) > 0 {
 			imageSource.ImageSource = fromImagePath
 			imageSource.Image = image
@@ -329,7 +335,7 @@ func getCurrentlyDeployedComponent(radixDeployment *radixv1.RadixDeployment, com
 }
 
 // Get component build information used by build job
-func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, componentImageSourceMap environmentComponentImageSourceMap) error {
+func (step *ApplyConfigStepImplementation) setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, componentImageSourceMap environmentComponentImageSourceMap) error {
 	pipelineInfo.BuildComponentImages = make(pipeline.EnvironmentBuildComponentImages)
 
 	for envName := range componentImageSourceMap {
@@ -344,12 +350,12 @@ func setPipelineBuildComponentImages(pipelineInfo *model.PipelineInfo, component
 			envNameForName := getLengthLimitedName(envName)
 			imageName := fmt.Sprintf("%s-%s", envNameForName, componentName)
 			appName := pipelineInfo.RadixApplication.GetName()
-			containerRegistry := pipelineInfo.Cfg.PipelineRunner.ContainerRegistry
+			containerRegistry := step.Cfg.PipelineRunner.ContainerRegistry
 			imageTag := pipelineInfo.PipelineArguments.ImageTag
 			imagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, imageTag)
-			clusterTypeImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterType, imageTag))
-			clusterNameImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", pipelineInfo.Cfg.Common.ClusterName, imageTag))
-			buildContext := getBuildContext(pipelineInfo.GetGitWorkspace(), imageSource.Source)
+			clusterTypeImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", step.Cfg.Common.ClusterType, imageTag))
+			clusterNameImagePath := operatorutils.GetImagePath(containerRegistry, appName, imageName, fmt.Sprintf("%s-%s", step.Cfg.Common.ClusterName, imageTag))
+			buildContext := getBuildContext(imageSource.Source)
 			dockerfile, err := getDockerfileRelativeToSourceContext(imageSource.Source)
 			if err != nil {
 				return fmt.Errorf("failed to build relative dockerfile for component %s in environment %s: %w", componentName, envName, err)
@@ -472,9 +478,12 @@ func mustBuildComponentForEnvironment(ctx context.Context, targetEnvironment mod
 	}, nil
 }
 
-func getBuildContext(workspace string, source radixv1.ComponentSource) string {
+func getBuildContext(source radixv1.ComponentSource) string {
 	sourceRoot := filepath.Join("/", source.Folder)
-	return fmt.Sprintf("%s/", filepath.Join(workspace, sourceRoot))
+	if sourceRoot == "/" {
+		return sourceRoot
+	}
+	return fmt.Sprintf("%s/", sourceRoot)
 }
 
 func getDockerfileRelativeToSourceContext(source radixv1.ComponentSource) (string, error) {

@@ -13,7 +13,6 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
-	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
 
@@ -192,7 +191,7 @@ func TestRadixEnvironmentImmutableFields(t *testing.T) {
 	}{
 		{
 			name:   "egress can be changed",
-			update: func(re *v1.RadixEnvironment) { re.Spec.Egress.AllowRadix = ptr.To(true) },
+			update: func(re *v1.RadixEnvironment) { re.Spec.Egress.AllowRadix = new(true) },
 		},
 		{
 			name:        "appName cannot be changed",

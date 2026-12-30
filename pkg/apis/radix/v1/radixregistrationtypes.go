@@ -57,9 +57,10 @@ type RadixRegistrationStatus struct {
 type RadixRegistrationSpec struct {
 
 	// AppID is the unique identifier for the Radix application. Not to be confused by Configuration Item.
-	// +optional
+	// +required
+	// +kubebuilder:validation:XValidation:rule=`self != '00000000000000000000000000'`,message="AppID cannot be zero"
 	// +kubebuilder:validation:XValidation:rule=`self == oldSelf`,message="Value is immutable"
-	AppID ULID `json:"appID"` // omitempty was configured, but aparently does not work with nested structs
+	AppID ULID `json:"appID"`
 
 	// CloneURL is the URL of the GitHub repository where the Radix configuration file is located.
 	// +required

@@ -6,9 +6,6 @@ import (
 )
 
 const (
-	// BuildSecretPrefix All build secrets will be mounted with this prefix
-	BuildSecretPrefix = "BUILD_SECRET_"
-
 	// BuildSecretsName Name of the secret in the app namespace holding all build secrets
 	BuildSecretsName = "build-secrets"
 
@@ -26,8 +23,6 @@ const (
 
 	// BlobFuseCredsAccountNamePart Account name part of secret data
 	BlobFuseCredsAccountNamePart = "accountname"
-
-	blobFuseCreds = "%s-%s-blobfusecreds" // <componentname>-<radixvolumemountname>-blobfusecreds
 
 	// CsiAzureCredsAccountKeyPartSuffix Account key suffix of secret listed
 	CsiAzureCredsAccountKeyPartSuffix = "-accountkey"
@@ -68,20 +63,12 @@ const (
 	// CsiSecretProviderClassParameterKeyVaultName Azure Key vault parameter name for a CSI SecretProviderClass
 	CsiSecretProviderClassParameterKeyVaultName = "keyvaultName"
 
-	// TLSSecretName Secret name for the Radix wildcard TLS cert
-	TLSSecretName = "radix-wildcard-tls-cert"
-
 	// SecretDefaultData default secret content
 	SecretDefaultData = "xx"
 
 	// SecretUsedBySecretStoreDriverLabel Label used to mark secrets used by secret store driver
 	SecretUsedBySecretStoreDriverLabel = "secrets-store.csi.k8s.io/used"
 )
-
-// GetBlobFuseCredsSecretName Helper method
-func GetBlobFuseCredsSecretName(componentName string, volumeMountName string) string {
-	return strings.ToLower(fmt.Sprintf(blobFuseCreds, componentName, volumeMountName))
-}
 
 // GetCsiAzureVolumeMountCredsSecretName Gets credentials secret for CSI Azure Volume mount
 func GetCsiAzureVolumeMountCredsSecretName(componentName, radixVolumeMountName string) string {

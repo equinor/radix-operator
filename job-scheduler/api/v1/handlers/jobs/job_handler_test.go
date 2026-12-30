@@ -339,46 +339,6 @@ func TestCreateJob(t *testing.T) {
 		assert.Equal(t, apiErrors.NotFoundMessage("radix deployment", appDeployment), err.Error())
 	})
 
-	t.Run("job with gpu set in request", func(t *testing.T) {
-		appName, appEnvironment, appJobComponent, appDeployment := "app", "qa", appJobComponent, "app-deploy-1"
-		envNamespace := utils.GetEnvironmentNamespace(appName, appEnvironment)
-		rd := utils.ARadixDeployment().
-			WithDeploymentName(appDeployment).
-			WithAppName(appName).
-			WithEnvironment(appEnvironment).
-			WithComponents().
-			WithJobComponents(utils.NewDeployJobComponentBuilder().WithName(appJobComponent)).
-			BuildRD()
-
-		defer test.Cleanup(t)
-		radixClient, _, kubeUtil := test.SetupTest(t, appName, appEnvironment, appJobComponent, appDeployment, 1)
-		_, err := radixClient.RadixV1().RadixDeployments(envNamespace).Create(context.TODO(), rd, metav1.CreateOptions{})
-		require.NoError(t, err)
-		handler := New(kubeUtil, modelsEnv.NewEnv(), &radixDeployJobComponent)
-		jobStatus, err := handler.CreateJob(context.TODO(), &models.JobScheduleDescription{
-			Node: &models.Node{ //nolint:staticcheck
-				Gpu:      "gpu1, gpu2",
-				GpuCount: "2",
-			},
-		}, "")
-		require.NoError(t, err)
-
-		batchName, jobName, ok := internal.ParseBatchAndJobNameFromScheduledJobName(jobStatus.Name)
-		require.True(t, ok)
-		radixBatch, err := radixClient.RadixV1().RadixBatches(envNamespace).Get(context.TODO(), batchName, metav1.GetOptions{})
-		require.NoError(t, err)
-		assert.Len(t, radixBatch.Spec.Jobs, 1)
-		expectedJob := radixv1.RadixBatchJob{
-			Name: jobName,
-			Node: &radixv1.RadixNode{ //nolint:staticcheck
-				Gpu:      "gpu1, gpu2",
-				GpuCount: "2",
-			},
-		}
-		assert.Equal(t, expectedJob, radixBatch.Spec.Jobs[0])
-
-	})
-
 	t.Run("job with failurePolicy", func(t *testing.T) {
 		appName, appEnvironment, appJobComponent, appDeployment := "app", "qa", appJobComponent, "app-deploy-1"
 		envNamespace := utils.GetEnvironmentNamespace(appName, appEnvironment)

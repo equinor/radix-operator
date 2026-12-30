@@ -75,9 +75,9 @@ func Test_GetComponentEnvVars(t *testing.T) {
 	url := fmt.Sprintf("/api/v1/applications/%s/environments/%s/components/%s/envvars", appName, environmentName, componentName)
 
 	t.Run("Return env-vars", func(t *testing.T) {
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
 
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 		handler.EXPECT().GetComponentEnvVars(gomock.Any(), appName, environmentName, componentName).
 			Return([]envvarsmodels.EnvVar{
@@ -119,8 +119,8 @@ func Test_GetComponentEnvVars(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 		handler.EXPECT().GetComponentEnvVars(gomock.Any(), appName, environmentName, componentName).
 			Return(nil, fmt.Errorf("some-err"))
@@ -160,8 +160,8 @@ func Test_ChangeEnvVar(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 
 		handler.EXPECT().ChangeEnvVar(gomock.Any(), appName, environmentName, componentName, envVarsParams).
@@ -178,8 +178,8 @@ func Test_ChangeEnvVar(t *testing.T) {
 		mockCtrl := gomock.NewController(t)
 		defer mockCtrl.Finish()
 
-		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, certClient, handler := setupTestWithMockHandler(t, mockCtrl)
-		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, certClient, appName, environmentName, componentName, nil)
+		commonTestUtils, controllerTestUtils, kubeClient, radixClient, promClient, _, handler := setupTestWithMockHandler(t, mockCtrl)
+		err := setupDeployment(commonTestUtils, kubeClient, radixClient, promClient, appName, environmentName, componentName, nil)
 		require.NoError(t, err)
 
 		handler.EXPECT().ChangeEnvVar(gomock.Any(), appName, environmentName, componentName, envVarsParams).
@@ -195,7 +195,7 @@ func Test_ChangeEnvVar(t *testing.T) {
 	})
 }
 
-func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient dynamicclient.Client, certClient certclient.Interface, appName, environmentName, componentName string, modifyComponentBuilder func(builders.DeployComponentBuilder)) error {
+func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient dynamicclient.Client, appName, environmentName, componentName string, modifyComponentBuilder func(builders.DeployComponentBuilder)) error {
 	componentBuilder := builders.NewDeployComponentBuilder().WithName(componentName)
 	if modifyComponentBuilder != nil {
 		modifyComponentBuilder(componentBuilder)
@@ -218,7 +218,14 @@ func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.In
 		return err
 	}
 
-	deploymentSyncer := deployment.NewDeploymentSyncer(kubeClient, commonTestUtils.GetKubeUtil(), radixClient, dynamicClient, certClient, radixRegistration, rd, nil, config.Config{
+	ctx := context.Background()
+	if err := controllertest.SyncRadixDeploymentToDynamic(ctx, dynamicClient, radixClient, rd.Namespace); err != nil {
+		return err
+	}
+	if err := dynamicClient.Get(ctx, dynamicclient.ObjectKeyFromObject(rd), rd); err != nil {
+		return err
+	}
+	deploymentSyncer := deployment.NewDeploymentSyncer(dynamicClient, radixRegistration, rd, nil, config.Config{
 		Common: config.CommonConfig{
 			ClusterName: clusterName,
 			DNSZone:     "dev.radix.equinor.com",
@@ -230,5 +237,9 @@ func setupDeployment(commonTestUtils *commontest.Utils, kubeClient kubernetes.In
 		},
 	})
 
-	return deploymentSyncer.OnSync(context.Background())
+	if err := deploymentSyncer.OnSync(ctx); err != nil {
+		return err
+	}
+
+	return controllertest.MirrorDynamicToStaticClients(ctx, rd.Namespace, dynamicClient, kubeClient, radixClient, nil, nil, nil)
 }

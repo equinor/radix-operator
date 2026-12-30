@@ -196,25 +196,6 @@ func (tu *Utils) ApplyDeployment(ctx context.Context, deploymentBuilder utils.De
 	return newRd, nil
 }
 
-// ApplyDeploymentUpdate Will help update a deployment
-func (tu *Utils) ApplyDeploymentUpdate(deploymentBuilder utils.DeploymentBuilder) (*radixv1.RadixDeployment, error) {
-	rd := deploymentBuilder.BuildRD()
-	envNamespace := utils.GetEnvironmentNamespace(rd.Spec.AppName, rd.Spec.Environment) //nolint:staticcheck
-
-	rdPrev, err := tu.radixclient.RadixV1().RadixDeployments(envNamespace).Get(context.Background(), rd.GetName(), metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-	rd.Status = rdPrev.Status
-
-	rd, err = tu.radixclient.RadixV1().RadixDeployments(envNamespace).Update(context.Background(), rd, metav1.UpdateOptions{})
-	if err != nil {
-		return nil, err
-	}
-
-	return rd, nil
-}
-
 // ApplyJob Will help persist a radixjob
 func (tu *Utils) ApplyJob(jobBuilder utils.JobBuilder) (*radixv1.RadixJob, error) {
 	if jobBuilder.GetApplicationBuilder() != nil {
@@ -232,26 +213,6 @@ func (tu *Utils) ApplyJob(jobBuilder utils.JobBuilder) (*radixv1.RadixJob, error
 	}
 
 	return newRj, nil
-}
-
-// ApplyJobUpdate Will help update a radixjob
-func (tu *Utils) ApplyJobUpdate(jobBuilder utils.JobBuilder) (*radixv1.RadixJob, error) {
-	rj := jobBuilder.BuildRJ()
-
-	appNamespace := CreateAppNamespace(tu.client, rj.Spec.AppName)
-
-	rjPrev, err := tu.radixclient.RadixV1().RadixJobs(appNamespace).Get(context.Background(), rj.GetName(), metav1.GetOptions{})
-	if err != nil {
-		return nil, err
-	}
-	rj.Status = rjPrev.Status
-
-	rj, err = tu.radixclient.RadixV1().RadixJobs(appNamespace).Update(context.Background(), rj, metav1.UpdateOptions{})
-	if err != nil {
-		return nil, err
-	}
-
-	return rj, nil
 }
 
 // ApplyEnvironment Will help persist a RadixEnvironment
@@ -381,15 +342,6 @@ func RegisterRadixDNSAliases(ctx context.Context, radixClient radixclient.Interf
 		}
 	}
 	return nil
-}
-
-// RegisterRadixDNSAlias Register RadixDNSAlias by properties
-func RegisterRadixDNSAlias(ctx context.Context, radixClient radixclient.Interface, appName, componentName, envName, alias string) error {
-	return RegisterRadixDNSAliasBySpec(ctx, radixClient, alias, DNSAlias{
-		AppName:     appName,
-		Environment: envName,
-		Component:   componentName,
-	})
 }
 
 // RegisterRadixDNSAliasBySpec Register RadixDNSAlias by its spec

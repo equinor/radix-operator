@@ -195,18 +195,6 @@ func GetRadixBatchByNameForTest(radixBatches []v1.RadixBatch, jobName string) *v
 }
 
 func (params *TestParams) ApplyRd(kubeUtil *kube.Kube) *v1.RadixDeployment {
-	envVarsConfigMap, envVarsMetadataConfigMap, _ := kubeUtil.GetOrCreateEnvVarsConfigMapAndMetadataMap(context.Background(), params.Namespace, params.AppName, params.JobComponentName)
-	envVarsConfigMap.Data = params.EnvVarsConfigMapData
-	metadataMap := make(map[string]kube.EnvVarMetadata)
-	for name, value := range params.EnvVarsMetadataConfigMapData {
-		metadataMap[name] = kube.EnvVarMetadata{RadixConfigValue: value}
-	}
-	_ = kube.SetEnvVarsMetadataMapToConfigMap(envVarsMetadataConfigMap, metadataMap)
-
-	for _, cm := range []*corev1.ConfigMap{envVarsConfigMap, envVarsMetadataConfigMap} {
-		_, _ = kubeUtil.KubeClient().CoreV1().ConfigMaps(params.Namespace).Update(context.Background(), cm, metav1.UpdateOptions{})
-	}
-
 	rd := utils.ARadixDeployment().
 		WithDeploymentName(params.DeploymentName).
 		WithAppName(params.AppName).
@@ -216,8 +204,7 @@ func (params *TestParams) ApplyRd(kubeUtil *kube.Kube) *v1.RadixDeployment {
 			utils.NewDeployJobComponentBuilder().
 				WithName(params.JobComponentName).
 				WithTimeLimitSeconds(new(int64(10))).
-				WithPayloadPath(new("payload-path")).
-				WithEnvironmentVariables(params.RadixConfigEnvVarsMap),
+				WithPayloadPath(new("payload-path")),
 		).
 		BuildRD()
 	_, _ = kubeUtil.RadixClient().RadixV1().RadixDeployments(rd.Namespace).Create(context.TODO(), rd, metav1.CreateOptions{})
@@ -225,49 +212,28 @@ func (params *TestParams) ApplyRd(kubeUtil *kube.Kube) *v1.RadixDeployment {
 }
 
 type TestParams struct {
-	AppName                      string
-	Environment                  string
-	Namespace                    string
-	JobComponentName             string
-	DeploymentName               string
-	JobName                      string
-	RadixConfigEnvVarsMap        map[string]string
-	EnvVarsConfigMapData         map[string]string
-	EnvVarsMetadataConfigMapData map[string]string
-	RadixDeployComponent         utils.DeployComponentBuilder
-	RadixDeployJobComponent      utils.DeployJobComponentBuilder
+	AppName                 string
+	Environment             string
+	Namespace               string
+	JobComponentName        string
+	DeploymentName          string
+	JobName                 string
+	RadixDeployComponent    utils.DeployComponentBuilder
+	RadixDeployJobComponent utils.DeployJobComponentBuilder
 }
 
 func GetTestParams() *TestParams {
 	appName, appEnvironment, appJobComponent, appDeployment := "app", "qa", "compute", "app-deploy-1"
 	params := TestParams{
-		AppName:                      appName,
-		Environment:                  appEnvironment,
-		JobComponentName:             "compute",
-		DeploymentName:               appDeployment,
-		JobName:                      "some-job",
-		RadixConfigEnvVarsMap:        make(map[string]string),
-		EnvVarsConfigMapData:         make(map[string]string),
-		EnvVarsMetadataConfigMapData: make(map[string]string),
-		RadixDeployJobComponent:      utils.NewDeployJobComponentBuilder().WithName(appJobComponent),
+		AppName:                 appName,
+		Environment:             appEnvironment,
+		JobComponentName:        "compute",
+		DeploymentName:          appDeployment,
+		JobName:                 "some-job",
+		RadixDeployJobComponent: utils.NewDeployJobComponentBuilder().WithName(appJobComponent),
 	}
 	params.Namespace = utils.GetEnvironmentNamespace(params.AppName, params.Environment)
 	return &params
-}
-
-func (params *TestParams) WithRadixConfigEnvVarsMap(envVars map[string]string) *TestParams {
-	params.RadixConfigEnvVarsMap = envVars
-	return params
-}
-
-func (params *TestParams) WithEnvVarsConfigMapData(envVars map[string]string) *TestParams {
-	params.EnvVarsConfigMapData = envVars
-	return params
-}
-
-func (params *TestParams) WithEnvVarsMetadataConfigMapData(envVars map[string]string) *TestParams {
-	params.EnvVarsMetadataConfigMapData = envVars
-	return params
 }
 
 func ParseBatchAndJobNameFromScheduledJobName(scheduleJobName string) (batchName, batchJobName string, ok bool) {

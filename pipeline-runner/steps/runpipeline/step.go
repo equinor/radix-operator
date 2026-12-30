@@ -15,6 +15,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/ownerreferences"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/wait"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	operatorDefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
@@ -57,8 +58,8 @@ func NewRunPipelinesStep(options ...RunPipelinesStepImplementationOption) model.
 	return step
 }
 
-func (step *RunPipelinesStepImplementation) Init(ctx context.Context, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
-	step.DefaultStepImplementation.Init(ctx, kubeClient, radixClient, dynamicClient, tektonClient, rr)
+func (step *RunPipelinesStepImplementation) Init(ctx context.Context, cfg config.Config, kubeClient kubernetes.Interface, radixClient radixclient.Interface, dynamicClient client.Client, tektonClient tektonclient.Interface, rr *radixv1.RadixRegistration) {
+	step.DefaultStepImplementation.Init(ctx, cfg, kubeClient, radixClient, dynamicClient, tektonClient, rr)
 	if step.waiter == nil {
 		step.waiter = wait.NewPipelineRunsCompletionWaiter(tektonClient)
 	}
@@ -182,7 +183,7 @@ func (step *RunPipelinesStepImplementation) createPipelineRun(ctx context.Contex
 }
 
 func (step *RunPipelinesStepImplementation) buildPipelineRun(pipeline *pipelinev1.Pipeline, targetEnv, timestamp string, pipelineInfo *model.PipelineInfo) (pipelinev1.PipelineRun, error) {
-	originalPipelineName := pipeline.ObjectMeta.Annotations[operatorDefaults.PipelineNameAnnotation]
+	originalPipelineName := pipeline.ObjectMeta.Annotations[operatorDefaults.SubPipelineNameAnnotation]
 	pipelineRunName := fmt.Sprintf("radix-pipelinerun-%s-%s-%s", internal.GetShortName(targetEnv), timestamp, internal.GetJobNameHash(pipelineInfo))
 	pipelineParams, err := step.getPipelineParams(pipeline, targetEnv, pipelineInfo)
 	if err != nil {
@@ -193,10 +194,10 @@ func (step *RunPipelinesStepImplementation) buildPipelineRun(pipeline *pipelinev
 		Name:   pipelineRunName,
 		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, targetEnv, step.GetAppID()),
 		Annotations: map[string]string{
-			kube.RadixBranchAnnotation:              pipelineInfo.PipelineArguments.Branch, //nolint:staticcheck
-			kube.RadixGitRefAnnotation:              pipelineInfo.PipelineArguments.GitRef,
-			kube.RadixGitRefTypeAnnotation:          pipelineInfo.PipelineArguments.GitRefType,
-			operatorDefaults.PipelineNameAnnotation: originalPipelineName,
+			kube.RadixBranchAnnotation:                 pipelineInfo.PipelineArguments.Branch, //nolint:staticcheck
+			kube.RadixGitRefAnnotation:                 pipelineInfo.PipelineArguments.GitRef,
+			kube.RadixGitRefTypeAnnotation:             pipelineInfo.PipelineArguments.GitRefType,
+			operatorDefaults.SubPipelineNameAnnotation: originalPipelineName,
 		},
 		Spec: pipelinev1.PipelineRunSpec{
 			PipelineRef: &pipelinev1.PipelineRef{Name: pipeline.GetName()},
@@ -228,8 +229,8 @@ func (step *RunPipelinesStepImplementation) buildPipelineRunPodTemplate(pipeline
 	if ra != nil && len(ra.Spec.PrivateImageHubs) > 0 {
 		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: operatorDefaults.PrivateImageHubSecretName})
 	}
-	if pipelineInfo.Cfg.Common.ExternalRegistryAuthSecret != "" {
-		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: pipelineInfo.Cfg.Common.ExternalRegistryAuthSecret})
+	if step.Cfg.Common.ExternalRegistryAuthSecret != "" {
+		imagePullSecrets = append(imagePullSecrets, corev1.LocalObjectReference{Name: step.Cfg.Common.ExternalRegistryAuthSecret})
 	}
 
 	return &pod.Template{

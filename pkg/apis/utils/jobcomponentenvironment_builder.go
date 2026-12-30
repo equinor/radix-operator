@@ -15,8 +15,6 @@ type RadixJobComponentEnvironmentConfigBuilder interface {
 	WithVolumeMounts([]v1.RadixVolumeMount) RadixJobComponentEnvironmentConfigBuilder
 	WithMonitoring(monitoring *bool) RadixJobComponentEnvironmentConfigBuilder
 	WithImageTagName(string) RadixJobComponentEnvironmentConfigBuilder
-	WithNode(v1.RadixNode) RadixJobComponentEnvironmentConfigBuilder
-	WithRunAsNonRoot(bool) RadixJobComponentEnvironmentConfigBuilder
 	WithTimeLimitSeconds(*int64) RadixJobComponentEnvironmentConfigBuilder
 	WithBackoffLimit(*int32) RadixJobComponentEnvironmentConfigBuilder
 	WithSecretRefs(v1.RadixSecretRefs) RadixJobComponentEnvironmentConfigBuilder
@@ -29,7 +27,6 @@ type RadixJobComponentEnvironmentConfigBuilder interface {
 	WithArgs(strings []string) RadixJobComponentEnvironmentConfigBuilder
 	WithRunAsUser(runAsUser *int64) RadixJobComponentEnvironmentConfigBuilder
 	WithFailurePolicy(*v1.RadixJobComponentFailurePolicy) RadixJobComponentEnvironmentConfigBuilder
-	WithSafeToRestart(*bool) RadixJobComponentEnvironmentConfigBuilder
 	WithCron(*v1.CronSchedule) RadixJobComponentEnvironmentConfigBuilder
 	BuildEnvironmentConfig() v1.RadixJobComponentEnvironmentConfig
 }
@@ -44,8 +41,6 @@ type radixJobComponentEnvironmentConfigBuilder struct {
 	volumeMounts       []v1.RadixVolumeMount
 	imageTagName       string
 	monitoring         *bool
-	node               v1.RadixNode
-	runAsNonRoot       bool
 	secretRefs         v1.RadixSecretRefs
 	timeLimitSeconds   *int64
 	backoffLimit       *int32
@@ -58,7 +53,6 @@ type radixJobComponentEnvironmentConfigBuilder struct {
 	command            *[]string
 	args               *[]string
 	runAsUser          *int64
-	safeToRestart      *bool
 	cron               *v1.CronSchedule
 }
 
@@ -123,16 +117,6 @@ func (ceb *radixJobComponentEnvironmentConfigBuilder) WithImageTagName(imageTagN
 	return ceb
 }
 
-func (ceb *radixJobComponentEnvironmentConfigBuilder) WithNode(node v1.RadixNode) RadixJobComponentEnvironmentConfigBuilder {
-	ceb.node = node
-	return ceb
-}
-
-func (ceb *radixJobComponentEnvironmentConfigBuilder) WithRunAsNonRoot(runAsNonRoot bool) RadixJobComponentEnvironmentConfigBuilder {
-	ceb.runAsNonRoot = runAsNonRoot
-	return ceb
-}
-
 func (ceb *radixJobComponentEnvironmentConfigBuilder) WithSecretRefs(secretRefs v1.RadixSecretRefs) RadixJobComponentEnvironmentConfigBuilder {
 	ceb.secretRefs = secretRefs
 	return ceb
@@ -183,11 +167,6 @@ func (ceb *radixJobComponentEnvironmentConfigBuilder) WithFailurePolicy(failureP
 	return ceb
 }
 
-func (ceb *radixJobComponentEnvironmentConfigBuilder) WithSafeToRestart(safeToRestart *bool) RadixJobComponentEnvironmentConfigBuilder {
-	ceb.safeToRestart = safeToRestart
-	return ceb
-}
-
 func (ceb *radixJobComponentEnvironmentConfigBuilder) WithCron(cron *v1.CronSchedule) RadixJobComponentEnvironmentConfigBuilder {
 	ceb.cron = cron
 	return ceb
@@ -204,7 +183,6 @@ func (ceb *radixJobComponentEnvironmentConfigBuilder) BuildEnvironmentConfig() v
 		VolumeMounts:       ceb.volumeMounts,
 		Monitoring:         ceb.monitoring,
 		ImageTagName:       ceb.imageTagName,
-		Node:               ceb.node, //nolint:staticcheck
 		SecretRefs:         ceb.secretRefs,
 		TimeLimitSeconds:   ceb.timeLimitSeconds,
 		BackoffLimit:       ceb.backoffLimit,
@@ -217,7 +195,6 @@ func (ceb *radixJobComponentEnvironmentConfigBuilder) BuildEnvironmentConfig() v
 		Command:            ceb.command,
 		Args:               ceb.args,
 		RunAsUser:          ceb.runAsUser,
-		SafeToRestart:      ceb.safeToRestart,
 		Cron:               ceb.cron,
 	}
 }

@@ -1297,20 +1297,6 @@
                       "description": "Enabled or disables collection of custom Prometheus metrics.\nMore info: https://www.radix.equinor.com/radix-config#monitoring",
                       "type": "boolean"
                     },
-                    "node": {
-                      "description": "Deprecated: use Runtime.NodeType instead.\nEnvironment specific GPU requirements for the component.\nMore info: https://www.radix.equinor.com/radix-config#node",
-                      "properties": {
-                        "gpu": {
-                          "description": "Defines rules for allowed GPU types.\nMore info: https://www.radix.equinor.com/radix-config#gpu",
-                          "type": "string"
-                        },
-                        "gpuCount": {
-                          "description": "Defines minimum number of required GPUs.",
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    },
                     "readOnlyFileSystem": {
                       "description": "Controls if the filesystem shall be read-only.",
                       "type": "boolean"
@@ -1350,12 +1336,7 @@
                       "description": "Runtime defines environment specific target runtime requirements for the component",
                       "properties": {
                         "architecture": {
-                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
-                          "enum": [
-                            "amd64",
-                            "arm64",
-                            ""
-                          ],
+                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                           "type": "string"
                         },
                         "nodeType": {
@@ -2574,20 +2555,6 @@
                 "pattern": "^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$",
                 "type": "string"
               },
-              "node": {
-                "description": "Deprecated: use Runtime.NodeType instead.\nDefines GPU requirements for the component.\nMore info: https://www.radix.equinor.com/radix-config#node",
-                "properties": {
-                  "gpu": {
-                    "description": "Defines rules for allowed GPU types.\nMore info: https://www.radix.equinor.com/radix-config#gpu",
-                    "type": "string"
-                  },
-                  "gpuCount": {
-                    "description": "Defines minimum number of required GPUs.",
-                    "type": "string"
-                  }
-                },
-                "type": "object"
-              },
               "ports": {
                 "description": "List of ports that the component bind to.",
                 "items": {
@@ -2669,12 +2636,7 @@
                 "description": "Runtime defines the target runtime requirements for the component",
                 "properties": {
                   "architecture": {
-                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
-                    "enum": [
-                      "amd64",
-                      "arm64",
-                      ""
-                    ],
+                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                     "type": "string"
                   },
                   "nodeType": {
@@ -3685,20 +3647,6 @@
                       "description": "Enabled or disables collection of custom Prometheus metrics.\nMore info: https://www.radix.equinor.com/radix-config#monitoring-2",
                       "type": "boolean"
                     },
-                    "node": {
-                      "description": "Deprecated: use Runtime.NodeType instead.\nEnvironment specific GPU requirements for the job.\nMore info: https://www.radix.equinor.com/radix-config#node",
-                      "properties": {
-                        "gpu": {
-                          "description": "Defines rules for allowed GPU types.\nMore info: https://www.radix.equinor.com/radix-config#gpu",
-                          "type": "string"
-                        },
-                        "gpuCount": {
-                          "description": "Defines minimum number of required GPUs.",
-                          "type": "string"
-                        }
-                      },
-                      "type": "object"
-                    },
                     "notifications": {
                       "description": "Notifications about batch or job status changes",
                       "properties": {
@@ -3745,12 +3693,7 @@
                       "description": "Runtime defines environment specific target runtime requirements for the job",
                       "properties": {
                         "architecture": {
-                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
-                          "enum": [
-                            "amd64",
-                            "arm64",
-                            ""
-                          ],
+                          "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                           "type": "string"
                         },
                         "nodeType": {
@@ -4233,20 +4176,6 @@
                 "pattern": "^(([a-z0-9][-a-z0-9]*)?[a-z0-9])?$",
                 "type": "string"
               },
-              "node": {
-                "description": "Deprecated: use Runtime.NodeType instead.\nDefines GPU requirements for the job.\nMore info: https://www.radix.equinor.com/radix-config#node",
-                "properties": {
-                  "gpu": {
-                    "description": "Defines rules for allowed GPU types.\nMore info: https://www.radix.equinor.com/radix-config#gpu",
-                    "type": "string"
-                  },
-                  "gpuCount": {
-                    "description": "Defines minimum number of required GPUs.",
-                    "type": "string"
-                  }
-                },
-                "type": "object"
-              },
               "notifications": {
                 "description": "Notifications about batch or job status changes",
                 "properties": {
@@ -4339,12 +4268,7 @@
                 "description": "Runtime defines target runtime requirements for the job",
                 "properties": {
                   "architecture": {
-                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.",
-                    "enum": [
-                      "amd64",
-                      "arm64",
-                      ""
-                    ],
+                    "description": "CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.",
                     "type": "string"
                   },
                   "nodeType": {
