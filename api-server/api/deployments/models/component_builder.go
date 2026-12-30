@@ -10,6 +10,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/secrets/suffix"
 	"github.com/equinor/radix-operator/api-server/api/utils/secret"
 	volumemountUtils "github.com/equinor/radix-operator/api-server/api/utils/volumemount"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
@@ -62,6 +63,7 @@ type componentBuilder struct {
 	runtime                   *radixv1.Runtime
 	replicasOverride          *int
 	cronSchedules             []string
+	runtimeCfg                config.RuntimeConfig
 }
 
 func (b *componentBuilder) WithStatus(status ComponentStatus) ComponentBuilder {
@@ -253,7 +255,7 @@ func (b *componentBuilder) buildError() error {
 }
 
 func (b *componentBuilder) buildRuntimeModel() *Runtime {
-	return NewRuntime(b.runtime)
+	return ResolveRuntime(b.runtime, b.runtimeCfg)
 }
 
 func (b *componentBuilder) BuildComponentSummary() (*ComponentSummary, error) {
@@ -308,6 +310,6 @@ func (b *componentBuilder) BuildComponent() (*Component, error) {
 }
 
 // NewComponentBuilder Constructor for application component
-func NewComponentBuilder(rd *radixv1.RadixDeployment) ComponentBuilder {
-	return &componentBuilder{rd: rd}
+func NewComponentBuilder(rd *radixv1.RadixDeployment, runtimeCfg config.RuntimeConfig) ComponentBuilder {
+	return &componentBuilder{rd: rd, runtimeCfg: runtimeCfg}
 }

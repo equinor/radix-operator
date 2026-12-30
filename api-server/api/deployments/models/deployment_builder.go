@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"github.com/equinor/radix-common/utils/slice"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	crdUtils "github.com/equinor/radix-operator/pkg/apis/utils"
@@ -43,11 +44,14 @@ type deploymentBuilder struct {
 	gitRef                  string
 	gitRefType              string
 	promotedFromEnvironment string
+	runtimeCfg              config.RuntimeConfig
 }
 
 // NewDeploymentBuilder Constructor for application deploymentBuilder
-func NewDeploymentBuilder() DeploymentBuilder {
-	return &deploymentBuilder{}
+func NewDeploymentBuilder(runtimeCfg config.RuntimeConfig) DeploymentBuilder {
+	return &deploymentBuilder{
+		runtimeCfg: runtimeCfg,
+	}
 }
 
 func (b *deploymentBuilder) WithRadixDeployment(rd *v1.RadixDeployment) DeploymentBuilder {
@@ -170,7 +174,7 @@ func (b *deploymentBuilder) withRefreshBuildCache(value string) *deploymentBuild
 func (b *deploymentBuilder) withComponentSummariesFromRadixDeployment(rd *v1.RadixDeployment) *deploymentBuilder {
 	components := make([]*ComponentSummary, 0, len(rd.Spec.Components)+len(rd.Spec.Jobs))
 	for _, component := range rd.Spec.Components {
-		componentDto, err := NewComponentBuilder(rd).WithComponent(&component).BuildComponentSummary()
+		componentDto, err := NewComponentBuilder(rd, b.runtimeCfg).WithComponent(&component).BuildComponentSummary()
 		if err != nil {
 			b.errors = append(b.errors, err)
 			continue
@@ -178,7 +182,7 @@ func (b *deploymentBuilder) withComponentSummariesFromRadixDeployment(rd *v1.Rad
 		components = append(components, componentDto)
 	}
 	for _, component := range rd.Spec.Jobs {
-		componentDto, err := NewComponentBuilder(rd).WithComponent(&component).BuildComponentSummary()
+		componentDto, err := NewComponentBuilder(rd, b.runtimeCfg).WithComponent(&component).BuildComponentSummary()
 		if err != nil {
 			b.errors = append(b.errors, err)
 			continue

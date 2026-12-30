@@ -9,6 +9,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/utils/logs"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	"github.com/equinor/radix-operator/api-server/internal/controller"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/gorilla/mux"
 )
 
@@ -16,11 +17,14 @@ const rootPath = "/applications/{appName}"
 
 type jobController struct {
 	*controller.DefaultController
+	cfg config.Config
 }
 
 // NewJobController Constructor
-func NewJobController() controller.Controller {
-	return &jobController{}
+func NewJobController(cfg config.Config) controller.Controller {
+	return &jobController{
+		cfg: cfg,
+	}
 }
 
 // GetRoutes List the supported routes of this handler
@@ -100,7 +104,7 @@ func (jc *jobController) GetApplicationJobs(accounts accounts.Accounts, w http.R
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	handler := Init(accounts, deployments.Init(accounts))
+	handler := NewJobHandler(accounts, deployments.NewDeployHandler(accounts, jc.cfg))
 	jobSummaries, err := handler.GetApplicationJobs(r.Context(), appName)
 
 	if err != nil {
@@ -149,7 +153,7 @@ func (jc *jobController) GetApplicationJob(accounts accounts.Accounts, w http.Re
 	appName := mux.Vars(r)["appName"]
 	jobName := mux.Vars(r)["jobName"]
 
-	handler := Init(accounts, deployments.Init(accounts))
+	handler := NewJobHandler(accounts, deployments.NewDeployHandler(accounts, jc.cfg))
 	jobDetail, err := handler.GetApplicationJob(r.Context(), appName, jobName)
 
 	if err != nil {
@@ -196,7 +200,7 @@ func (jc *jobController) StopApplicationJob(accounts accounts.Accounts, w http.R
 	appName := mux.Vars(r)["appName"]
 	jobName := mux.Vars(r)["jobName"]
 
-	handler := Init(accounts, deployments.Init(accounts))
+	handler := NewJobHandler(accounts, deployments.NewDeployHandler(accounts, jc.cfg))
 	err := handler.StopJob(r.Context(), appName, jobName)
 
 	if err != nil {
@@ -244,7 +248,7 @@ func (jc *jobController) RerunApplicationJob(accounts accounts.Accounts, w http.
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 	jobName := mux.Vars(r)["jobName"]
-	handler := Init(accounts, deployments.Init(accounts))
+	handler := NewJobHandler(accounts, deployments.NewDeployHandler(accounts, jc.cfg))
 	jobSummary, err := handler.RerunJob(r.Context(), appName, jobName)
 
 	if err != nil {
@@ -311,7 +315,7 @@ func (jc *jobController) GetTektonPipelineRunTaskStep(accounts accounts.Accounts
 	taskName := mux.Vars(r)["taskName"]
 	stepName := mux.Vars(r)["stepName"]
 
-	handler := Init(accounts, deployments.Init(accounts))
+	handler := NewJobHandler(accounts, deployments.NewDeployHandler(accounts, jc.cfg))
 	taskStep, err := handler.GetTektonPipelineRunTaskStep(r.Context(), appName, jobName, pipelineRunName, taskName, stepName)
 
 	if err != nil {
@@ -407,7 +411,7 @@ func (jc *jobController) GetTektonPipelineRunTaskStepLogs(accounts accounts.Acco
 		return
 	}
 
-	handler := Init(accounts, deployments.Init(accounts))
+	handler := NewJobHandler(accounts, deployments.NewDeployHandler(accounts, jc.cfg))
 	log, err := handler.GetTektonPipelineRunTaskStepLogs(r.Context(), appName, jobName, pipelineRunName, taskName, stepName, &since, logLines, asFollow)
 	if err != nil {
 		jc.ErrorResponse(w, r, err)
@@ -498,7 +502,7 @@ func (jc *jobController) GetPipelineJobStepLogs(accounts accounts.Accounts, w ht
 		return
 	}
 
-	handler := Init(accounts, deployments.Init(accounts))
+	handler := NewJobHandler(accounts, deployments.NewDeployHandler(accounts, jc.cfg))
 	log, err := handler.GetPipelineJobStepLogs(r.Context(), appName, jobName, stepName, &since, logLines, asFollow)
 	if err != nil {
 		jc.ErrorResponse(w, r, err)

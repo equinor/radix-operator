@@ -5,10 +5,108 @@ import (
 	"testing"
 	"time"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
+
+type componentRuntimeScenario struct {
+	runtime *radixv1.Runtime
+	want    *Runtime
+}
+
+func componentRuntimeScenarios() (config.RuntimeConfig, map[string]componentRuntimeScenario) {
+	cfg := config.RuntimeConfig{
+		DefaultArchitecture: "amd64",
+		Architectures: map[string]config.ArchitectureSpec{
+			"amd64": {},
+			"arm64": {},
+		},
+		NodeTypes: map[string]config.NodeTypeConfig{
+			"amd64-node": {Architecture: "amd64"},
+			"arm64-node": {Architecture: "arm64"},
+		},
+	}
+
+	return cfg, map[string]componentRuntimeScenario{
+		"runtime unset": {want: &Runtime{Architecture: "amd64"}},
+		"runtime empty": {runtime: &radixv1.Runtime{}, want: &Runtime{Architecture: "amd64"}},
+		"amd64 architecture": {
+			runtime: &radixv1.Runtime{Architecture: "amd64"}, want: &Runtime{Architecture: "amd64"},
+		},
+		"arm64 architecture": {
+			runtime: &radixv1.Runtime{Architecture: "arm64"}, want: &Runtime{Architecture: "arm64"},
+		},
+		"empty node type": {
+			runtime: &radixv1.Runtime{NodeType: new("")}, want: &Runtime{Architecture: "amd64"},
+		},
+		"amd64 architecture and empty node type": {
+			runtime: &radixv1.Runtime{Architecture: "amd64", NodeType: new("")}, want: &Runtime{Architecture: "amd64"},
+		},
+		"arm64 architecture and empty node type": {
+			runtime: &radixv1.Runtime{Architecture: "arm64", NodeType: new("")}, want: &Runtime{Architecture: "arm64"},
+		},
+		"amd64 node type": {
+			runtime: &radixv1.Runtime{NodeType: new("amd64-node")}, want: &Runtime{Architecture: "amd64", NodeType: "amd64-node"},
+		},
+		"amd64 architecture and amd64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "amd64", NodeType: new("amd64-node")}, want: &Runtime{Architecture: "amd64", NodeType: "amd64-node"},
+		},
+		"arm64 architecture and amd64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "arm64", NodeType: new("amd64-node")}, want: &Runtime{Architecture: "amd64", NodeType: "amd64-node"},
+		},
+		"arm64 node type": {
+			runtime: &radixv1.Runtime{NodeType: new("arm64-node")}, want: &Runtime{Architecture: "arm64", NodeType: "arm64-node"},
+		},
+		"amd64 architecture and arm64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "amd64", NodeType: new("arm64-node")}, want: &Runtime{Architecture: "arm64", NodeType: "arm64-node"},
+		},
+		"arm64 architecture and arm64 node type": {
+			runtime: &radixv1.Runtime{Architecture: "arm64", NodeType: new("arm64-node")}, want: &Runtime{Architecture: "arm64", NodeType: "arm64-node"},
+		},
+	}
+}
+
+func Test_ComponentBuilder_BuildComponent_Runtime(t *testing.T) {
+	cfg, scenarios := componentRuntimeScenarios()
+	for name, scenario := range scenarios {
+		for componentType, component := range map[string]radixv1.RadixCommonDeployComponent{
+			"component": &radixv1.RadixDeployComponent{Runtime: scenario.runtime},
+			"job":       &radixv1.RadixDeployJobComponent{Runtime: scenario.runtime},
+		} {
+			t.Run(name+"/"+componentType, func(t *testing.T) {
+				t.Parallel()
+				actual, err := NewComponentBuilder(&radixv1.RadixDeployment{}, cfg).
+					WithComponent(component).BuildComponent()
+
+				require.NoError(t, err)
+				require.NotNil(t, actual)
+				assert.Equal(t, scenario.want, actual.Runtime)
+			})
+		}
+	}
+}
+
+func Test_ComponentBuilder_BuildComponentSummary_Runtime(t *testing.T) {
+	cfg, scenarios := componentRuntimeScenarios()
+	for name, scenario := range scenarios {
+		for componentType, component := range map[string]radixv1.RadixCommonDeployComponent{
+			"component": &radixv1.RadixDeployComponent{Runtime: scenario.runtime},
+			"job":       &radixv1.RadixDeployJobComponent{Runtime: scenario.runtime},
+		} {
+			t.Run(name+"/"+componentType, func(t *testing.T) {
+				t.Parallel()
+				actual, err := NewComponentBuilder(&radixv1.RadixDeployment{}, cfg).
+					WithComponent(component).BuildComponentSummary()
+
+				require.NoError(t, err)
+				require.NotNil(t, actual)
+				assert.Equal(t, scenario.want, actual.Runtime)
+			})
+		}
+	}
+}
 
 func Test_nextCronRun(t *testing.T) {
 	t.Run("nil cron schedule is unset", func(t *testing.T) {
@@ -80,7 +178,7 @@ func Test_ComponentBuilder_NextRun(t *testing.T) {
 
 	t.Run("next run is set for a cron job", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithNextCronRun(&radixv1.CronSchedule{Schedules: []string{"* * * * *"}}).
 			BuildComponent()
@@ -95,7 +193,7 @@ func Test_ComponentBuilder_NextRun(t *testing.T) {
 
 	t.Run("next run is omitted when no cron is configured", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithNextCronRun(nil).
 			BuildComponent()
@@ -110,7 +208,7 @@ func Test_ComponentBuilder_NextRun(t *testing.T) {
 
 	t.Run("next run is omitted when never set", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			BuildComponent()
 
@@ -130,7 +228,7 @@ func Test_ComponentBuilder_CronSchedules(t *testing.T) {
 	t.Run("cron schedules set", func(t *testing.T) {
 		t.Parallel()
 		schedules := []string{"0 0 * * *", "*/5 * * * *"}
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithCronSchedules(schedules).
 			BuildComponent()
@@ -145,7 +243,7 @@ func Test_ComponentBuilder_CronSchedules(t *testing.T) {
 
 	t.Run("empty but set cron schedules render as []", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithCronSchedules([]string{}).
 			BuildComponent()
@@ -160,7 +258,7 @@ func Test_ComponentBuilder_CronSchedules(t *testing.T) {
 
 	t.Run("nil is omitted from json when not set", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			BuildComponent()
 

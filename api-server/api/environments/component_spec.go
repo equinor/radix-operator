@@ -52,10 +52,10 @@ func (eh EnvironmentHandler) getComponentStateFromSpec(ctx context.Context, rd *
 		auxResource = getAuxiliaryResources(pods, deployments, rd, component)
 
 		kd, _ := slice.FindFirst(deployments, predicate.IsDeploymentForComponent(rd.Spec.AppName, component.GetName())) //nolint:staticcheck
-		status = eh.ComponentStatuser(component, &kd, rd)
+		status = eh.componentStatuser(component, &kd, rd)
 	}
 
-	componentBuilder := deploymentModels.NewComponentBuilder(rd)
+	componentBuilder := deploymentModels.NewComponentBuilder(rd, eh.cfg.Runtime)
 	if jobComponent, ok := component.(*v1.RadixDeployJobComponent); ok {
 		componentBuilder.WithSchedulerPort(jobComponent.SchedulerPort)
 		if jobComponent.Payload != nil {

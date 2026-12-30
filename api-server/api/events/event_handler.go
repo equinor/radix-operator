@@ -43,8 +43,8 @@ type eventHandler struct {
 	accounts accounts.Accounts
 }
 
-// Init creates a new EventHandler
-func Init(accounts accounts.Accounts) EventHandler {
+// NewEventHandler creates a new EventHandler
+func NewEventHandler(accounts accounts.Accounts) EventHandler {
 	return &eventHandler{accounts: accounts}
 }
 
@@ -155,7 +155,7 @@ func (eh *eventHandler) getEvents(ctx context.Context, appName, envName, compone
 		if len(componentName) > 0 && !eventIsRelatedToComponent(ev, componentName) {
 			continue
 		}
-		event := eh.buildEvent(ev, componentName, environmentComponentsPodMap)
+		event := eh.buildEvent(ev, environmentComponentsPodMap)
 		events = append(events, event)
 	}
 	return events, nil
@@ -173,10 +173,10 @@ func (eh *eventHandler) getEnvironmentComponentsPodMap(ctx context.Context, appN
 	return podMap, nil
 }
 
-func (eh *eventHandler) buildEvent(ev corev1.Event, componentName string, podMap map[k8sTypes.UID]*corev1.Pod) *eventModels.Event {
+func (eh *eventHandler) buildEvent(ev corev1.Event, podMap map[k8sTypes.UID]*corev1.Pod) *eventModels.Event {
 	builder := eventModels.NewEventBuilder().WithKubernetesEvent(ev)
 	if ev.Type != k8sEventTypeNormal {
-		if objectState := getObjectState(ev, podMap, componentName); objectState != nil {
+		if objectState := getObjectState(ev, podMap); objectState != nil {
 			builder.WithInvolvedObjectState(objectState)
 		}
 	}
@@ -231,7 +231,7 @@ func eventIsRelatedToPod(ev corev1.Event, componentName, podName string) bool {
 	return matchingToDeployment(ev, componentName) || matchingToReplicaSet(ev, componentName, podName) || matchingToScaledObject(ev, componentName)
 }
 
-func getObjectState(ev corev1.Event, podMap map[k8sTypes.UID]*corev1.Pod, componentName string) *eventModels.ObjectState {
+func getObjectState(ev corev1.Event, podMap map[k8sTypes.UID]*corev1.Pod) *eventModels.ObjectState {
 	builder := eventModels.NewObjectStateBuilder()
 	obj := ev.InvolvedObject
 

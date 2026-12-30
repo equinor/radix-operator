@@ -9,6 +9,7 @@ import (
 	environmentModels "github.com/equinor/radix-operator/api-server/api/environments/models"
 	secretModels "github.com/equinor/radix-operator/api-server/api/secrets/models"
 	"github.com/equinor/radix-operator/api-server/api/utils/tlsvalidation"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/kedacore/keda/v2/apis/keda/v1alpha1"
 	appsv1 "k8s.io/api/apps/v1"
@@ -21,7 +22,8 @@ import (
 func BuildEnvironment(ctx context.Context, rr *radixv1.RadixRegistration, ra *radixv1.RadixApplication, re *radixv1.RadixEnvironment, rdList []radixv1.RadixDeployment,
 	rjList []radixv1.RadixJob, deploymentList []appsv1.Deployment, podList []corev1.Pod, hpaList []autoscalingv2.HorizontalPodAutoscaler,
 	secretList []corev1.Secret, secretProviderClassList []secretsstorev1.SecretProviderClass, eventList []corev1.Event,
-	certs []cmv1.Certificate, certRequests []cmv1.CertificateRequest, tlsValidator tlsvalidation.Validator, scaledObjects []v1alpha1.ScaledObject,
+	certs []cmv1.Certificate, certRequests []cmv1.CertificateRequest, scaledObjects []v1alpha1.ScaledObject,
+	tlsValidator tlsvalidation.Validator, runtimeCfg config.RuntimeConfig,
 ) *environmentModels.Environment {
 	var buildFromBranch string
 	var activeDeployment *deploymentModels.Deployment
@@ -32,7 +34,7 @@ func BuildEnvironment(ctx context.Context, rr *radixv1.RadixRegistration, ra *ra
 	}
 
 	if activeRd, ok := slice.FindFirst(rdList, isActiveDeploymentForAppAndEnv(ra.Name, re.Spec.EnvName)); ok {
-		activeDeployment = BuildDeployment(rr, ra, &activeRd, deploymentList, podList, hpaList, secretList, eventList, rjList, certs, certRequests, tlsValidator, scaledObjects)
+		activeDeployment = BuildDeployment(rr, ra, &activeRd, deploymentList, podList, hpaList, secretList, eventList, rjList, certs, certRequests, scaledObjects, tlsValidator, runtimeCfg)
 		secrets = BuildSecrets(ctx, secretList, secretProviderClassList, &activeRd)
 	}
 
@@ -40,7 +42,7 @@ func BuildEnvironment(ctx context.Context, rr *radixv1.RadixRegistration, ra *ra
 		Name:             re.Spec.EnvName,
 		BranchMapping:    buildFromBranch,
 		Status:           getEnvironmentConfigurationStatus(re).String(),
-		Deployments:      BuildDeploymentSummaryList(rr, rdList, rjList),
+		Deployments:      BuildDeploymentSummaryList(rr, rdList, rjList, runtimeCfg),
 		ActiveDeployment: activeDeployment,
 		Secrets:          secrets,
 	}

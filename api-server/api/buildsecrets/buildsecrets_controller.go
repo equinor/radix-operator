@@ -73,7 +73,7 @@ func (dc *buildSecretsController) GetBuildSecrets(accounts accounts.Accounts, w 
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	buildSecretsHandler := Init(accounts)
+	buildSecretsHandler := NewBuildSecretsHandler(accounts)
 	buildSecrets, err := buildSecretsHandler.GetBuildSecrets(r.Context(), appName)
 
 	if err != nil {
@@ -138,7 +138,7 @@ func (dc *buildSecretsController) ChangeBuildSecret(accounts accounts.Accounts, 
 		return
 	}
 
-	buildSecretsHandler := Init(accounts)
+	buildSecretsHandler := NewBuildSecretsHandler(accounts)
 	err := buildSecretsHandler.ChangeBuildSecret(r.Context(), appName, secretName, secretParameters.SecretValue)
 
 	if err != nil {

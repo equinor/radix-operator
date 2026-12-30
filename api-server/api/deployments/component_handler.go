@@ -59,7 +59,7 @@ func (deploy *deployHandler) GetComponentsForDeployment(ctx context.Context, app
 		return nil, err
 	}
 
-	return models.BuildComponents(ra, rd, deploymentList, podList, hpas, secretList, eventList, certs, certRequests, nil, scaledObjects), nil
+	return models.BuildComponents(ra, rd, deploymentList, podList, hpas, secretList, eventList, certs, certRequests, scaledObjects, nil, deploy.cfg.Runtime), nil
 }
 
 // GetComponentsForDeploymentName handler for GetDeployments

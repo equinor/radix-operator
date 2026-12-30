@@ -1131,7 +1131,7 @@ func (ac *applicationController) GetApplicationEvents(accounts accounts.Accounts
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	appEvents, err := events.Init(accounts).GetApplicationEvents(r.Context(), appName)
+	appEvents, err := events.NewEventHandler(accounts).GetApplicationEvents(r.Context(), appName)
 	if err != nil {
 		ac.ErrorResponse(w, r, err)
 		return

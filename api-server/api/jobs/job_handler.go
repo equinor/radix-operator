@@ -36,8 +36,8 @@ type JobHandler struct {
 	deploy         deployments.DeployHandler
 }
 
-// Init Constructor
-func Init(accounts accounts.Accounts, deployHandler deployments.DeployHandler) JobHandler {
+// NewJobHandler Constructor
+func NewJobHandler(accounts accounts.Accounts, deployHandler deployments.DeployHandler) JobHandler {
 	return JobHandler{
 		accounts:       accounts,
 		userAccount:    accounts.UserAccount,

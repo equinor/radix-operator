@@ -13,6 +13,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/utils/event"
 	"github.com/equinor/radix-operator/api-server/api/utils/predicate"
 	"github.com/equinor/radix-operator/api-server/api/utils/tlsvalidation"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	operatorutils "github.com/equinor/radix-operator/pkg/apis/utils"
@@ -33,16 +34,16 @@ const (
 func BuildComponents(
 	ra *radixv1.RadixApplication, rd *radixv1.RadixDeployment, deploymentList []appsv1.Deployment, podList []corev1.Pod,
 	hpaList []autoscalingv2.HorizontalPodAutoscaler, secretList []corev1.Secret, eventList []corev1.Event, certs []cmv1.Certificate,
-	certRequests []cmv1.CertificateRequest, tlsValidator tlsvalidation.Validator, scaledObjects []v1alpha1.ScaledObject,
+	certRequests []cmv1.CertificateRequest, scaledObjects []v1alpha1.ScaledObject, tlsValidator tlsvalidation.Validator, runtimeCfg config.RuntimeConfig,
 ) []*deploymentModels.Component {
 	lastEventWarnings := event.ConvertToEventWarnings(eventList)
 	var components []*deploymentModels.Component
 	for _, component := range rd.Spec.Components {
-		components = append(components, buildComponent(&component, ra, rd, deploymentList, podList, hpaList, secretList, certs, certRequests, lastEventWarnings, tlsValidator, scaledObjects))
+		components = append(components, buildComponent(&component, ra, rd, deploymentList, podList, hpaList, secretList, certs, certRequests, lastEventWarnings, scaledObjects, tlsValidator, runtimeCfg))
 	}
 
 	for _, job := range rd.Spec.Jobs {
-		components = append(components, buildComponent(&job, ra, rd, deploymentList, podList, hpaList, secretList, certs, certRequests, lastEventWarnings, tlsValidator, scaledObjects))
+		components = append(components, buildComponent(&job, ra, rd, deploymentList, podList, hpaList, secretList, certs, certRequests, lastEventWarnings, scaledObjects, tlsValidator, runtimeCfg))
 	}
 
 	return components
@@ -52,9 +53,9 @@ func buildComponent(
 	radixComponent radixv1.RadixCommonDeployComponent, ra *radixv1.RadixApplication, rd *radixv1.RadixDeployment,
 	deploymentList []appsv1.Deployment, podList []corev1.Pod, hpaList []autoscalingv2.HorizontalPodAutoscaler,
 	secretList []corev1.Secret, certs []cmv1.Certificate, certRequests []cmv1.CertificateRequest,
-	lastEventWarnings map[string]string, tlsValidator tlsvalidation.Validator, scaledObjects []v1alpha1.ScaledObject,
+	lastEventWarnings map[string]string, scaledObjects []v1alpha1.ScaledObject, tlsValidator tlsvalidation.Validator, runtimeCfg config.RuntimeConfig,
 ) *deploymentModels.Component {
-	builder := deploymentModels.NewComponentBuilder(rd).
+	builder := deploymentModels.NewComponentBuilder(rd, runtimeCfg).
 		WithComponent(radixComponent).
 		WithStatus(deploymentModels.ConsistentComponent).
 		WithHorizontalScalingSummary(buildHpaSummary(ra.Name, radixComponent, hpaList, scaledObjects)).

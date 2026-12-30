@@ -172,10 +172,10 @@ func setupLogger(logLevelStr string, prettyPrint bool) {
 	zerolog.DefaultContextLogger = &logger
 }
 
-func getControllers(config config.Config, kubeUtil utils.KubeUtil) ([]controller.Controller, error) {
+func getControllers(cfg config.Config, kubeUtil utils.KubeUtil) ([]controller.Controller, error) {
 	buildStatus := buildModels.NewPipelineBadge()
-	applicationFactory := applications.NewApplicationHandlerFactory(config)
-	prometheusClient, err := prometheus.NewPrometheusClient(config.ApiServer.PrometheusUrl.String())
+	applicationFactory := applications.NewApplicationHandlerFactory(cfg)
+	prometheusClient, err := prometheus.NewPrometheusClient(cfg.ApiServer.PrometheusUrl.String())
 	if err != nil {
 		return nil, err
 	}
@@ -189,16 +189,16 @@ func getControllers(config config.Config, kubeUtil utils.KubeUtil) ([]controller
 
 	return []controller.Controller{
 		applications.NewApplicationController(nil, applicationFactory, metricsHandler),
-		deployments.NewDeploymentController(),
-		jobs.NewJobController(),
-		environments.NewEnvironmentController(environments.NewEnvironmentHandlerFactory()),
-		environmentvariables.NewEnvVarsController(config),
+		deployments.NewDeploymentController(cfg),
+		jobs.NewJobController(cfg),
+		environments.NewEnvironmentController(environments.NewEnvironmentHandlerFactory(), cfg),
+		environmentvariables.NewEnvVarsController(cfg),
 		privateimagehubs.NewPrivateImageHubController(),
 		buildsecrets.NewBuildSecretsController(),
 		buildstatus.NewBuildStatusController(buildStatus),
 		alerting.NewAlertingController(),
-		secrets.NewSecretController(tlsvalidation.DefaultValidator()),
-		configuration.NewConfigurationController(configuration.Init(config)),
+		secrets.NewSecretController(tlsvalidation.DefaultValidator(), cfg),
+		configuration.NewConfigurationController(configuration.NewConfigurationHandler(cfg)),
 		githubwebhook.NewGithubWebhookController(eventRecorder),
 	}, nil
 }

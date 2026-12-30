@@ -5,16 +5,17 @@ import (
 	deploymentModels "github.com/equinor/radix-operator/api-server/api/deployments/models"
 	environmentModels "github.com/equinor/radix-operator/api-server/api/environments/models"
 	"github.com/equinor/radix-operator/api-server/api/utils/predicate"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 )
 
 // BuildEnvironmentSummaryList builds a list of EnvironmentSummary models.
-func BuildEnvironmentSummaryList(rr *radixv1.RadixRegistration, ra *radixv1.RadixApplication, reList []radixv1.RadixEnvironment, rdList []radixv1.RadixDeployment, rjList []radixv1.RadixJob) []*environmentModels.EnvironmentSummary {
+func BuildEnvironmentSummaryList(rr *radixv1.RadixRegistration, ra *radixv1.RadixApplication, reList []radixv1.RadixEnvironment, rdList []radixv1.RadixDeployment, rjList []radixv1.RadixJob, runtimeCfg config.RuntimeConfig) []*environmentModels.EnvironmentSummary {
 	var envList []*environmentModels.EnvironmentSummary
 
 	getActiveDeploymentSummary := func(appName, envName string, rds []radixv1.RadixDeployment) *deploymentModels.DeploymentSummary {
 		if activeRd, ok := GetActiveDeploymentForAppEnv(appName, envName, rds); ok {
-			return BuildDeploymentSummary(&activeRd, rr, rjList)
+			return BuildDeploymentSummary(&activeRd, rr, rjList, runtimeCfg)
 		}
 		return nil
 	}

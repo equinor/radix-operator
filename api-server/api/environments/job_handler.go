@@ -35,7 +35,7 @@ func (eh EnvironmentHandler) GetBatches(ctx context.Context, appName, envName, j
 		return nil, err
 	}
 	radixBatchStatuses := jobSchedulerBatch.GetRadixBatchStatuses(radixBatches, activeRadixDeployJobComponent)
-	batchSummaryList := models.GetScheduledBatchSummaryList(radixBatches, radixBatchStatuses, radixDeploymentsMap, jobComponentName)
+	batchSummaryList := models.GetScheduledBatchSummaryList(radixBatches, radixBatchStatuses, radixDeploymentsMap, jobComponentName, eh.cfg.Runtime)
 	sort.SliceStable(batchSummaryList, func(i, j int) bool {
 		return predicate.IsJobBefore(&batchSummaryList[j], &batchSummaryList[i])
 	})
@@ -53,7 +53,7 @@ func (eh EnvironmentHandler) GetJobs(ctx context.Context, appName, envName, jobC
 		return nil, err
 	}
 	radixBatchStatuses := jobSchedulerBatch.GetRadixBatchStatuses(radixBatches, activeRadixDeployJobComponent)
-	jobSummaryList := models.GetScheduledSingleJobSummaryList(radixBatches, radixBatchStatuses, radixDeploymentsMap, jobComponentName)
+	jobSummaryList := models.GetScheduledSingleJobSummaryList(radixBatches, radixBatchStatuses, radixDeploymentsMap, jobComponentName, eh.cfg.Runtime)
 	sort.SliceStable(jobSummaryList, func(i, j int) bool {
 		return predicate.IsJobBefore(&jobSummaryList[j], &jobSummaryList[i])
 	})
@@ -71,7 +71,7 @@ func (eh EnvironmentHandler) GetBatch(ctx context.Context, appName, envName, job
 		return nil, err
 	}
 	batchStatus := jobSchedulerBatch.GetRadixBatchStatus(radixBatch, activeDeployJobComponent)
-	batchSummary := models.GetScheduledBatchSummary(radixBatch, batchStatus, batchDeployJobComponent)
+	batchSummary := models.GetScheduledBatchSummary(radixBatch, batchStatus, batchDeployJobComponent, eh.cfg.Runtime)
 	return &batchSummary, nil
 }
 
@@ -94,7 +94,7 @@ func (eh EnvironmentHandler) GetJob(ctx context.Context, appName, envName, jobCo
 		return nil, err
 	}
 	batchStatus := jobSchedulerBatch.GetRadixBatchStatus(radixBatch, activeDeployJobComponent)
-	return new(models.GetScheduledJobSummary(radixBatch, radixBatchJob, batchStatus, batchDeployJobComponent)), nil
+	return new(models.GetScheduledJobSummary(radixBatch, radixBatchJob, batchStatus, batchDeployJobComponent, eh.cfg.Runtime)), nil
 }
 
 // RestartBatch Restart a scheduled or stopped batch
@@ -129,7 +129,7 @@ func (eh EnvironmentHandler) CopyBatch(ctx context.Context, appName, envName, jo
 	if err != nil {
 		return nil, err
 	}
-	summary := models.GetScheduledBatchSummary(radixBatch, radixBatchStatus, batchDeployJobComponent)
+	summary := models.GetScheduledBatchSummary(radixBatch, radixBatchStatus, batchDeployJobComponent, eh.cfg.Runtime)
 	return &summary, nil
 }
 
@@ -151,7 +151,7 @@ func (eh EnvironmentHandler) CopyJob(ctx context.Context, appName, envName, jobC
 	if !ok {
 		return nil, jobNotFoundError(jobName)
 	}
-	return new(models.GetScheduledJobSummary(radixBatch, &radixBatchJob, radixBatchStatus, batchDeployJobComponent)), nil
+	return new(models.GetScheduledJobSummary(radixBatch, &radixBatchJob, radixBatchStatus, batchDeployJobComponent, eh.cfg.Runtime)), nil
 }
 
 // StopBatch Stop batch by name

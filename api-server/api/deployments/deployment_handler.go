@@ -12,6 +12,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/kubequery"
 	"github.com/equinor/radix-operator/api-server/api/pods"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	operatorUtils "github.com/equinor/radix-operator/pkg/apis/utils"
@@ -35,12 +36,14 @@ type DeployHandler interface {
 // DeployHandler Instance variables
 type deployHandler struct {
 	accounts accounts.Accounts
+	cfg      config.Config
 }
 
-// Init Constructor
-func Init(accounts accounts.Accounts) DeployHandler {
+// NewDeployHandler Constructor
+func NewDeployHandler(accounts accounts.Accounts, cfg config.Config) DeployHandler {
 	return &deployHandler{
 		accounts: accounts,
+		cfg:      cfg,
 	}
 }
 
@@ -54,7 +57,7 @@ func (deploy *deployHandler) GetLogs(ctx context.Context, appName, podName strin
 		return nil, deploymentModels.NonExistingApplication(err, appName)
 	}
 	for _, env := range ra.Spec.Environments {
-		podHandler := pods.Init(deploy.accounts.UserAccount.Client)
+		podHandler := pods.NewPodHandler(deploy.accounts.UserAccount.Client)
 		log, err := podHandler.HandleGetEnvironmentPodLog(ctx, appName, env.Name, podName, "", sinceTime, logLines, previousLog, follow)
 		if errors.IsNotFound(err) {
 			continue
@@ -173,7 +176,7 @@ func (deploy *deployHandler) GetDeploymentWithName(ctx context.Context, appName,
 		return nil, err
 	}
 
-	dep, _ := deploymentModels.NewDeploymentBuilder().
+	dep, _ := deploymentModels.NewDeploymentBuilder(deploy.cfg.Runtime).
 		WithRadixDeployment(rd).
 		WithComponents(components).
 		WithPipelineJob(radixJob).
@@ -268,7 +271,7 @@ func (deploy *deployHandler) getDeployments(ctx context.Context, appName string,
 		}
 
 		deploySummary, err := deploymentModels.
-			NewDeploymentBuilder().
+			NewDeploymentBuilder(deploy.cfg.Runtime).
 			WithRadixDeployment(&rd).
 			WithPipelineJob(radixJobMap[rd.Labels[kube.RadixJobNameLabel]]).
 			WithRadixRegistration(rr).
