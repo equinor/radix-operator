@@ -9,7 +9,6 @@ import (
 
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
-	"github.com/equinor/radix-operator/pkg/apis/internal"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
@@ -79,7 +78,7 @@ func (s *volumeMountTestSuite) Test_ValidBlobCsiAzureVolumeMounts() {
 				volumeMountName := volumeMounts[idx].Name
 				s.Less(len(volumeMountName), 64)
 				if len(volumeMountName) > 60 {
-					s.True(internal.EqualTillPostfix(testCase.expectedVolumeName, volumeMountName, nameRandPartLength), "Mismatching volume name prefixes %s and %s", volumeMountName, testCase.expectedVolumeName)
+					s.True(equalTillPostfix(testCase.expectedVolumeName, volumeMountName, nameRandPartLength), "Mismatching volume name prefixes %s and %s", volumeMountName, testCase.expectedVolumeName)
 				} else {
 					s.Equal(testCase.expectedVolumeName, volumeMountName, "Mismatching volume names")
 				}
@@ -150,13 +149,13 @@ func (s *volumeMountTestSuite) Test_GetNewVolumes() {
 			s.Len(volumes, 1, "Unexpected volume count")
 			volume := volumes[0]
 			if len(volume.Name) > 60 {
-				s.True(internal.EqualTillPostfix(scenario.expectedVolumeName, volume.Name, nameRandPartLength), "Mismatching volume name prefixes %s and %s", scenario.expectedVolumeName, volume.Name)
+				s.True(equalTillPostfix(scenario.expectedVolumeName, volume.Name, nameRandPartLength), "Mismatching volume name prefixes %s and %s", scenario.expectedVolumeName, volume.Name)
 			} else {
 				s.Equal(scenario.expectedVolumeName, volume.Name, "Mismatching volume names")
 			}
 			s.Less(len(volume.Name), 64, "Volume name is too long")
 			s.NotNil(volume.PersistentVolumeClaim, "PVC is nil")
-			s.True(internal.EqualTillPostfix(scenario.expectedPvcName, volume.PersistentVolumeClaim.ClaimName, ulid.EncodedSize), "Mismatching PVC name prefixes %s and %s", scenario.expectedPvcName, volume.PersistentVolumeClaim.ClaimName)
+			s.True(equalTillPostfix(scenario.expectedPvcName, volume.PersistentVolumeClaim.ClaimName, ulid.EncodedSize), "Mismatching PVC name prefixes %s and %s", scenario.expectedPvcName, volume.PersistentVolumeClaim.ClaimName)
 		}
 	})
 	s.Run("Missing volume configuration", func() {
@@ -221,7 +220,7 @@ func (s *volumeMountTestSuite) Test_GetVolumesForComponent() {
 			s.Len(volumes, 1, "Unexpected volume count")
 			s.Equal(scenario.expectedVolumeName, volumes[0].Name, "Mismatching volume names")
 			s.NotNil(volumes[0].PersistentVolumeClaim, "PVC is nil")
-			s.True(internal.EqualTillPostfix(scenario.expectedPvcName, volumes[0].PersistentVolumeClaim.ClaimName, ulid.EncodedSize), "Mismatching PVC name prefixes %s and %s", scenario.expectedPvcName, volumes[0].PersistentVolumeClaim.ClaimName)
+			s.True(equalTillPostfix(scenario.expectedPvcName, volumes[0].PersistentVolumeClaim.ClaimName, ulid.EncodedSize), "Mismatching PVC name prefixes %s and %s", scenario.expectedPvcName, volumes[0].PersistentVolumeClaim.ClaimName)
 		}
 
 	})
@@ -278,7 +277,7 @@ func (s *volumeMountTestSuite) Test_GetRadixDeployComponentVolumeMounts() {
 			s.Len(volumeMounts, 1)
 			volumeMountName := volumeMounts[0].Name
 			if len(volumeMountName) > 60 {
-				s.True(internal.EqualTillPostfix(scenario.expectedVolumeName, volumeMountName, nameRandPartLength), "Mismatching volume name prefixes %s and %s", scenario.expectedVolumeName, volumeMountName)
+				s.True(equalTillPostfix(scenario.expectedVolumeName, volumeMountName, nameRandPartLength), "Mismatching volume name prefixes %s and %s", scenario.expectedVolumeName, volumeMountName)
 			} else {
 				s.Equal(scenario.expectedVolumeName, volumeMountName)
 			}
@@ -2922,4 +2921,11 @@ func (s *volumeMountTestSuite) ensureVolumes(component radixv1.RadixCommonDeploy
 	}
 	volumes, _, err := EnsureComponentVolumes(context.Background(), s.dynamicClient, appName, rd, component)
 	return volumes, err
+}
+
+func equalTillPostfix(value1, value2 string, postfixLength int) bool {
+	if len(value1) < postfixLength || len(value2) < postfixLength {
+		return false
+	}
+	return value1[:len(value1)-postfixLength] == value2[:len(value2)-postfixLength]
 }

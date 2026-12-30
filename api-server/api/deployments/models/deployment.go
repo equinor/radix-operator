@@ -103,13 +103,3 @@ type Deployment struct {
 	// example: branch
 	GitRefType string `json:"gitRefType,omitempty"`
 }
-
-func (d *Deployment) GetComponentByName(name string) *Component {
-	for _, c := range d.Components {
-		if c != nil && c.Name == name {
-			return c
-		}
-	}
-
-	return nil
-}

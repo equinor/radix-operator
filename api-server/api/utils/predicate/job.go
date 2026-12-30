@@ -7,7 +7,6 @@ import (
 type Job interface {
 	GetCreated() *time.Time
 	GetStarted() *time.Time
-	GetEnded() *time.Time
 }
 
 // IsJobBefore checks if job j1 is before job j2

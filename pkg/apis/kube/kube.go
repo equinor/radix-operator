@@ -55,8 +55,6 @@ const (
 	RadixJobTypeBuild                   = "build"
 	RadixJobTypeJobSchedule             = "job-scheduler"
 	RadixJobTypeBatchSchedule           = "batch-scheduler"
-	RadixDefaultAliasLabel              = "radix-default-alias"
-	RadixActiveClusterAliasLabel        = "radix-app-active-cluster-alias"
 	RadixAppAliasLabel                  = "radix-app-alias"
 	RadixExternalAliasLabel             = "radix-app-external-alias"
 	RadixExternalAliasFQDNLabel         = "radix-app-external-alias-fqdn"
@@ -110,8 +108,6 @@ const (
 	EnvVarsConfigMap RadixConfigMapType = "env-vars"
 	// EnvVarsMetadataConfigMap ConfigMap contains environment variables metadata
 	EnvVarsMetadataConfigMap RadixConfigMapType = "env-vars-metadata"
-	// RadixPipelineResultConfigMap Label of a ConfigMap, which keeps a Radix pipeline result
-	RadixPipelineResultConfigMap RadixConfigMapType = "radix-pipeline-result"
 )
 
 // Kube  Struct for accessing lower level kubernetes functions

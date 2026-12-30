@@ -20,7 +20,6 @@ import (
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
-	internalTest "github.com/equinor/radix-operator/pipeline-runner/steps/internal/test"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline"
 	prepareInternal "github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline/internal"
@@ -655,6 +654,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 		appName    = "anyapp"
 		envName    = "anyenv"
 		branchName = "anybranch"
+		env1       = "dev1"
 	)
 
 	type fields struct {
@@ -1144,7 +1144,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 			fields: fields{
 				radixApplicationBuilder: utils.NewRadixApplicationBuilder().
 					WithAppName(appName).
-					WithEnvironment(internalTest.Env1, branchName).
+					WithEnvironment(env1, branchName).
 					WithComponent(utils.NewApplicationComponentBuilder().WithName("frontend")).
 					WithJobComponent(utils.NewApplicationJobComponentBuilder().WithName("compute").WithSchedulerPort(new(int32(8888)))),
 			},
@@ -1191,7 +1191,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 			fields: fields{
 				radixApplicationBuilder: utils.NewRadixApplicationBuilder().
 					WithAppName(appName).
-					WithEnvironment(internalTest.Env1, branchName),
+					WithEnvironment(env1, branchName),
 			},
 			args: args{
 				envName: envName,
@@ -1246,7 +1246,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 					GitRef:          branchName,
 					GitRefType:      string(radixv1.GitRefBranch),
 					PipelineType:    string(radixPipelineType),
-					ToEnvironment:   internalTest.Env1,
+					ToEnvironment:   env1,
 					RadixConfigFile: sampleAppRadixConfigFileName,
 					GitWorkspace:    sampleAppWorkspace,
 				},
@@ -1262,7 +1262,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 			mockContextBuilder := prepareInternal.NewMockContextBuilder(s.ctrl)
 			mockContextBuilder.EXPECT().GetBuildContext(gomock.Any(), pipelineInfo, mockGitRepo).Return(buildContext, nil).AnyTimes()
 			mockSubPipelineReader := prepareInternal.NewMockSubPipelineReader(s.ctrl)
-			mockSubPipelineReader.EXPECT().ReadPipelineAndTasks(pipelineInfo, internalTest.Env1).Return(true, "tekton/pipeline.yaml", ts.args.pipeline, ts.args.tasks, nil).AnyTimes()
+			mockSubPipelineReader.EXPECT().ReadPipelineAndTasks(pipelineInfo, env1).Return(true, "tekton/pipeline.yaml", ts.args.pipeline, ts.args.tasks, nil).AnyTimes()
 			mockOwnerReferenceFactory := ownerreferences.NewMockOwnerReferenceFactory(s.ctrl)
 			mockOwnerReferenceFactory.EXPECT().Create().Return(&metav1.OwnerReference{Kind: "RadixApplication", Name: appName}).AnyTimes()
 			step := preparepipeline.NewPreparePipelinesStep(
@@ -1284,8 +1284,8 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 func (s *stepTestSuite) Test_PipelineContext_SetsEnvironmentSubPipelineParams_BuildDeploy() {
 	const (
 		appName    = "anyapp"
-		envName1   = internalTest.Env1
-		envName2   = internalTest.Env2
+		envName1   = "env1"
+		envName2   = "env2"
 		branchName = "anybranch"
 		gitCommit  = "anycommitid"
 	)
@@ -1760,6 +1760,8 @@ func (s *stepTestSuite) Test_Prepare_WebhookEnabled() {
 	const (
 		appName    = "anyapp"
 		branchName = "anybranch"
+		env1       = "dev1"
+		env2       = "dev2"
 	)
 
 	scenarios := map[string]struct {
@@ -1769,29 +1771,29 @@ func (s *stepTestSuite) Test_Prepare_WebhookEnabled() {
 	}{
 		"one env, WebhookEnabled nil, not triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: nil,
 				},
 			}},
 			triggeredFromWebhook: false,
-			expectedTargetEnvs:   []string{internalTest.Env1},
+			expectedTargetEnvs:   []string{env1},
 		},
 		"one env, WebhookEnabled true, not triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: new(true),
 				},
 			}},
 			triggeredFromWebhook: false,
-			expectedTargetEnvs:   []string{internalTest.Env1},
+			expectedTargetEnvs:   []string{env1},
 		},
 		"one env, WebhookEnabled false, not triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: new(false),
@@ -1799,11 +1801,11 @@ func (s *stepTestSuite) Test_Prepare_WebhookEnabled() {
 			},
 			},
 			triggeredFromWebhook: false,
-			expectedTargetEnvs:   []string{internalTest.Env1},
+			expectedTargetEnvs:   []string{env1},
 		},
 		"one env, WebhookEnabled false, triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: new(false),
@@ -1815,50 +1817,50 @@ func (s *stepTestSuite) Test_Prepare_WebhookEnabled() {
 		},
 		"multiple envs, WebhookEnabled nil, not triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: nil,
 				},
 			},
 				{
-					Name: internalTest.Env2,
+					Name: env2,
 					Build: radixv1.EnvBuild{
 						From:           branchName,
 						WebhookEnabled: nil,
 					},
 				}},
 			triggeredFromWebhook: false,
-			expectedTargetEnvs:   []string{internalTest.Env1, internalTest.Env2},
+			expectedTargetEnvs:   []string{env1, env2},
 		},
 		"multiple envs, WebhookEnabled true, not triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: new(true),
 				},
 			},
 				{
-					Name: internalTest.Env2,
+					Name: env2,
 					Build: radixv1.EnvBuild{
 						From:           branchName,
 						WebhookEnabled: nil,
 					},
 				}},
 			triggeredFromWebhook: false,
-			expectedTargetEnvs:   []string{internalTest.Env1, internalTest.Env2},
+			expectedTargetEnvs:   []string{env1, env2},
 		},
 		"multiple envs, WebhookEnabled false, not triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: new(false),
 				},
 			},
 				{
-					Name: internalTest.Env2,
+					Name: env2,
 					Build: radixv1.EnvBuild{
 						From:           branchName,
 						WebhookEnabled: nil,
@@ -1866,18 +1868,18 @@ func (s *stepTestSuite) Test_Prepare_WebhookEnabled() {
 				},
 			},
 			triggeredFromWebhook: false,
-			expectedTargetEnvs:   []string{internalTest.Env1, internalTest.Env2},
+			expectedTargetEnvs:   []string{env1, env2},
 		},
 		"multiple envs, WebhookEnabled false, triggered from webhook": {
 			raEnvs: []radixv1.Environment{{
-				Name: internalTest.Env1,
+				Name: env1,
 				Build: radixv1.EnvBuild{
 					From:           branchName,
 					WebhookEnabled: new(false),
 				},
 			},
 				{
-					Name: internalTest.Env2,
+					Name: env2,
 					Build: radixv1.EnvBuild{
 						From:           branchName,
 						WebhookEnabled: nil,
@@ -1885,7 +1887,7 @@ func (s *stepTestSuite) Test_Prepare_WebhookEnabled() {
 				},
 			},
 			triggeredFromWebhook: true,
-			expectedTargetEnvs:   []string{internalTest.Env2},
+			expectedTargetEnvs:   []string{env2},
 		},
 	}
 	for testName, ts := range scenarios {

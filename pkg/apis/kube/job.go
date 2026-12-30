@@ -1,13 +1,9 @@
 package kube
 
 import (
-	"context"
-
 	"github.com/equinor/radix-common/utils/slice"
 	batchv1 "k8s.io/api/batch/v1"
 	corev1 "k8s.io/api/core/v1"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
-	"k8s.io/apimachinery/pkg/labels"
 )
 
 // IsJobSucceeded returns true if the job has a Complete or SuccessCriteriaMet condition with status True.
@@ -33,24 +29,5 @@ func JobHasOneOfConditionTypes(conditionTypes ...batchv1.JobConditionType) func(
 		return slice.Any(conditionTypes, func(c batchv1.JobConditionType) bool {
 			return condition.Type == c && condition.Status == corev1.ConditionTrue
 		})
-	}
-}
-
-// ListJobs Lists jobs from cache or from cluster
-func (kubeutil *Kube) ListJobs(ctx context.Context, namespace string) ([]*batchv1.Job, error) {
-	if kubeutil.JobLister != nil {
-		jobs, err := kubeutil.JobLister.Jobs(namespace).List(labels.NewSelector())
-		if err != nil {
-			return nil, err
-		}
-		return jobs, nil
-	} else {
-		list, err := kubeutil.kubeClient.BatchV1().Jobs(namespace).List(ctx, metav1.ListOptions{})
-		if err != nil {
-			return nil, err
-		}
-
-		jobs := slice.PointersOf(list.Items)
-		return jobs, nil
 	}
 }

@@ -1784,8 +1784,6 @@ type RadixCommonComponent interface {
 	GetName() string
 	// GetDockerfileName Gets component docker file name
 	GetDockerfileName() string
-	// GetReplicas Gets component replicas
-	GetReplicas() *int
 	// GetSourceFolder Gets component source folder
 	GetSourceFolder() string
 	// GetImage Gets component image
@@ -1837,10 +1835,6 @@ type RadixCommonComponent interface {
 	// GetArgs Arguments to the entrypoint.
 	GetArgs() []string
 	GetRunAsUser() *int64
-	// GetCommandForEnvironment Entrypoint array for the environment. Not executed within a shell.
-	GetCommandForEnvironment(environment string) []string
-	// GetArgsForEnvironment Arguments to the entrypoint for the environment.
-	GetArgsForEnvironment(environment string) []string
 	// GetCommandForEnvironmentConfig Entrypoint array for the environment config
 	GetCommandForEnvironmentConfig(envConfig RadixCommonEnvironmentConfig) []string
 	// GetArgsForEnvironmentConfig Arguments to the entrypoint for the environment config
@@ -1853,10 +1847,6 @@ func (component *RadixComponent) GetName() string {
 
 func (component *RadixComponent) GetDockerfileName() string {
 	return component.DockerfileName
-}
-
-func (component *RadixComponent) GetReplicas() *int {
-	return component.Replicas
 }
 
 func (component *RadixComponent) GetSourceFolder() string {
@@ -1976,14 +1966,6 @@ func (component *RadixComponent) GetRunAsUser() *int64 {
 	return component.RunAsUser
 }
 
-func (component *RadixComponent) GetCommandForEnvironment(environment string) []string {
-	return getCommandForEnvironment(component, environment)
-}
-
-func (component *RadixComponent) GetArgsForEnvironment(environment string) []string {
-	return getArgsForEnvironment(component, environment)
-}
-
 func (component *RadixComponent) GetCommandForEnvironmentConfig(envConfig RadixCommonEnvironmentConfig) []string {
 	return getCommandForEnvironmentConfig(component, envConfig)
 }
@@ -2009,10 +1991,6 @@ func (component *RadixJobComponent) GetName() string {
 
 func (component *RadixJobComponent) GetDockerfileName() string {
 	return component.DockerfileName
-}
-
-func (component *RadixJobComponent) GetReplicas() *int {
-	return nil
 }
 
 func (component *RadixJobComponent) GetSourceFolder() string {
@@ -2135,14 +2113,6 @@ func (component *RadixJobComponent) GetArgs() []string {
 
 func (component *RadixJobComponent) GetRunAsUser() *int64 {
 	return component.RunAsUser
-}
-
-func (component *RadixJobComponent) GetCommandForEnvironment(environment string) []string {
-	return getCommandForEnvironment(component, environment)
-}
-
-func (component *RadixJobComponent) GetArgsForEnvironment(environment string) []string {
-	return getArgsForEnvironment(component, environment)
 }
 
 func (component *RadixJobComponent) GetCommandForEnvironmentConfig(envConfig RadixCommonEnvironmentConfig) []string {
@@ -2302,36 +2272,6 @@ func (oauth2 *OAuth2) GetRedisStoreConnectionURL() string {
 		return ""
 	}
 	return oauth2.RedisStore.ConnectionURL
-}
-
-func getCommandForEnvironment(commonComponent RadixCommonComponent, environment string) []string {
-	environmentConfigsMap := getEnvironmentConfigMap(commonComponent)
-	if len(environmentConfigsMap) == 0 {
-		return commonComponent.GetCommand()
-	}
-	envConfig, ok := environmentConfigsMap[environment]
-	if !ok || pointers.IsNil(envConfig) || (envConfig.getEnabled() != nil && !*envConfig.getEnabled()) {
-		return commonComponent.GetCommand()
-	}
-	if command := envConfig.GetCommand(); command != nil {
-		return *envConfig.GetCommand()
-	}
-	return commonComponent.GetCommand()
-}
-
-func getArgsForEnvironment(commonComponent RadixCommonComponent, environment string) []string {
-	environmentConfigsMap := getEnvironmentConfigMap(commonComponent)
-	if len(environmentConfigsMap) == 0 {
-		return commonComponent.GetArgs()
-	}
-	envConfig, ok := environmentConfigsMap[environment]
-	if !ok || pointers.IsNil(envConfig) || (envConfig.getEnabled() != nil && !*envConfig.getEnabled()) {
-		return commonComponent.GetArgs()
-	}
-	if args := envConfig.GetArgs(); args != nil {
-		return *envConfig.GetArgs()
-	}
-	return commonComponent.GetArgs()
 }
 
 func getCommandForEnvironmentConfig(commonComponent RadixCommonComponent, envConfig RadixCommonEnvironmentConfig) []string {

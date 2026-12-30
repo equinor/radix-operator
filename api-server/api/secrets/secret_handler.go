@@ -30,9 +30,7 @@ import (
 )
 
 const (
-	secretDefaultData          = "xx"
-	secretStoreCsiManagedLabel = "secrets-store.csi.k8s.io/managed"
-	k8sJobNameLabel            = "job-name" // A label that k8s automatically adds to a Pod created by a Job
+	k8sJobNameLabel = "job-name" // A label that k8s automatically adds to a Pod created by a Job
 )
 
 type podNameToSecretVersionMap map[string]string

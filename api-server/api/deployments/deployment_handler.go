@@ -77,20 +77,6 @@ func (deploy *deployHandler) GetDeploymentsForApplication(ctx context.Context, a
 	return deploy.getDeployments(ctx, appName, environments, "", false)
 }
 
-// GetLatestDeploymentForApplicationEnvironment Gets latest, active, deployment in environment
-func (deploy *deployHandler) GetLatestDeploymentForApplicationEnvironment(ctx context.Context, appName, environment string) (*deploymentModels.DeploymentSummary, error) {
-	if strings.TrimSpace(environment) == "" {
-		return nil, deploymentModels.IllegalEmptyEnvironment()
-	}
-
-	deploymentSummaries, err := deploy.getDeployments(ctx, appName, []string{environment}, "", true)
-	if err == nil && len(deploymentSummaries) == 1 {
-		return deploymentSummaries[0], nil
-	}
-
-	return nil, deploymentModels.NoActiveDeploymentFoundInEnvironment(appName, environment)
-}
-
 // GetDeploymentsForApplicationEnvironment Lists deployments inside environment
 func (deploy *deployHandler) GetDeploymentsForApplicationEnvironment(ctx context.Context, appName, environment string, latest bool) ([]*deploymentModels.DeploymentSummary, error) {
 	var environments []string

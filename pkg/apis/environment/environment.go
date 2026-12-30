@@ -209,7 +209,3 @@ func (env *Environment) AsOwnerReference() []metav1.OwnerReference {
 		},
 	}
 }
-
-func (env *Environment) GetConfig() *v1.RadixEnvironment {
-	return env.environment
-}

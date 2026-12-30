@@ -9,7 +9,6 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/internal/watcher"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
-	internalTest "github.com/equinor/radix-operator/pipeline-runner/steps/internal/test"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/wait"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/runpipeline"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -29,6 +28,15 @@ import (
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	kubefake "k8s.io/client-go/kubernetes/fake"
 	"sigs.k8s.io/controller-runtime/pkg/client"
+)
+
+const (
+	appName              = "test-app"
+	env1                 = "dev1"
+	env2                 = "dev2"
+	branchMain           = "main"
+	radixImageTag        = "tag-123"
+	radixPipelineJobName = "pipeline-job-123"
 )
 
 func Test_RunTestSuite(t *testing.T) {
@@ -63,19 +71,19 @@ func (s *stepTestSuite) Test_RunPipeline_TaskRunTemplate() {
 	mockCtrl := gomock.NewController(s.T())
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain)
 	rr := rrBuilder.BuildRR()
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName:       internalTest.AppName,
-			ImageTag:      internalTest.RadixImageTag,
-			JobName:       internalTest.RadixPipelineJobName,
-			GitRef:        internalTest.BranchMain,
+			AppName:       appName,
+			ImageTag:      radixImageTag,
+			JobName:       radixPipelineJobName,
+			GitRef:        branchMain,
 			GitRefType:    string(radixv1.GitRefBranch),
 			PipelineType:  string(radixv1.BuildDeploy),
-			ToEnvironment: internalTest.Env1,
+			ToEnvironment: env1,
 		},
 		RadixApplication:             raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{{Environment: "any", PipelineFile: "any"}},
@@ -87,8 +95,8 @@ func (s *stepTestSuite) Test_RunPipeline_TaskRunTemplate() {
 	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   internalTest.RadixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+		Name:   radixPipelineJobName,
+		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 		Spec:   pipelinev1.PipelineSpec{},
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)
@@ -101,7 +109,7 @@ func (s *stepTestSuite) Test_RunPipeline_TaskRunTemplate() {
 	s.Assert().NotEmpty(l.Items)
 
 	expected := pipelinev1.PipelineTaskRunTemplate{
-		ServiceAccountName: utils.GetSubPipelineServiceAccountName(internalTest.Env1),
+		ServiceAccountName: utils.GetSubPipelineServiceAccountName(env1),
 		PodTemplate: &pod.Template{
 			SecurityContext: &corev1.PodSecurityContext{
 				RunAsNonRoot: new(true),
@@ -122,24 +130,24 @@ func (s *stepTestSuite) Test_RunPipeline_RadixParam() {
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
 
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain).
-		WithEnvironment(internalTest.Env2, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain).
+		WithEnvironment(env2, branchMain)
 	rr := rrBuilder.BuildRR()
 
 	env1SubPipelineParam := model.SubPipelineParams{
 		PipelineType: string(radixv1.BuildDeploy),
-		Environment:  internalTest.Env1,
+		Environment:  env1,
 		GitSSHUrl:    "git@github.com:equinor/radix-operator.git",
-		GitRef:       internalTest.BranchMain,
+		GitRef:       branchMain,
 		GitRefType:   string(radixv1.GitRefBranch),
 		GitCommit:    "commit-for-dev1",
 		GitTags:      "",
 	}
 	env2SubPipelineParam := model.SubPipelineParams{
 		PipelineType: string(radixv1.BuildDeploy),
-		Environment:  internalTest.Env2,
+		Environment:  env2,
 		GitSSHUrl:    "git@github.com:equinor/radix-operator.git",
 		GitRef:       "release/v1",
 		GitRefType:   string(radixv1.GitRefBranch),
@@ -149,16 +157,16 @@ func (s *stepTestSuite) Test_RunPipeline_RadixParam() {
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName: internalTest.AppName,
+			AppName: appName,
 		},
 		RadixApplication: raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{
-			{Environment: internalTest.Env1, PipelineFile: "subpipeline-dev1.yaml"},
-			{Environment: internalTest.Env2, PipelineFile: "subpipeline-dev2.yaml"},
+			{Environment: env1, PipelineFile: "subpipeline-dev1.yaml"},
+			{Environment: env2, PipelineFile: "subpipeline-dev2.yaml"},
 		},
 		EnvironmentSubPipelineParams: map[string]model.SubPipelineParams{
-			internalTest.Env1: env1SubPipelineParam,
-			internalTest.Env2: env2SubPipelineParam,
+			env1: env1SubPipelineParam,
+			env2: env2SubPipelineParam,
 		},
 	}
 
@@ -172,9 +180,9 @@ func (s *stepTestSuite) Test_RunPipeline_RadixParam() {
 	paramSpec, err := subpipeline.ObjectParamSpec("radix", model.SubPipelineParams{})
 	s.Require().NoError(err)
 
-	for _, targetEnv := range []string{internalTest.Env1, internalTest.Env2} {
+	for _, targetEnv := range []string{env1, env2} {
 		_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-			Name:   internalTest.RadixPipelineJobName + "-" + targetEnv,
+			Name:   radixPipelineJobName + "-" + targetEnv,
 			Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, targetEnv, rr.Spec.AppID),
 			Spec: pipelinev1.PipelineSpec{
 				Params: []pipelinev1.ParamSpec{paramSpec},
@@ -193,11 +201,11 @@ func (s *stepTestSuite) Test_RunPipeline_RadixParam() {
 	expectedParams := map[string]pipelinev1.Param{}
 	expectedEnv1Param, err := subpipeline.ObjectParam("radix", env1SubPipelineParam)
 	s.Require().NoError(err)
-	expectedParams[internalTest.Env1] = expectedEnv1Param
+	expectedParams[env1] = expectedEnv1Param
 
 	expectedEnv2Param, err := subpipeline.ObjectParam("radix", env2SubPipelineParam)
 	s.Require().NoError(err)
-	expectedParams[internalTest.Env2] = expectedEnv2Param
+	expectedParams[env2] = expectedEnv2Param
 
 	for _, pipelineRun := range pipelineRuns.Items {
 		targetEnv := pipelineRun.Labels[kube.RadixEnvLabel]
@@ -300,14 +308,14 @@ func (s *stepTestSuite) Test_RunPipeline_ParamsFromBuildAndEnvironment() {
 			completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 			completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
 
-			rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-			raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
+			rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+			raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
 				WithBuildVariables(testCase.buildVariables)
 			if len(testCase.buildSubPipelineVars) > 0 {
 				raBuilder.WithSubPipeline(utils.NewSubPipelineBuilder().WithEnvVars(testCase.buildSubPipelineVars))
 			}
 
-			envBuilder := utils.NewApplicationEnvironmentBuilder().WithName(internalTest.Env1).WithBuildFrom(internalTest.BranchMain).WithEnvVars(testCase.environmentBuildVars)
+			envBuilder := utils.NewApplicationEnvironmentBuilder().WithName(env1).WithBuildFrom(branchMain).WithEnvVars(testCase.environmentBuildVars)
 			if len(testCase.environmentSubPipelineVars) > 0 {
 				envBuilder.WithSubPipeline(utils.NewSubPipelineBuilder().WithEnvVars(testCase.environmentSubPipelineVars))
 			}
@@ -316,11 +324,11 @@ func (s *stepTestSuite) Test_RunPipeline_ParamsFromBuildAndEnvironment() {
 			rr := rrBuilder.BuildRR()
 			pipelineInfo := &model.PipelineInfo{
 				PipelineArguments: model.PipelineArguments{
-					AppName: internalTest.AppName,
+					AppName: appName,
 				},
 				RadixApplication: raBuilder.BuildRA(),
 				EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{
-					{Environment: internalTest.Env1, PipelineFile: "subpipeline-dev1.yaml"},
+					{Environment: env1, PipelineFile: "subpipeline-dev1.yaml"},
 				},
 			}
 
@@ -332,8 +340,8 @@ func (s *stepTestSuite) Test_RunPipeline_ParamsFromBuildAndEnvironment() {
 			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 			_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-				Name:   internalTest.RadixPipelineJobName,
-				Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+				Name:   radixPipelineJobName,
+				Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 				Spec: pipelinev1.PipelineSpec{
 					Params: testCase.pipelineParamSpecs,
 				},
@@ -407,8 +415,8 @@ func (s *stepTestSuite) Test_RunPipeline_AzureIdentityClientID() {
 			completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 			completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
 
-			rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-			raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName)
+			rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+			raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName)
 
 			buildSubPipelineBuilder := utils.NewSubPipelineBuilder()
 			if testScenario.buildIdentityClientID != "" {
@@ -419,7 +427,7 @@ func (s *stepTestSuite) Test_RunPipeline_AzureIdentityClientID() {
 			}
 			raBuilder.WithSubPipeline(buildSubPipelineBuilder)
 
-			environmentBuilder := utils.NewApplicationEnvironmentBuilder().WithName(internalTest.Env1).WithBuildFrom(internalTest.BranchMain)
+			environmentBuilder := utils.NewApplicationEnvironmentBuilder().WithName(env1).WithBuildFrom(branchMain)
 			environmentSubPipelineBuilder := utils.NewSubPipelineBuilder()
 			if testScenario.environmentIdentityClientID != "" {
 				environmentSubPipelineBuilder.WithIdentity(&radixv1.Identity{Azure: &radixv1.AzureIdentity{ClientId: testScenario.environmentIdentityClientID}})
@@ -433,11 +441,11 @@ func (s *stepTestSuite) Test_RunPipeline_AzureIdentityClientID() {
 			rr := rrBuilder.BuildRR()
 			pipelineInfo := &model.PipelineInfo{
 				PipelineArguments: model.PipelineArguments{
-					AppName: internalTest.AppName,
+					AppName: appName,
 				},
 				RadixApplication: raBuilder.BuildRA(),
 				EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{
-					{Environment: internalTest.Env1, PipelineFile: "subpipeline-dev1.yaml"},
+					{Environment: env1, PipelineFile: "subpipeline-dev1.yaml"},
 				},
 			}
 
@@ -449,8 +457,8 @@ func (s *stepTestSuite) Test_RunPipeline_AzureIdentityClientID() {
 			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 			_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-				Name:   internalTest.RadixPipelineJobName,
-				Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+				Name:   radixPipelineJobName,
+				Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 				Spec: pipelinev1.PipelineSpec{
 					Params: testScenario.pipelineParamSpecs,
 				},
@@ -489,27 +497,27 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam() {
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
 
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain)
 	rr := rrBuilder.BuildRR()
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName: internalTest.AppName,
+			AppName: appName,
 		},
 		RadixApplication: raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{
-			{Environment: internalTest.Env1, PipelineFile: "pipeline.yaml"},
+			{Environment: env1, PipelineFile: "pipeline.yaml"},
 		},
 		EnvironmentSubPipelineParams: map[string]model.SubPipelineParams{
-			internalTest.Env1: {Environment: internalTest.Env1},
+			env1: {Environment: env1},
 		},
 		EnvironmentSubPipelineComponentNames: model.EnvironmentComponentNames{
-			internalTest.Env1: {"api-server", "web-app"},
+			env1: {"api-server", "web-app"},
 		},
 		DeployEnvironmentComponentImages: pipeline.DeployEnvironmentComponentImages{
-			internalTest.Env1: {
+			env1: {
 				"api-server": {ImagePath: "registry.azurecr.io/myapp-dev-api-server:abc123"},
 				"web-app":    {ImagePath: "registry.azurecr.io/myapp-dev-web-app:abc123"},
 			},
@@ -524,8 +532,8 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam() {
 	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   internalTest.RadixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+		Name:   radixPipelineJobName,
+		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 		Spec:   pipelinev1.PipelineSpec{},
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)
@@ -556,21 +564,21 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_NotInjectedWhenNoImages() {
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
 
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain)
 	rr := rrBuilder.BuildRR()
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName: internalTest.AppName,
+			AppName: appName,
 		},
 		RadixApplication: raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{
-			{Environment: internalTest.Env1, PipelineFile: "pipeline.yaml"},
+			{Environment: env1, PipelineFile: "pipeline.yaml"},
 		},
 		EnvironmentSubPipelineParams: map[string]model.SubPipelineParams{
-			internalTest.Env1: {Environment: internalTest.Env1},
+			env1: {Environment: env1},
 		},
 	}
 
@@ -582,8 +590,8 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_NotInjectedWhenNoImages() {
 	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   internalTest.RadixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+		Name:   radixPipelineJobName,
+		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 		Spec:   pipelinev1.PipelineSpec{},
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)
@@ -605,30 +613,30 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_Promote_AllImagesPassedOn() 
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
 
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain).
-		WithEnvironment(internalTest.Env2, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain).
+		WithEnvironment(env2, branchMain)
 	rr := rrBuilder.BuildRR()
 
 	// Simulate a promote pipeline: images from the source deployment are in DeployEnvironmentComponentImages for the target env
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName:      internalTest.AppName,
+			AppName:      appName,
 			PipelineType: string(radixv1.Promote),
 		},
 		RadixApplication: raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{
-			{Environment: internalTest.Env2, PipelineFile: "pipeline.yaml"},
+			{Environment: env2, PipelineFile: "pipeline.yaml"},
 		},
 		EnvironmentSubPipelineParams: map[string]model.SubPipelineParams{
-			internalTest.Env2: {Environment: internalTest.Env2},
+			env2: {Environment: env2},
 		},
 		EnvironmentSubPipelineComponentNames: model.EnvironmentComponentNames{
-			internalTest.Env2: {"api-server", "web-app", "db-migrator"},
+			env2: {"api-server", "web-app", "db-migrator"},
 		},
 		DeployEnvironmentComponentImages: pipeline.DeployEnvironmentComponentImages{
-			internalTest.Env2: {
+			env2: {
 				"api-server":  {ImagePath: "registry.azurecr.io/myapp-dev1-api-server:promoted-tag"},
 				"web-app":     {ImagePath: "registry.azurecr.io/myapp-dev1-web-app:promoted-tag"},
 				"db-migrator": {ImagePath: "registry.azurecr.io/myapp-dev1-db-migrator:promoted-tag"},
@@ -644,8 +652,8 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_Promote_AllImagesPassedOn() 
 	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   internalTest.RadixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env2, rr.Spec.AppID),
+		Name:   radixPipelineJobName,
+		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env2, rr.Spec.AppID),
 		Spec:   pipelinev1.PipelineSpec{},
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)
@@ -677,30 +685,30 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_BuildDeploy_OnlyEnabledCompo
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
 
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain)
 	rr := rrBuilder.BuildRR()
 
 	// Simulate build-deploy: EnvironmentSubPipelineImageParams declares all components (from radixconfig),
 	// but DeployEnvironmentComponentImages only has enabled ones (disabled-component is not present)
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName:      internalTest.AppName,
+			AppName:      appName,
 			PipelineType: string(radixv1.BuildDeploy),
 		},
 		RadixApplication: raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{
-			{Environment: internalTest.Env1, PipelineFile: "pipeline.yaml"},
+			{Environment: env1, PipelineFile: "pipeline.yaml"},
 		},
 		EnvironmentSubPipelineParams: map[string]model.SubPipelineParams{
-			internalTest.Env1: {Environment: internalTest.Env1},
+			env1: {Environment: env1},
 		},
 		EnvironmentSubPipelineComponentNames: model.EnvironmentComponentNames{
-			internalTest.Env1: {"api-server", "web-app", "disabled-component"},
+			env1: {"api-server", "web-app", "disabled-component"},
 		},
 		DeployEnvironmentComponentImages: pipeline.DeployEnvironmentComponentImages{
-			internalTest.Env1: {
+			env1: {
 				// Only enabled components have entries here
 				"api-server": {ImagePath: "registry.azurecr.io/myapp-dev1-api-server:abc123"},
 				"web-app":    {ImagePath: "registry.azurecr.io/myapp-dev1-web-app:abc123"},
@@ -717,8 +725,8 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_BuildDeploy_OnlyEnabledCompo
 	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   internalTest.RadixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+		Name:   radixPipelineJobName,
+		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 		Spec:   pipelinev1.PipelineSpec{},
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)
@@ -751,19 +759,19 @@ func (s *stepTestSuite) Test_RunPipeline_WaitsForSubPipelineServiceAccount() {
 	mockCtrl := gomock.NewController(s.T())
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).AnyTimes()
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain)
 	rr := rrBuilder.BuildRR()
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName:       internalTest.AppName,
-			ImageTag:      internalTest.RadixImageTag,
-			JobName:       internalTest.RadixPipelineJobName,
-			GitRef:        internalTest.BranchMain,
+			AppName:       appName,
+			ImageTag:      radixImageTag,
+			JobName:       radixPipelineJobName,
+			GitRef:        branchMain,
 			GitRefType:    string(radixv1.GitRefBranch),
 			PipelineType:  string(radixv1.BuildDeploy),
-			ToEnvironment: internalTest.Env1,
+			ToEnvironment: env1,
 		},
 		RadixApplication:             raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{{Environment: "any", PipelineFile: "any"}},
@@ -772,14 +780,14 @@ func (s *stepTestSuite) Test_RunPipeline_WaitsForSubPipelineServiceAccount() {
 	_, err := s.radixClient.RadixV1().RadixRegistrations().Create(ctx, rr, metav1.CreateOptions{})
 	s.Require().NoError(err)
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   internalTest.RadixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+		Name:   radixPipelineJobName,
+		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 		Spec:   pipelinev1.PipelineSpec{},
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)
 
 	saWatcher := watcher.NewMockServiceAccountWatcher(mockCtrl)
-	saWatcher.EXPECT().WaitFor(gomock.Any(), pipelineInfo.GetAppNamespace(), utils.GetSubPipelineServiceAccountName(internalTest.Env1)).Return(nil).Times(1)
+	saWatcher.EXPECT().WaitFor(gomock.Any(), pipelineInfo.GetAppNamespace(), utils.GetSubPipelineServiceAccountName(env1)).Return(nil).Times(1)
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(saWatcher))
 	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
@@ -795,19 +803,19 @@ func (s *stepTestSuite) Test_RunPipeline_FailsWhenSubPipelineServiceAccountIsMis
 	mockCtrl := gomock.NewController(s.T())
 	completionWaiter := wait.NewMockPipelineRunsCompletionWaiter(mockCtrl)
 	completionWaiter.EXPECT().Wait(gomock.Any(), gomock.Any()).Times(0)
-	rrBuilder := utils.NewRegistrationBuilder().WithName(internalTest.AppName)
-	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(internalTest.AppName).
-		WithEnvironment(internalTest.Env1, internalTest.BranchMain)
+	rrBuilder := utils.NewRegistrationBuilder().WithName(appName)
+	raBuilder := utils.NewRadixApplicationBuilder().WithRadixRegistration(rrBuilder).WithAppName(appName).
+		WithEnvironment(env1, branchMain)
 	rr := rrBuilder.BuildRR()
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
-			AppName:       internalTest.AppName,
-			ImageTag:      internalTest.RadixImageTag,
-			JobName:       internalTest.RadixPipelineJobName,
-			GitRef:        internalTest.BranchMain,
+			AppName:       appName,
+			ImageTag:      radixImageTag,
+			JobName:       radixPipelineJobName,
+			GitRef:        branchMain,
 			GitRefType:    string(radixv1.GitRefBranch),
 			PipelineType:  string(radixv1.BuildDeploy),
-			ToEnvironment: internalTest.Env1,
+			ToEnvironment: env1,
 		},
 		RadixApplication:             raBuilder.BuildRA(),
 		EnvironmentSubPipelinesToRun: []model.EnvironmentSubPipelineToRun{{Environment: "any", PipelineFile: "any"}},
@@ -816,8 +824,8 @@ func (s *stepTestSuite) Test_RunPipeline_FailsWhenSubPipelineServiceAccountIsMis
 	_, err := s.radixClient.RadixV1().RadixRegistrations().Create(ctx, rr, metav1.CreateOptions{})
 	s.Require().NoError(err)
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
-		Name:   internalTest.RadixPipelineJobName,
-		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, internalTest.Env1, rr.Spec.AppID),
+		Name:   radixPipelineJobName,
+		Labels: labels.GetSubPipelineLabelsForEnvironment(pipelineInfo, env1, rr.Spec.AppID),
 		Spec:   pipelinev1.PipelineSpec{},
 	}, metav1.CreateOptions{})
 	s.Require().NoError(err)

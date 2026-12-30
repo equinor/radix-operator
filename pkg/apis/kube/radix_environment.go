@@ -11,26 +11,6 @@ import (
 	"k8s.io/apimachinery/pkg/labels"
 )
 
-// GetEnvironment Gets environment using lister from cache if present
-func (kubeutil *Kube) GetEnvironment(ctx context.Context, name string) (*radixv1.RadixEnvironment, error) {
-	var environment *radixv1.RadixEnvironment
-	var err error
-
-	if kubeutil.ReLister != nil {
-		environment, err = kubeutil.ReLister.Get(name)
-		if err != nil {
-			return nil, err
-		}
-	} else {
-		environment, err = kubeutil.radixclient.RadixV1().RadixEnvironments().Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return nil, err
-		}
-	}
-
-	return environment, nil
-}
-
 // ListEnvironments lists environments from cache if lister is present
 func (kubeutil *Kube) ListEnvironments(ctx context.Context) ([]*radixv1.RadixEnvironment, error) {
 	var environments []*radixv1.RadixEnvironment

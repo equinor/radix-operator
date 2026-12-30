@@ -32,7 +32,6 @@ type RadixApplicationJobComponentBuilder interface {
 	WithArgs(args []string) RadixApplicationJobComponentBuilder
 	WithRunAsUser(runAsUser *int64) RadixApplicationJobComponentBuilder
 	WithFailurePolicy(*v1.RadixJobComponentFailurePolicy) RadixApplicationJobComponentBuilder
-	WithSafeToRestart(*bool) RadixApplicationJobComponentBuilder
 	WithCron(*v1.CronSchedule) RadixApplicationJobComponentBuilder
 	BuildJobComponent() v1.RadixJobComponent
 }
@@ -65,7 +64,6 @@ type radixApplicationJobComponentBuilder struct {
 	command            []string
 	args               []string
 	runAsUser          *int64
-	safeToRestart      *bool
 	cron               *v1.CronSchedule
 }
 
@@ -120,13 +118,6 @@ func (rcb *radixApplicationJobComponentBuilder) WithPort(name string, port int32
 	}
 
 	rcb.ports = append(rcb.ports, v1.ComponentPort{Name: name, Port: port})
-	return rcb
-}
-
-func (rcb *radixApplicationJobComponentBuilder) WithPorts(ports []v1.ComponentPort) RadixApplicationJobComponentBuilder {
-	for i := range ports {
-		rcb.WithPort(ports[i].Name, ports[i].Port)
-	}
 	return rcb
 }
 
@@ -227,11 +218,6 @@ func (rcb *radixApplicationJobComponentBuilder) WithFailurePolicy(failurePolicy 
 	return rcb
 }
 
-func (rcb *radixApplicationJobComponentBuilder) WithSafeToRestart(safeToRestart *bool) RadixApplicationJobComponentBuilder {
-	rcb.safeToRestart = safeToRestart
-	return rcb
-}
-
 func (rcb *radixApplicationJobComponentBuilder) WithCron(cron *v1.CronSchedule) RadixApplicationJobComponentBuilder {
 	rcb.cron = cron
 	return rcb
@@ -276,7 +262,6 @@ func (rcb *radixApplicationJobComponentBuilder) BuildJobComponent() v1.RadixJobC
 		Command:            rcb.command,
 		Args:               rcb.args,
 		RunAsUser:          rcb.runAsUser,
-		SafeToRestart:      rcb.safeToRestart,
 		Cron:               rcb.cron,
 	}
 }

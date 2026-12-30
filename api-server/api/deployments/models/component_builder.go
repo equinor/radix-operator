@@ -31,7 +31,6 @@ type ComponentBuilder interface {
 	WithHorizontalScalingSummary(*HorizontalScalingSummary) ComponentBuilder
 	WithCronSchedules(cronSchedules []string) ComponentBuilder
 	WithExternalDNS(externalDNS []ExternalDNS) ComponentBuilder
-	WithRuntime(*radixv1.Runtime) ComponentBuilder
 	BuildComponentSummary() (*ComponentSummary, error)
 	BuildComponent() (*Component, error)
 }
@@ -242,11 +241,6 @@ func (b *componentBuilder) WithCronSchedules(cronSchedules []string) ComponentBu
 
 func (b *componentBuilder) WithExternalDNS(externalDNS []ExternalDNS) ComponentBuilder {
 	b.externalDNS = externalDNS
-	return b
-}
-
-func (b *componentBuilder) WithRuntime(runtime *radixv1.Runtime) ComponentBuilder {
-	b.runtime = runtime
 	return b
 }
 

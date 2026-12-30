@@ -16,11 +16,6 @@ func IllegalEmptyEnvironment() error {
 	return radixhttp.ValidationError("Radix Deployment", "Environment cannot be empty")
 }
 
-// NoActiveDeploymentFoundInEnvironment Deployment wasn't found
-func NoActiveDeploymentFoundInEnvironment(appName, envName string) error {
-	return radixhttp.TypeMissingError(fmt.Sprintf("No active deployment for %s was found in %s", appName, envName), nil)
-}
-
 // NonExistingDeployment Deployment wasn't found
 func NonExistingDeployment(underlyingError error, deploymentName string) error {
 	return radixhttp.TypeMissingError(fmt.Sprintf("Non existing deployment %s", deploymentName), underlyingError)

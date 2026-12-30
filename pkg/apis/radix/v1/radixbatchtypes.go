@@ -241,9 +241,6 @@ const (
 
 	// RadixBatchJobApiStatusActive job, one or more pods are not ready
 	RadixBatchJobApiStatusActive = "Active"
-
-	// RadixBatchJobApiStatusCompleted batch jobs are completed
-	RadixBatchJobApiStatusCompleted = "Completed"
 )
 
 // A label for the condition of a pod at the current time.
