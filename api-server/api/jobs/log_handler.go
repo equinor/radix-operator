@@ -29,7 +29,7 @@ func (jh JobHandler) GetTektonPipelineRunTaskStepLogs(ctx context.Context, appNa
 	if err != nil {
 		return nil, err
 	}
-	podHandler := pods.Init(jh.userAccount.Client)
+	podHandler := pods.NewPodHandler(jh.userAccount.Client)
 	return podHandler.HandleGetAppPodLog(ctx, appName, podName, containerName, sinceTime, logLines, follow)
 }
 
@@ -65,7 +65,7 @@ func (jh JobHandler) GetPipelineJobStepLogs(ctx context.Context, appName, jobNam
 		return nil, jobModels.PipelineStepNotFoundError(appName, jobName, stepName)
 	}
 
-	podHandler := pods.Init(jh.userAccount.Client)
+	podHandler := pods.NewPodHandler(jh.userAccount.Client)
 	logReader, err := podHandler.HandleGetAppPodLog(ctx, appName, stepPodName, stepContainerName, sinceTime, logLines, follow)
 	if err != nil {
 		log.Ctx(ctx).Warn().Msgf("Failed to get build logs. %v", err)

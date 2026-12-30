@@ -8,12 +8,13 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/deployments/models"                  //nolint:staticcheck
 	deploymentModels "github.com/equinor/radix-operator/api-server/api/deployments/models" //nolint:staticcheck
 	jobSchedulerModels "github.com/equinor/radix-operator/job-scheduler/models/v1"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 )
 
 // GetScheduledBatchSummaryList Get scheduled batch summary list
-func GetScheduledBatchSummaryList(radixBatches []*radixv1.RadixBatch, batchStatuses []jobSchedulerModels.BatchStatus, radixDeploymentMap map[string]radixv1.RadixDeployment, jobComponentName string) []models.ScheduledBatchSummary {
+func GetScheduledBatchSummaryList(radixBatches []*radixv1.RadixBatch, batchStatuses []jobSchedulerModels.BatchStatus, radixDeploymentMap map[string]radixv1.RadixDeployment, jobComponentName string, runtimeCfg config.RuntimeConfig) []models.ScheduledBatchSummary {
 	batchStatusesMap := slice.Reduce(batchStatuses, make(map[string]*jobSchedulerModels.BatchStatus), func(acc map[string]*jobSchedulerModels.BatchStatus, radixBatchStatus jobSchedulerModels.BatchStatus) map[string]*jobSchedulerModels.BatchStatus {
 		acc[radixBatchStatus.Name] = &radixBatchStatus
 		return acc
@@ -22,13 +23,13 @@ func GetScheduledBatchSummaryList(radixBatches []*radixv1.RadixBatch, batchStatu
 	for _, radixBatch := range radixBatches {
 		batchStatus := batchStatusesMap[radixBatch.Name]
 		radixDeployJobComponent := GetBatchDeployJobComponent(radixBatch.Spec.RadixDeploymentJobRef.Name, jobComponentName, radixDeploymentMap)
-		summaries = append(summaries, GetScheduledBatchSummary(radixBatch, batchStatus, radixDeployJobComponent))
+		summaries = append(summaries, GetScheduledBatchSummary(radixBatch, batchStatus, radixDeployJobComponent, runtimeCfg))
 	}
 	return summaries
 }
 
 // GetScheduledSingleJobSummaryList Get scheduled single job summary list
-func GetScheduledSingleJobSummaryList(radixBatches []*radixv1.RadixBatch, batchStatuses []jobSchedulerModels.BatchStatus, radixDeploymentMap map[string]radixv1.RadixDeployment, jobComponentName string) []models.ScheduledJobSummary {
+func GetScheduledSingleJobSummaryList(radixBatches []*radixv1.RadixBatch, batchStatuses []jobSchedulerModels.BatchStatus, radixDeploymentMap map[string]radixv1.RadixDeployment, jobComponentName string, runtimeCfg config.RuntimeConfig) []models.ScheduledJobSummary {
 	batchStatusesMap := slice.Reduce(batchStatuses, make(map[string]*jobSchedulerModels.BatchStatus), func(acc map[string]*jobSchedulerModels.BatchStatus, radixBatchStatus jobSchedulerModels.BatchStatus) map[string]*jobSchedulerModels.BatchStatus {
 		acc[radixBatchStatus.Name] = &radixBatchStatus
 		return acc
@@ -37,7 +38,7 @@ func GetScheduledSingleJobSummaryList(radixBatches []*radixv1.RadixBatch, batchS
 	for _, radixBatch := range radixBatches {
 		radixBatchStatus := batchStatusesMap[radixBatch.Name]
 		batchDeployJobComponent := GetBatchDeployJobComponent(radixBatch.Spec.RadixDeploymentJobRef.Name, jobComponentName, radixDeploymentMap)
-		summaries = append(summaries, GetScheduledJobSummary(radixBatch, &radixBatch.Spec.Jobs[0], radixBatchStatus, batchDeployJobComponent))
+		summaries = append(summaries, GetScheduledJobSummary(radixBatch, &radixBatch.Spec.Jobs[0], radixBatchStatus, batchDeployJobComponent, runtimeCfg))
 	}
 	return summaries
 }
@@ -55,13 +56,13 @@ func GetBatchDeployJobComponent(radixDeploymentName string, jobComponentName str
 }
 
 // GetScheduledBatchSummary Get scheduled batch summary
-func GetScheduledBatchSummary(radixBatch *radixv1.RadixBatch, batchStatus *jobSchedulerModels.BatchStatus, radixDeployJobComponent *radixv1.RadixDeployJobComponent) models.ScheduledBatchSummary {
+func GetScheduledBatchSummary(radixBatch *radixv1.RadixBatch, batchStatus *jobSchedulerModels.BatchStatus, radixDeployJobComponent *radixv1.RadixDeployJobComponent, runtimeCfg config.RuntimeConfig) models.ScheduledBatchSummary {
 	summary := models.ScheduledBatchSummary{
 		Name:           radixBatch.Name,
 		BatchId:        radixBatch.Spec.BatchId,
 		TotalJobCount:  len(radixBatch.Spec.Jobs),
 		DeploymentName: radixBatch.Spec.RadixDeploymentJobRef.Name,
-		JobList:        GetScheduledJobSummaryList(radixBatch, batchStatus, radixDeployJobComponent),
+		JobList:        GetScheduledJobSummaryList(radixBatch, batchStatus, radixDeployJobComponent, runtimeCfg),
 	}
 	if batchStatus != nil {
 		summary.Status = deploymentModels.ScheduledBatchJobStatus(batchStatus.Status)
@@ -85,19 +86,24 @@ func GetScheduledBatchSummary(radixBatch *radixv1.RadixBatch, batchStatus *jobSc
 }
 
 // GetScheduledJobSummaryList Get scheduled job summaries
-func GetScheduledJobSummaryList(radixBatch *radixv1.RadixBatch, radixBatchStatus *jobSchedulerModels.BatchStatus, radixDeployJobComponent *radixv1.RadixDeployJobComponent) []models.ScheduledJobSummary {
+func GetScheduledJobSummaryList(radixBatch *radixv1.RadixBatch, radixBatchStatus *jobSchedulerModels.BatchStatus, radixDeployJobComponent *radixv1.RadixDeployJobComponent, runtimeCfg config.RuntimeConfig) []models.ScheduledJobSummary {
 	var summaries []models.ScheduledJobSummary
 	for _, radixBatchJob := range radixBatch.Spec.Jobs {
-		summaries = append(summaries, GetScheduledJobSummary(radixBatch, &radixBatchJob, radixBatchStatus, radixDeployJobComponent))
+		summaries = append(summaries, GetScheduledJobSummary(radixBatch, &radixBatchJob, radixBatchStatus, radixDeployJobComponent, runtimeCfg))
 	}
 	return summaries
 }
 
 // GetScheduledJobSummary Get scheduled job summary
-func GetScheduledJobSummary(radixBatch *radixv1.RadixBatch, radixBatchJob *radixv1.RadixBatchJob, batchStatus *jobSchedulerModels.BatchStatus, radixDeployJobComponent *radixv1.RadixDeployJobComponent) models.ScheduledJobSummary {
+func GetScheduledJobSummary(radixBatch *radixv1.RadixBatch, radixBatchJob *radixv1.RadixBatchJob, batchStatus *jobSchedulerModels.BatchStatus, radixDeployJobComponent *radixv1.RadixDeployJobComponent, runtimeCfg config.RuntimeConfig) models.ScheduledJobSummary {
 	var batchName string
 	if radixBatch.GetLabels()[kube.RadixBatchTypeLabel] == string(kube.RadixBatchTypeBatch) {
 		batchName = radixBatch.GetName()
+	}
+
+	runtime := radixBatchJob.Runtime
+	if runtime == nil && radixDeployJobComponent != nil {
+		runtime = radixDeployJobComponent.Runtime
 	}
 
 	summary := models.ScheduledJobSummary{
@@ -108,7 +114,7 @@ func GetScheduledJobSummary(radixBatch *radixv1.RadixBatch, radixBatchJob *radix
 		JobId:          radixBatchJob.JobId,
 		ReplicaList:    getReplicaSummaryListForJob(radixBatch, *radixBatchJob),
 		Status:         radixv1.RadixBatchJobApiStatusWaiting,
-		Runtime:        deploymentModels.NewRuntime(radixBatchJob.Runtime),
+		Runtime:        deploymentModels.ResolveRuntime(runtime, runtimeCfg),
 		Variables:      radixBatchJob.Variables,
 	}
 	if radixBatchJob.Command != nil {

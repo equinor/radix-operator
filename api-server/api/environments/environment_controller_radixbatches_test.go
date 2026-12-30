@@ -533,6 +533,7 @@ func Test_GetJob_AllProps(t *testing.T) {
 							Limits:   v1.ResourceList{"cpu": "101Mi", "memory": "501M"},
 							Requests: v1.ResourceList{"cpu": "51Mi", "memory": "251M"},
 						},
+						Runtime: &v1.Runtime{Architecture: "amd64"},
 					},
 				},
 				RadixDeploymentJobRef: v1.RadixDeploymentJobComponentSelector{
@@ -634,7 +635,7 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Created: podCreationTime.Time,
 			Status:  models.ReplicaStatus{Status: models.Succeeded},
 		}},
-		Runtime: &models.Runtime{},
+		Runtime: &models.Runtime{Architecture: "arm64"},
 	}, actual)
 
 	// Test job2 props - override props from RD jobComponent
@@ -656,8 +657,9 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Requests: models.Resources{CPU: "51Mi", Memory: "251M"},
 		},
 		DeploymentName: anyDeployment,
-		Runtime:        &models.Runtime{},
+		Runtime:        &models.Runtime{Architecture: "amd64"},
 	}, actual)
+
 	// Test job3 props
 	responseChannel = environmentControllerTestUtils.ExecuteRequest("GET", fmt.Sprintf("/api/v1/applications/%s/environments/%s/jobcomponents/%s/jobs/%s", anyAppName, anyEnvironment, anyJobName2, "job3-batch1-job7"))
 	response = <-responseChannel
@@ -680,7 +682,8 @@ func Test_GetJob_AllProps(t *testing.T) {
 			Status:  models.ReplicaStatus{Status: models.Succeeded},
 		}},
 		Runtime: &models.Runtime{
-			NodeType: nodeType1,
+			NodeType:     nodeType1,
+			Architecture: "s390",
 		},
 	}, actual)
 }

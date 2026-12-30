@@ -58,7 +58,7 @@ func setupTest(t *testing.T, cfg config.Config, authenticated bool) *controllert
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(authenticated), nil)
 
 	// controllerTestUtils is used for issuing HTTP request and processing responses
-	configurationControllerTestUtils := controllertest.NewTestUtils(nil, nil, nil, nil, nil, nil, mockValidator, configuration.NewConfigurationController(configuration.Init(cfg)))
+	configurationControllerTestUtils := controllertest.NewTestUtils(nil, nil, nil, nil, nil, nil, mockValidator, configuration.NewConfigurationController(configuration.NewConfigurationHandler(cfg)))
 
 	return &configurationControllerTestUtils
 }

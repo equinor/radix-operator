@@ -8,6 +8,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/utils/tlsvalidation"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	"github.com/equinor/radix-operator/api-server/internal/controller"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/gorilla/mux"
 )
 
@@ -16,12 +17,14 @@ const rootPath = "/applications/{appName}"
 type secretController struct {
 	*controller.DefaultController
 	tlsValidator tlsvalidation.Validator
+	cfg          config.Config
 }
 
 // NewSecretController Constructor
-func NewSecretController(tlsValidator tlsvalidation.Validator) controller.Controller {
+func NewSecretController(tlsValidator tlsvalidation.Validator, cfg config.Config) controller.Controller {
 	return &secretController{
 		tlsValidator: tlsValidator,
+		cfg:          cfg,
 	}
 }
 
@@ -116,7 +119,7 @@ func (c *secretController) ChangeComponentSecret(accounts accounts.Accounts, w h
 		return
 	}
 
-	handler := c.getSecretHandler(accounts)
+	handler := NewSecretHandler(accounts, c.cfg, WithTLSValidator(c.tlsValidator))
 
 	if err := handler.ChangeComponentSecret(r.Context(), appName, envName, componentName, secretName, secretParameters); err != nil {
 		c.ErrorResponse(w, r, err)
@@ -193,7 +196,7 @@ func (c *secretController) GetAzureKeyVaultSecretVersions(accounts accounts.Acco
 	azureKeyVaultName := mux.Vars(r)["azureKeyVaultName"]
 	secretName := r.FormValue("secretName")
 
-	handler := c.getSecretHandler(accounts)
+	handler := NewSecretHandler(accounts, c.cfg, WithTLSValidator(c.tlsValidator))
 
 	secretStatuses, err := handler.GetAzureKeyVaultSecretVersions(appName, envName, componentName, azureKeyVaultName, secretName)
 	if err != nil {
@@ -273,7 +276,7 @@ func (c *secretController) UpdateComponentExternalDNSTLS(accounts accounts.Accou
 		return
 	}
 
-	handler := c.getSecretHandler(accounts)
+	handler := NewSecretHandler(accounts, c.cfg, WithTLSValidator(c.tlsValidator))
 
 	if err := handler.UpdateComponentExternalDNSSecretData(r.Context(), appName, envName, componentName, fqdn, requestBody.Certificate, requestBody.PrivateKey, requestBody.SkipValidation); err != nil {
 		c.ErrorResponse(w, r, err)
@@ -281,8 +284,4 @@ func (c *secretController) UpdateComponentExternalDNSTLS(accounts accounts.Accou
 	}
 
 	c.JSONResponse(w, r, "Success")
-}
-
-func (c *secretController) getSecretHandler(accounts accounts.Accounts) *SecretHandler {
-	return Init(WithAccounts(accounts), WithTLSValidator(c.tlsValidator))
 }

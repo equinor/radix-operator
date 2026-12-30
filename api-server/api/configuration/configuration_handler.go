@@ -16,8 +16,8 @@ type ConfigurationHandler interface {
 	GetClusterConfiguration(ctx context.Context) (configurationModels.ClusterConfiguration, error)
 }
 
-// Init Constructor
-func Init(config config.Config) ConfigurationHandler {
+// NewConfigurationHandler Constructor
+func NewConfigurationHandler(config config.Config) ConfigurationHandler {
 	return &configurationHandler{
 		cfg: config,
 	}

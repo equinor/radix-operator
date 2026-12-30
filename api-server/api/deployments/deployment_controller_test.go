@@ -9,6 +9,7 @@ import (
 
 	certfake "github.com/cert-manager/cert-manager/pkg/client/clientset/versioned/fake"
 	authnmock "github.com/equinor/radix-operator/api-server/api/utils/token/mock"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	kedav2 "github.com/kedacore/keda/v2/pkg/generated/clientset/versioned"
 	"github.com/stretchr/testify/require"
@@ -56,7 +57,7 @@ func setupTest(t *testing.T) (*commontest.Utils, *controllertest.TestUtils, kube
 	// controllerTestUtils is used for issuing HTTP request and processing responses
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
-	controllerTestUtils := controllertest.NewTestUtils(kubeClient, radixClient, kedaClient, secretProviderClient, certClient, nil, mockValidator, NewDeploymentController())
+	controllerTestUtils := controllertest.NewTestUtils(kubeClient, radixClient, kedaClient, secretProviderClient, certClient, nil, mockValidator, NewDeploymentController(config.Config{}))
 	return &commonTestUtils, &controllerTestUtils, kubeClient, radixClient, kedaClient, dynamicClient, secretProviderClient, certClient
 }
 func TestGetPodLog_no_radixconfig(t *testing.T) {

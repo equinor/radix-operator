@@ -18,7 +18,7 @@ type BuildStatusHandler struct {
 	pipelineBadge build_models.PipelineBadge
 }
 
-func Init(accounts accounts.Accounts, pipelineBadge build_models.PipelineBadge) BuildStatusHandler {
+func NewBuildStatusHandler(accounts accounts.Accounts, pipelineBadge build_models.PipelineBadge) BuildStatusHandler {
 	return BuildStatusHandler{accounts: accounts, pipelineBadge: pipelineBadge}
 }
 

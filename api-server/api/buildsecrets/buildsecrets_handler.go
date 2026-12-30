@@ -23,8 +23,8 @@ type Handler struct {
 	serviceAccount accounts.Account
 }
 
-// Init Constructor
-func Init(accounts accounts.Accounts) Handler {
+// NewBuildSecretsHandler Constructor
+func NewBuildSecretsHandler(accounts accounts.Accounts) Handler {
 	return Handler{
 		userAccount:    accounts.UserAccount,
 		serviceAccount: accounts.ServiceAccount,

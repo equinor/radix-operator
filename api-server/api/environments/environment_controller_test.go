@@ -17,6 +17,7 @@ import (
 	authnmock "github.com/equinor/radix-operator/api-server/api/utils/token/mock"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	radixhttp "github.com/equinor/radix-operator/api-server/internal/http"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	commontest "github.com/equinor/radix-operator/pkg/apis/test"
@@ -54,6 +55,20 @@ const (
 	nodeType1        = "some-node-type1"
 )
 
+var testConfig config.Config = config.Config{
+	Runtime: config.RuntimeConfig{
+		DefaultArchitecture: "amd64",
+		Architectures: map[string]config.ArchitectureSpec{
+			"amd64": {},
+			"arm64": {},
+			"s390":  {},
+		},
+		NodeTypes: map[string]config.NodeTypeConfig{
+			nodeType1: {Architecture: "s390"},
+		},
+	},
+}
+
 func setupTest(t *testing.T, envHandlerOpts []EnvironmentHandlerOptions) (*commontest.Utils, *controllertest.TestUtils, *controllertest.TestUtils, *kubefake.Clientset, radixclient.Interface, kedav2.Interface, client.Client, secretsstorevclient.Interface, *certclientfake.Clientset) {
 	// Setup
 	kubeclient := kubefake.NewClientset()
@@ -71,9 +86,9 @@ func setupTest(t *testing.T, envHandlerOpts []EnvironmentHandlerOptions) (*commo
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
 	// secretControllerTestUtils is used for issuing HTTP request and processing responses
-	secretControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, secrets.NewSecretController(nil))
+	secretControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, secrets.NewSecretController(nil, testConfig))
 	// controllerTestUtils is used for issuing HTTP request and processing responses
-	environmentControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, NewEnvironmentController(NewEnvironmentHandlerFactory(envHandlerOpts...)))
+	environmentControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, NewEnvironmentController(NewEnvironmentHandlerFactory(envHandlerOpts...), testConfig))
 
 	return &commonTestUtils, &environmentControllerTestUtils, &secretControllerTestUtils, kubeclient, radixClient, kedaClient, dynamicClient, secretproviderclient, certClient
 }
@@ -1154,10 +1169,10 @@ func setupEnvironmentAuthorizationTest(t *testing.T, environmentExists bool) (*c
 
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
-	controller := NewEnvironmentController(func(a accounts.Accounts) EnvironmentHandler {
+	controller := NewEnvironmentController(func(a accounts.Accounts, cfg config.Config) EnvironmentHandler {
 		a.UserAccount.Client = userClient
-		return Init(WithAccounts(a))
-	})
+		return NewEnvironmentHandler(a, cfg)
+	}, testConfig)
 	controllerTestUtils := controllertest.NewTestUtils(serviceClient, radixClient.(*radixfake.Clientset),
 		kedaClient.(*kedafake.Clientset), secretClient.(*secretproviderfake.Clientset), certClient, nil, mockValidator, controller)
 

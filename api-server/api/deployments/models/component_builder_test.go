@@ -5,6 +5,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -80,7 +81,7 @@ func Test_ComponentBuilder_NextRun(t *testing.T) {
 
 	t.Run("next run is set for a cron job", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithNextCronRun(&radixv1.CronSchedule{Schedules: []string{"* * * * *"}}).
 			BuildComponent()
@@ -95,7 +96,7 @@ func Test_ComponentBuilder_NextRun(t *testing.T) {
 
 	t.Run("next run is omitted when no cron is configured", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithNextCronRun(nil).
 			BuildComponent()
@@ -110,7 +111,7 @@ func Test_ComponentBuilder_NextRun(t *testing.T) {
 
 	t.Run("next run is omitted when never set", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			BuildComponent()
 
@@ -130,7 +131,7 @@ func Test_ComponentBuilder_CronSchedules(t *testing.T) {
 	t.Run("cron schedules set", func(t *testing.T) {
 		t.Parallel()
 		schedules := []string{"0 0 * * *", "*/5 * * * *"}
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithCronSchedules(schedules).
 			BuildComponent()
@@ -145,7 +146,7 @@ func Test_ComponentBuilder_CronSchedules(t *testing.T) {
 
 	t.Run("empty but set cron schedules render as []", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			WithCronSchedules([]string{}).
 			BuildComponent()
@@ -160,7 +161,7 @@ func Test_ComponentBuilder_CronSchedules(t *testing.T) {
 
 	t.Run("nil is omitted from json when not set", func(t *testing.T) {
 		t.Parallel()
-		component, err := NewComponentBuilder(rd).
+		component, err := NewComponentBuilder(rd, config.RuntimeConfig{}).
 			WithComponent(jobComponent).
 			BuildComponent()
 

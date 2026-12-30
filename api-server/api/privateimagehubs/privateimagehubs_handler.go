@@ -22,8 +22,8 @@ type PrivateImageHubHandler struct {
 	kubeUtil       *kube.Kube
 }
 
-// Init Constructor
-func Init(accounts accounts.Accounts) PrivateImageHubHandler {
+// NewPrivateImageHubHandler Constructor
+func NewPrivateImageHubHandler(accounts accounts.Accounts) PrivateImageHubHandler {
 	kubeUtil, _ := kube.New(accounts.UserAccount.Client, accounts.UserAccount.RadixClient, accounts.UserAccount.KedaClient, accounts.UserAccount.SecretProviderClient)
 	return PrivateImageHubHandler{
 		userAccount:    accounts.UserAccount,
