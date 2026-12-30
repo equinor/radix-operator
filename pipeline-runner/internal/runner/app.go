@@ -62,7 +62,7 @@ func (cli *PipelineRunner) PrepareRun(ctx context.Context, pipelineArgs model.Pi
 		return fmt.Errorf("failed to get RadixRegistration for app: %w", err)
 	}
 
-	stepImplementations := cli.initStepImplementations(ctx, cli.cfg, pipelineArgs, radixRegistration)
+	stepImplementations := cli.initStepImplementations(ctx, pipelineArgs, radixRegistration)
 	cli.pipelineInfo, err = model.InitPipeline(cli.definition, pipelineArgs, stepImplementations...)
 	if err != nil {
 		return err
@@ -104,11 +104,11 @@ func (cli *PipelineRunner) Run(ctx context.Context) error {
 	return nil
 }
 
-func (cli *PipelineRunner) initStepImplementations(ctx context.Context, cfg config.Config, args model.PipelineArguments, registration *v1.RadixRegistration) []model.Step {
+func (cli *PipelineRunner) initStepImplementations(ctx context.Context, args model.PipelineArguments, registration *v1.RadixRegistration) []model.Step {
 	stepImplementations := make([]model.Step, 0)
 	stepImplementations = append(stepImplementations, preparepipeline.NewPreparePipelinesStep())
 	stepImplementations = append(stepImplementations, applyconfig.NewApplyConfigStep())
-	stepImplementations = append(stepImplementations, build.NewBuildStep(nil, internalbuild.NewBuildKit(cfg, args, *registration)))
+	stepImplementations = append(stepImplementations, build.NewBuildStep(nil, internalbuild.NewBuildKit(cli.cfg, args, *registration)))
 	stepImplementations = append(stepImplementations, runpipeline.NewRunPipelinesStep())
 	stepImplementations = append(stepImplementations, deploy.NewDeployStep(watcher.NewNamespaceWatcherImpl(cli.kubeClient), watcher.NewRadixDeploymentWatcher(cli.radixClient, time.Minute*5)))
 	stepImplementations = append(stepImplementations, deployconfig.NewDeployConfigStep(watcher.NewRadixDeploymentWatcher(cli.radixClient, time.Minute*5)))

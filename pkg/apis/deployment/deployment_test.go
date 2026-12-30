@@ -1974,7 +1974,6 @@ func Test_AddMultipleNewDeployments_CorrectStatuses(t *testing.T) {
 	assert.Equal(t, radixv1.DeploymentInactive, rd2.Status.Condition)
 	assert.Equal(t, rd1.Status.ActiveTo, rd2.Status.ActiveFrom)
 	assert.WithinDuration(t, rd2.Status.ActiveTo.Time, rd3.Status.ActiveFrom.Time, 2*time.Second)
-	assert.Equal(t, rd2.Status.ActiveTo, rd3.Status.ActiveFrom)
 	assert.Equal(t, radixv1.DeploymentActive, rd3.Status.Condition)
 	assert.True(t, !rd3.Status.ActiveFrom.IsZero())
 

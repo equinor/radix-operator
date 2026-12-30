@@ -1732,7 +1732,7 @@ type ComponentSource struct {
 
 // Runtime defines the component or job's target runtime requirements
 type Runtime struct {
-	// CPU architecture target for the component or job. When Architecture and NodeType are not defined, the Architecture defaults to amd64.
+	// CPU architecture target for the component or job. When Architecture and NodeType are not defined, the workload will run on any available node.
 	// +optional
 	Architecture string `json:"architecture,omitempty"`
 
