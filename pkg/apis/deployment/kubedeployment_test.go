@@ -187,9 +187,7 @@ func TestComponentWithCustomHealthChecks(t *testing.T) {
 
 func TestDeploymentProbesTargetComponentContainerWhenSidecarIsFirst(t *testing.T) {
 	sidecarProbe := &corev1.Probe{
-		ProbeHandler: corev1.ProbeHandler{
-			TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(9999)},
-		},
+		TCPSocket: &corev1.TCPSocketAction{Port: intstr.FromInt32(9999)},
 	}
 	sidecar := corev1.Container{
 		Name:           "sidecar",
