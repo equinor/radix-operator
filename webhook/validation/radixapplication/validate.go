@@ -74,6 +74,7 @@ func CreateOnlineValidator(client client.Client, cfg config.Config) *Validator {
 		createDNSAliasAvailableValidator(client, cfg.Webhook.ReservedDNSAliases, cfg.Webhook.ReservedDNSAppAliases),
 		createCertificateAutomationValidator(cfg.Common.CertificateAutomation),
 		createNamespaceUsableValidator(client),
+		createEnvironmentNameNotReservedValidator(client),
 		createComponentAuthenticationValidator(cfg),
 	}
 
@@ -437,6 +438,63 @@ func createNamespaceUsableValidator(kubeClient client.Client) validatorFunc {
 		}
 		return nil, errs
 	}
+}
+
+// createEnvironmentNameNotReservedValidator rejects new environments whose namespace name <appName>-<envName> falls under the
+// namespace prefix of a different registered application. Since application "a" with environment "b-prod" and application "a-b"
+// with environment "prod" both resolve to namespace "a-b-prod", the longest registered application name that prefixes the
+// namespace is considered its owner. The RadixEnvironment webhook enforces the same rule on create.
+// An environment that already exists and is owned by this application is exempt, so registering a longer application name
+// later does not block the existing application from updating its RadixApplication.
+// This check gives early feedback when the RadixApplication is applied; the RadixEnvironment webhook, which reads directly
+// from the API server, is the authoritative enforcement point when the operator creates the RadixEnvironment.
+func createEnvironmentNameNotReservedValidator(kubeClient client.Client) validatorFunc {
+	return func(ctx context.Context, ra *radixv1.RadixApplication) ([]string, []error) {
+		rrList := &radixv1.RadixRegistrationList{}
+		if err := kubeClient.List(ctx, rrList); err != nil {
+			log.Ctx(ctx).Error().Err(err).Msg("failed to list existing RadixRegistrations")
+			return nil, []error{ErrInternalError}
+		}
+
+		longerAppNames := slice.FindAll(rrList.Items, func(rr radixv1.RadixRegistration) bool {
+			return rr.Name != ra.Name && strings.HasPrefix(rr.Name, ra.Name+"-")
+		})
+		if len(longerAppNames) == 0 {
+			return nil, nil
+		}
+
+		var errs []error
+		for _, env := range ra.Spec.Environments {
+			envNs := utils.GetEnvironmentNamespace(ra.Name, env.Name)
+			reserved := slices.ContainsFunc(longerAppNames, func(rr radixv1.RadixRegistration) bool {
+				return strings.HasPrefix(envNs, rr.Name+"-")
+			})
+			if !reserved {
+				continue
+			}
+
+			owned, err := isExistingEnvironmentOwnedByApplication(ctx, kubeClient, ra.Name, env.Name)
+			if err != nil {
+				log.Ctx(ctx).Error().Err(err).Msg("failed to get existing RadixEnvironment")
+				return nil, []error{ErrInternalError}
+			}
+			if !owned {
+				errs = append(errs, fmt.Errorf("environment %s: %w", env.Name, ErrEnvironmentNameReserved))
+			}
+		}
+		return nil, errs
+	}
+}
+
+func isExistingEnvironmentOwnedByApplication(ctx context.Context, kubeClient client.Client, appName, envName string) (bool, error) {
+	re := &radixv1.RadixEnvironment{}
+	if err := kubeClient.Get(ctx, client.ObjectKey{Name: utils.GetEnvironmentNamespace(appName, envName)}, re); err != nil {
+		if k8serrors.IsNotFound(err) {
+			return false, nil
+		}
+		return false, err
+	}
+	return re.Spec.AppName == appName && re.Spec.EnvName == envName, nil
 }
 
 func cronScheduleValidator(_ context.Context, ra *radixv1.RadixApplication) ([]string, []error) {

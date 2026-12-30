@@ -1,0 +1,9 @@
+apiVersion: radix.equinor.com/v1
+kind: RadixEnvironment
+metadata:
+  name: testapp-dev
+  labels:
+    radix-app: testapp
+spec:
+  appName: testapp
+  envName: dev

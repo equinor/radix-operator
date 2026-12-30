@@ -1,8 +1,9 @@
 package config
 
 type WebhookConfig struct {
-	RequireGroups            bool `json:"requireGroups"`
-	RequireConfigurationItem bool `json:"requireConfigurationItem"`
+	RequireGroups            bool     `json:"requireGroups"`
+	RequireConfigurationItem bool     `json:"requireConfigurationItem"`
+	AllowedCloneURLs         []string `json:"allowedCloneURLs"`
 
 	LogLevel       string `json:"logLevel" required:"true"`
 	LogPrettyPrint bool   `json:"logPrettyPrint"`

@@ -62,7 +62,7 @@ func (s *syncerTestSuite) createVolumesTestResources(batch *radixv1.RadixBatch, 
 		s.createRD(volumesTestNamespace, rd)
 	}
 	payloadSecret := &corev1.Secret{
-		Name: "payload-secret", Namespace: volumesTestNamespace, Labels: radixlabels.Merge(radixlabels.ForComponentName(volumesTestJobComponent), radixlabels.ForJobScheduleJobType(), radixlabels.ForBatchName(volumesTestBatchName)),
+		Name: "payload-secret", Namespace: volumesTestNamespace, Labels: radixlabels.Merge(radixlabels.ForComponentName(volumesTestJobComponent), radixlabels.ForJobScheduleJobType(), radixlabels.ForRadixSecretType(kube.RadixSecretJobPayload)),
 		Data: map[string][]byte{"payload-key": []byte("any")},
 	}
 	s.createSecret(volumesTestNamespace, payloadSecret)

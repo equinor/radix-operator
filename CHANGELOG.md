@@ -2,7 +2,39 @@
 
 All notable changes to this project will be documented in this file.
 
-## [1.134.4](https://github.com/equinor/radix-operator/compare/v1.134.3..v1.134.4) - 2026-12-04
+## [1.135.2](https://github.com/equinor/radix-operator/compare/v1.135.1..v1.135.2) - 2026-12-22
+
+### 🐛 Bug Fixes
+
+- Update nginx image to version 1.31.9-alpine3.24 in multiple configurations (#2155) - ([589a753](https://github.com/equinor/radix-operator/commit/589a753423226c69042caf44cbb6d84600d145d1)) by @ingeknudsen in [#2155](https://github.com/equinor/radix-operator/pull/2155)
+
+
+## [1.135.1](https://github.com/equinor/radix-operator/compare/v1.135.0..v1.135.1) - 2026-12-18
+
+### 🐛 Bug Fixes
+
+- Restrict RadixBatch secretRef access (#2129) - ([ace3a45](https://github.com/equinor/radix-operator/commit/ace3a4512618745e80e1cf43cf545a2d7b11826d)) by @nilsgstrabo in [#2129](https://github.com/equinor/radix-operator/pull/2129)
+
+- Requeue queued jobs after deleting a RadixJob (#2147) - ([a2668a0](https://github.com/equinor/radix-operator/commit/a2668a0c83f7cb06b38caf296a7ab5a144936022)) by @ingeknudsen in [#2147](https://github.com/equinor/radix-operator/pull/2147)
+
+
+## [1.135.0](https://github.com/equinor/radix-operator/compare/v1.134.4..v1.135.0) - 2026-12-11
+
+### 🚀 Features
+
+- Refactor job scheduler and job scheduler aux deployments (#2030) - ([bb42f70](https://github.com/equinor/radix-operator/commit/bb42f70132c0b2bdc37dc7d8d273b65c6e4adc12)) by @Richard87 in [#2030](https://github.com/equinor/radix-operator/pull/2030)
+
+
+### 🐛 Bug Fixes
+
+- *(component)* Return [] instead of null (#2110) - ([083caeb](https://github.com/equinor/radix-operator/commit/083caebc6c8df19cbcfd74c6f837afa7c6eba0e7)) by @ingeknudsen in [#2110](https://github.com/equinor/radix-operator/pull/2110)
+
+- Enable secure connection in radix-api (#2127) - ([19463b8](https://github.com/equinor/radix-operator/commit/19463b8448d0771a389b07b97425141a156178b4)) by @nilsgstrabo in [#2127](https://github.com/equinor/radix-operator/pull/2127)
+
+- Block unsafe sub-pipeline spec (#2125) - ([734126b](https://github.com/equinor/radix-operator/commit/734126bd0ea8a645202d91a1f51b244948c13270)) by @nilsgstrabo in [#2125](https://github.com/equinor/radix-operator/pull/2125)
+
+
+## [1.134.4](https://github.com/equinor/radix-operator/compare/v1.134.3..v1.134.4) - 2026-12-07
 
 ### 🐛 Bug Fixes
 

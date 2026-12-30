@@ -20,8 +20,10 @@ import (
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	operatorUtils "github.com/equinor/radix-operator/pkg/apis/utils"
+	"github.com/equinor/radix-operator/pkg/apis/utils/labels"
 	kubeerrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	kubelabels "k8s.io/apimachinery/pkg/labels"
 )
 
 // GetBatches Get batches
@@ -262,6 +264,11 @@ func (eh EnvironmentHandler) GetJobPayload(ctx context.Context, appName, envName
 		}
 		return nil, err
 	}
+
+	if !labels.BatchPayloadSecretSelector(radixBatch.Spec.RadixDeploymentJobRef.Job).Matches(kubelabels.Set(secret.Labels)) {
+		return nil, environmentModels.ScheduledJobPayloadNotFoundError(appName, jobName)
+	}
+
 	payload, ok := secret.Data[radixBatchJob.PayloadSecretRef.Key]
 	if !ok {
 		return nil, environmentModels.ScheduledJobPayloadNotFoundError(appName, jobName)
