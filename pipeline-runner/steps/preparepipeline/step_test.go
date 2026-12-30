@@ -23,6 +23,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline"
 	prepareInternal "github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline/internal"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	operatorDefaults "github.com/equinor/radix-operator/pkg/apis/defaults"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -109,7 +110,7 @@ func (s *stepTestSuite) Test_SetRadixConfig() {
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	err := step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
@@ -178,7 +179,7 @@ func (s *stepTestSuite) Test_SetRadixConfig_SetsMutatedRadixApplication() {
 				preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 			)
 			ctx := context.Background()
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 			err := step.Run(ctx, pipelineInfo)
 			s.Require().NoError(err)
@@ -213,7 +214,7 @@ func (s *stepTestSuite) Test_SetRadixConfig_CheckoutError() {
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	err := step.Run(ctx, pipelineInfo)
 	s.ErrorIs(err, expectedError)
@@ -244,7 +245,7 @@ func (s *stepTestSuite) Test_SetRadixConfig_ReadError() {
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	err := step.Run(ctx, pipelineInfo)
 	s.ErrorIs(err, expectedError)
@@ -275,7 +276,7 @@ func (s *stepTestSuite) Test_TargetEnvironments_ApplyConfig() {
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
@@ -349,7 +350,7 @@ func (s *stepTestSuite) Test_TargetEnvironments_Deploy() {
 				preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 			)
 			ctx := context.Background()
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 			err := step.Run(ctx, pipelineInfo)
 			s.Require().NoError(err)
@@ -447,7 +448,7 @@ func (s *stepTestSuite) Test_TargetEnvironments_BuildDeploy() {
 				preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 			)
 			ctx := context.Background()
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 			err := step.Run(ctx, pipelineInfo)
 			s.Require().NoError(err)
@@ -492,7 +493,7 @@ func (s *stepTestSuite) Test_BuildDeploy_GitBuildInfo_CommitIDArgumentNotDefined
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
@@ -527,7 +528,7 @@ func (s *stepTestSuite) Test_BuildDeploy_GitBuildInfo_ResolveCommitForReferenceE
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.ErrorIs(err, expectedError)
@@ -561,7 +562,7 @@ func (s *stepTestSuite) Test_BuildDeploy_GitBuildInfo_IsAncestorError() {
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.ErrorIs(err, expectedError)
@@ -596,7 +597,7 @@ func (s *stepTestSuite) Test_BuildDeploy_GitBuildInfo_ResolveTagsForCommitError(
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.ErrorIs(err, expectedError)
@@ -640,7 +641,7 @@ func (s *stepTestSuite) Test_BuildDeploy_GitBuildInfo_CommitIDArgumentDefined() 
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
@@ -1273,7 +1274,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 				preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 			)
 			ctx := context.Background()
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 			err = step.Run(ctx, pipelineInfo)
 			ts.wantErr(s.T(), err)
 			ts.assertScenario(s.T(), step, ts.args.pipeline.ObjectMeta.Name)
@@ -1361,7 +1362,7 @@ func (s *stepTestSuite) Test_PipelineContext_SetsEnvironmentSubPipelineParams_Bu
 	)
 
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 	err = step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
 
@@ -1447,7 +1448,7 @@ func (s *stepTestSuite) Test_PipelineContext_SetsEnvironmentSubPipelineParams_Pr
 	)
 
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 	err = step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
 
@@ -1518,7 +1519,7 @@ func (s *stepTestSuite) Test_PipelineContext_SetsEnvironmentSubPipelineParams_Pr
 	)
 
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 	err = step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
 
@@ -1613,7 +1614,7 @@ func (s *stepTestSuite) Test_PipelineContext_SetsEnvironmentSubPipelineParams_De
 			)
 
 			ctx := context.Background()
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 			err = step.Run(ctx, pipelineInfo)
 			s.Require().NoError(err)
 
@@ -1663,7 +1664,7 @@ func (s *stepTestSuite) Test_PipelineContext_SetsEnvironmentSubPipelineParams_Ap
 	)
 
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 	err := step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
 	s.Empty(pipelineInfo.EnvironmentSubPipelineParams)
@@ -1706,7 +1707,7 @@ func (s *stepTestSuite) Test_SubPipeline_ResolveAndCheckoutCommit_Deploy_Environ
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().WithConfigBranch(configBranch).BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().WithConfigBranch(configBranch).BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
@@ -1750,7 +1751,7 @@ func (s *stepTestSuite) Test_SubPipeline_ResolveAndCheckoutCommit_Deploy_Environ
 		preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 	)
 	ctx := context.Background()
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().WithConfigBranch(configBranch).BuildRR())
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().WithConfigBranch(configBranch).BuildRR())
 
 	err := step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
@@ -1951,7 +1952,7 @@ func (s *stepTestSuite) Test_Prepare_WebhookEnabled() {
 				preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 			)
 			ctx := context.Background()
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 			err = step.Run(ctx, pipelineInfo)
 			s.Require().NoError(err)
 			s.ElementsMatch(pipelineInfo.TargetEnvironments, slice.Map(ts.expectedTargetEnvs, func(n string) model.TargetEnvironment { return model.TargetEnvironment{Environment: n} }))
@@ -2057,7 +2058,7 @@ func (s *stepTestSuite) Test_EnvironmentSubPipelineComponentNames() {
 				preparepipeline.WithOpenGitRepoFunc(func(_ string) (git.Repository, error) { return mockGitRepo, nil }),
 			)
 			ctx := context.Background()
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, utils.NewRegistrationBuilder().BuildRR())
 
 			err := step.Run(ctx, pipelineInfo)
 			s.Require().NoError(err)

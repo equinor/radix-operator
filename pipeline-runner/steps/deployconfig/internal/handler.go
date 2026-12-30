@@ -8,6 +8,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/internal/watcher"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
@@ -29,6 +30,7 @@ type envInfo struct {
 type envInfoList []envInfo
 
 type deployHandler struct {
+	cfg              config.Config
 	pipelineInfo     *model.PipelineInfo
 	radixClient      versioned.Interface
 	kubeClient       kubernetes.Interface
@@ -36,8 +38,9 @@ type deployHandler struct {
 	featureProviders []FeatureProvider
 }
 
-func NewHandler(pipelineInfo *model.PipelineInfo, radixClient versioned.Interface, kubeClient kubernetes.Interface, rdWatcher watcher.RadixDeploymentWatcher, featureProviders []FeatureProvider) *deployHandler {
+func NewHandler(cfg config.Config, pipelineInfo *model.PipelineInfo, radixClient versioned.Interface, kubeClient kubernetes.Interface, rdWatcher watcher.RadixDeploymentWatcher, featureProviders []FeatureProvider) *deployHandler {
 	return &deployHandler{
+		cfg:              cfg,
 		pipelineInfo:     pipelineInfo,
 		radixClient:      radixClient,
 		kubeClient:       kubeClient,
@@ -144,6 +147,7 @@ func (h *deployHandler) buildDeploymentsForEnvironments(ctx context.Context, env
 
 func (h *deployHandler) buildDeployment(ctx context.Context, envInfo envInfo) (*radixv1.RadixDeployment, error) {
 	sourceRd, err := internal.ConstructForTargetEnvironment(ctx,
+		h.cfg,
 		h.pipelineInfo,
 		model.TargetEnvironment{Environment: envInfo.envName, ActiveRadixDeployment: &envInfo.activeRd},
 		envInfo.activeRd.Annotations[kube.RadixCommitAnnotation],

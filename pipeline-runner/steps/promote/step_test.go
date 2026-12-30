@@ -10,6 +10,7 @@ import (
 	commonslice "github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/promote"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	commonTest "github.com/equinor/radix-operator/pkg/apis/test"
@@ -146,7 +147,7 @@ func TestPromote_ErrorScenarios_ErrorIsReturned(t *testing.T) {
 			rr, _ := radixclient.RadixV1().RadixRegistrations().Get(context.Background(), scenario.appName, metav1.GetOptions{})
 
 			cli := promote.NewPromoteStep()
-			cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+			cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 			pipelineInfo := &model.PipelineInfo{
 				PipelineArguments: model.PipelineArguments{
@@ -301,7 +302,7 @@ func TestPromote_PromoteToOtherEnvironment_NewStateIsExpected(t *testing.T) {
 	ra, _ := radixclient.RadixV1().RadixApplications(utils.GetAppNamespace(anyApp)).Get(context.Background(), anyApp, metav1.GetOptions{})
 
 	cli := promote.NewPromoteStep()
-	cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+	cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -421,7 +422,7 @@ func TestPromote_PromoteToOtherEnvironment_Resources_NoOverride(t *testing.T) {
 	ra, _ := radixclient.RadixV1().RadixApplications(utils.GetAppNamespace(anyApp)).Get(context.Background(), anyApp, metav1.GetOptions{})
 
 	cli := promote.NewPromoteStep()
-	cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+	cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -512,7 +513,7 @@ func TestPromote_PromoteToOtherEnvironment_Authentication(t *testing.T) {
 	ra, _ := radixclient.RadixV1().RadixApplications(utils.GetAppNamespace(anyApp)).Get(context.Background(), anyApp, metav1.GetOptions{})
 
 	cli := promote.NewPromoteStep()
-	cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+	cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -627,7 +628,7 @@ func TestPromote_PromoteToOtherEnvironment_Resources_WithOverride(t *testing.T) 
 	ra, _ := radixclient.RadixV1().RadixApplications(utils.GetAppNamespace(anyApp)).Get(context.Background(), anyApp, metav1.GetOptions{})
 
 	cli := promote.NewPromoteStep()
-	cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+	cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -684,7 +685,7 @@ func TestPromote_PromoteToSameEnvironment_NewStateIsExpected(t *testing.T) {
 	ra, _ := radixclient.RadixV1().RadixApplications(utils.GetAppNamespace(anyApp)).Get(context.Background(), anyApp, metav1.GetOptions{})
 
 	cli := promote.NewPromoteStep()
-	cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+	cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -799,7 +800,7 @@ func TestPromote_PromoteToOtherEnvironment_Identity(t *testing.T) {
 			ra, _ := radixclient.RadixV1().RadixApplications(utils.GetAppNamespace(anyApp)).Get(context.Background(), anyApp, metav1.GetOptions{})
 
 			cli := promote.NewPromoteStep()
-			cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+			cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 			pipelineInfo := &model.PipelineInfo{
 				PipelineArguments: model.PipelineArguments{
@@ -860,7 +861,7 @@ func TestPromote_AnnotatedBySourceDeploymentAttributes(t *testing.T) {
 	ra, _ := radixclient.RadixV1().RadixApplications(utils.GetAppNamespace(anyAppName)).Get(context.Background(), anyAppName, metav1.GetOptions{})
 
 	cli := promote.NewPromoteStep()
-	cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr)
+	cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -933,7 +934,7 @@ func TestPromote_Runtime_KeepFromSourceRD(t *testing.T) {
 	require.NoError(t, err)
 
 	cli := promote.NewPromoteStep()
-	cli.Init(context.Background(), kubeclient, radixclient, nil, nil, rr.BuildRR())
+	cli.Init(context.Background(), config.Config{}, kubeclient, radixclient, nil, nil, rr.BuildRR())
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{

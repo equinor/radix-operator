@@ -11,6 +11,7 @@ import (
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/wait"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/runpipeline"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	"github.com/equinor/radix-operator/pkg/apis/pipeline"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
@@ -92,7 +93,7 @@ func (s *stepTestSuite) Test_RunPipeline_TaskRunTemplate() {
 	_, err := s.radixClient.RadixV1().RadixRegistrations().Create(ctx, rr, metav1.CreateOptions{})
 	s.Require().NoError(err)
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
 		Name:   radixPipelineJobName,
@@ -175,7 +176,7 @@ func (s *stepTestSuite) Test_RunPipeline_RadixParam() {
 	s.Require().NoError(err)
 
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	paramSpec, err := subpipeline.ObjectParamSpec("radix", model.SubPipelineParams{})
 	s.Require().NoError(err)
@@ -337,7 +338,7 @@ func (s *stepTestSuite) Test_RunPipeline_ParamsFromBuildAndEnvironment() {
 			s.Require().NoError(err)
 
 			step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 			_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
 				Name:   radixPipelineJobName,
@@ -454,7 +455,7 @@ func (s *stepTestSuite) Test_RunPipeline_AzureIdentityClientID() {
 			s.Require().NoError(err)
 
 			step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-			step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+			step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 			_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
 				Name:   radixPipelineJobName,
@@ -529,7 +530,7 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam() {
 	s.Require().NoError(err)
 
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
 		Name:   radixPipelineJobName,
@@ -587,7 +588,7 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_NotInjectedWhenNoImages() {
 	s.Require().NoError(err)
 
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
 		Name:   radixPipelineJobName,
@@ -649,7 +650,7 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_Promote_AllImagesPassedOn() 
 	s.Require().NoError(err)
 
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
 		Name:   radixPipelineJobName,
@@ -722,7 +723,7 @@ func (s *stepTestSuite) Test_RunPipeline_ImageParam_BuildDeploy_OnlyEnabledCompo
 	s.Require().NoError(err)
 
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(s.saWatcher))
-	step.Init(context.Background(), s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(context.Background(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	_, err = s.tknClient.TektonV1().Pipelines(pipelineInfo.GetAppNamespace()).Create(ctx, &pipelinev1.Pipeline{
 		Name:   radixPipelineJobName,
@@ -789,7 +790,7 @@ func (s *stepTestSuite) Test_RunPipeline_WaitsForSubPipelineServiceAccount() {
 	saWatcher := watcher.NewMockServiceAccountWatcher(mockCtrl)
 	saWatcher.EXPECT().WaitFor(gomock.Any(), pipelineInfo.GetAppNamespace(), utils.GetSubPipelineServiceAccountName(env1)).Return(nil).Times(1)
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(saWatcher))
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	err = step.Run(ctx, pipelineInfo)
 	s.Require().NoError(err)
@@ -834,7 +835,7 @@ func (s *stepTestSuite) Test_RunPipeline_FailsWhenSubPipelineServiceAccountIsMis
 	saWatcher := watcher.NewMockServiceAccountWatcher(mockCtrl)
 	saWatcher.EXPECT().WaitFor(gomock.Any(), gomock.Any(), gomock.Any()).Return(watcherErr).Times(1)
 	step := runpipeline.NewRunPipelinesStep(runpipeline.WithPipelineRunsWaiter(completionWaiter), runpipeline.WithServiceAccountWatcher(saWatcher))
-	step.Init(ctx, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
+	step.Init(ctx, config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, s.tknClient, rr)
 
 	err = step.Run(ctx, pipelineInfo)
 	s.Require().ErrorIs(err, watcherErr)

@@ -86,7 +86,7 @@ func (cli *DeployStepImplementation) deployToEnv(ctx context.Context, appName st
 		return err
 	}
 
-	radixDeployment, err := internal.ConstructForTargetEnvironment(ctx, pipelineInfo, targetEnv, commitID, gitTags, radixApplicationHash, buildSecretHash)
+	radixDeployment, err := internal.ConstructForTargetEnvironment(ctx, cli.Cfg, pipelineInfo, targetEnv, commitID, gitTags, radixApplicationHash, buildSecretHash)
 
 	if err != nil {
 		return fmt.Errorf("failed to create Radix deployment in environment %s: %w", targetEnv.Environment, err)

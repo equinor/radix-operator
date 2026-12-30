@@ -10,6 +10,7 @@ import (
 	internalwait "github.com/equinor/radix-operator/pipeline-runner/internal/wait"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/build"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/defaults"
 	jobutil "github.com/equinor/radix-operator/pkg/apis/job"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -69,7 +70,7 @@ func (s *buildTestSuite) Test_TargetEnvironmentsEmpty_ShouldSkip() {
 	jobWaiter.EXPECT().Wait(gomock.Any()).Return(nil).Times(0)
 	jobsBuilder := buildjobmock.NewMockJobsBuilder(gomock.NewController(s.T()))
 	cli := build.NewBuildStep(jobWaiter, jobsBuilder)
-	cli.Init(s.T().Context(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(s.T().Context(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments:    model.PipelineArguments{},
@@ -87,7 +88,7 @@ func (s *buildTestSuite) Test_BuildComponentImagesEmpty_ShouldSkip() {
 	jobWaiter.EXPECT().Wait(gomock.Any()).Return(nil).Times(0)
 	jobsBuilder := buildjobmock.NewMockJobsBuilder(gomock.NewController(s.T()))
 	cli := build.NewBuildStep(jobWaiter, jobsBuilder)
-	cli.Init(s.T().Context(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(s.T().Context(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments:    model.PipelineArguments{},
@@ -112,7 +113,7 @@ func (s *buildTestSuite) Test_WithBuildSecrets_Validation() {
 	jobWaiter := internalwait.NewMockJobCompletionWaiter(s.ctrl)
 	jobsBuilder := buildjobmock.NewMockJobsBuilder(gomock.NewController(s.T()))
 	cli := build.NewBuildStep(jobWaiter, jobsBuilder)
-	cli.Init(s.T().Context(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(s.T().Context(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -154,7 +155,7 @@ func (s *buildTestSuite) Test_AppWithoutBuildSecrets_Validation() {
 	jobWaiter := internalwait.NewMockJobCompletionWaiter(s.ctrl)
 	jobsBuilder := buildjobmock.NewMockJobsBuilder(gomock.NewController(s.T()))
 	cli := build.NewBuildStep(jobWaiter, jobsBuilder)
-	cli.Init(s.T().Context(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(s.T().Context(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -187,7 +188,7 @@ func (s *buildTestSuite) Test_JobsBuilderCalledAndJobsCreated() {
 	jobWaiter.EXPECT().Wait(gomock.Any()).Return(nil).AnyTimes()
 	jobsBuilder := buildjobmock.NewMockJobsBuilder(gomock.NewController(s.T()))
 	cli := build.NewBuildStep(jobWaiter, jobsBuilder)
-	cli.Init(s.T().Context(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(s.T().Context(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments: model.PipelineArguments{
@@ -241,7 +242,7 @@ func (s *buildTestSuite) Test_JobsBuilderReturnsError() {
 	jobWaiter.EXPECT().Wait(gomock.Any()).Times(0)
 	jobsBuilder := buildjobmock.NewMockJobsBuilder(s.ctrl)
 	cli := build.NewBuildStep(jobWaiter, jobsBuilder)
-	cli.Init(s.T().Context(), s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
+	cli.Init(s.T().Context(), config.Config{}, s.kubeClient, s.radixClient, s.dynamicClient, nil, rr)
 
 	pipelineInfo := &model.PipelineInfo{
 		PipelineArguments:    model.PipelineArguments{JobName: jobName},

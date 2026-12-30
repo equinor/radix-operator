@@ -7,12 +7,23 @@ import (
 
 // GetRuntimeForEnvironment Returns Runtime configuration by combining Runtime from the
 // specified environment with Runtime configuration on the component level.
-func GetRuntimeForEnvironment(radixComponent v1.RadixCommonComponent, environment string) *v1.Runtime {
+// When neither Architecture nor NodeType is set, Architecture defaults to defaultArchitecture.
+func GetRuntimeForEnvironment(radixComponent v1.RadixCommonComponent, environment string, defaultArchitecture string) *v1.Runtime {
+	var runtime *v1.Runtime
 	environmentSpecificConfig := radixComponent.GetEnvironmentConfigByName(environment)
 	if !pointers.IsNil(environmentSpecificConfig) {
-		if runtime := environmentSpecificConfig.GetRuntime(); runtime != nil {
-			return runtime
-		}
+		runtime = environmentSpecificConfig.GetRuntime()
 	}
-	return radixComponent.GetRuntime()
+	if runtime == nil {
+		runtime = radixComponent.GetRuntime()
+	}
+	if runtime == nil || (runtime.Architecture == "" && (runtime.NodeType == nil || *runtime.NodeType == "")) {
+		if defaultArchitecture != "" {
+			return &v1.Runtime{
+				Architecture: defaultArchitecture,
+			}
+		}
+		return runtime
+	}
+	return runtime
 }

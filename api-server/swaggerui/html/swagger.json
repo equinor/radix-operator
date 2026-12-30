@@ -6209,6 +6209,9 @@
           "type": "string",
           "x-go-name": "DNSZone",
           "example": "qa.radix.equinor.com"
+        },
+        "runtime": {
+          "$ref": "#/definitions/RuntimeConfiguration"
         }
       },
       "x-go-package": "github.com/equinor/radix-operator/api-server/api/configuration/models"
@@ -7629,6 +7632,31 @@
       },
       "x-go-package": "github.com/equinor/radix-operator/api-server/api/jobs/models"
     },
+    "NodeType": {
+      "type": "object",
+      "title": "NodeType describes a node type available in the cluster.",
+      "properties": {
+        "architecture": {
+          "description": "Architecture The architecture of the node type",
+          "type": "string",
+          "x-go-name": "Architecture",
+          "example": "amd64"
+        },
+        "description": {
+          "description": "Description A human readable description of the node type",
+          "type": "string",
+          "x-go-name": "Description",
+          "example": "Nvidia GPU node"
+        },
+        "name": {
+          "description": "Name The unique name of the node type, used as runtime.nodeType in radixconfig.yaml",
+          "type": "string",
+          "x-go-name": "Name",
+          "example": "gpu-nvidia-v1"
+        }
+      },
+      "x-go-package": "github.com/equinor/radix-operator/api-server/api/configuration/models"
+    },
     "Notifications": {
       "description": "Notifications is the spec for notification about internal events or changes",
       "type": "object",
@@ -8173,6 +8201,39 @@
         }
       },
       "x-go-package": "github.com/equinor/radix-operator/api-server/api/deployments/models"
+    },
+    "RuntimeConfiguration": {
+      "type": "object",
+      "title": "RuntimeConfiguration describes the runtime options available for components and jobs.",
+      "properties": {
+        "architectures": {
+          "description": "Architectures Sorted list of architectures available in the cluster",
+          "type": "array",
+          "items": {
+            "type": "string"
+          },
+          "x-go-name": "Architectures",
+          "example": [
+            "amd64",
+            "arm64"
+          ]
+        },
+        "defaultArchitecture": {
+          "description": "DefaultArchitecture The architecture used when neither architecture nor node type is specified. Empty if no default is configured.",
+          "type": "string",
+          "x-go-name": "DefaultArchitecture",
+          "example": "amd64"
+        },
+        "nodeTypes": {
+          "description": "NodeTypes List of node types available in the cluster, sorted by their unique name",
+          "type": "array",
+          "items": {
+            "$ref": "#/definitions/NodeType"
+          },
+          "x-go-name": "NodeTypes"
+        }
+      },
+      "x-go-package": "github.com/equinor/radix-operator/api-server/api/configuration/models"
     },
     "ScheduledBatchRequest": {
       "description": "ScheduledBatchRequest holds information about a creating scheduled batch request",
