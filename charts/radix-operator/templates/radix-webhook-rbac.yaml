@@ -14,7 +14,7 @@ metadata:
     {{- include "radix-webhook.labels" . | nindent 4 }}
 rules:
   - apiGroups: ["radix.equinor.com"]
-    resources: ["radixregistrations", "radixdnsaliases"]
+    resources: ["radixregistrations", "radixdnsaliases", "radixenvironments"]
     verbs: ["get", "list", "watch"]
   - apiGroups: ["admissionregistration.k8s.io"]
     resources: ["validatingwebhookconfigurations"]
@@ -25,6 +25,9 @@ rules:
   - apiGroups: [""]
     resources: ["namespaces"]
     verbs: ["get", "list", "watch"]
+  - apiGroups: [""]
+    resources: ["secrets"]
+    verbs: ["get"]    
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding

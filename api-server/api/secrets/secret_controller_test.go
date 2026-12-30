@@ -16,6 +16,7 @@ import (
 	tlsvalidationmock "github.com/equinor/radix-operator/api-server/api/utils/tlsvalidation/mock"
 	authnmock "github.com/equinor/radix-operator/api-server/api/utils/token/mock"
 	radixhttp "github.com/equinor/radix-operator/api-server/internal/http"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	commontest "github.com/equinor/radix-operator/pkg/apis/test"
 	operatorutils "github.com/equinor/radix-operator/pkg/apis/utils"
@@ -61,7 +62,7 @@ func setupTest(t *testing.T, tlsValidator tlsvalidation.Validator) (*commontest.
 	// secretControllerTestUtils is used for issuing HTTP request and processing responses
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
-	secretControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixclient, kedaClient, secretproviderclient, certClient, nil, mockValidator, NewSecretController(tlsValidator))
+	secretControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixclient, kedaClient, secretproviderclient, certClient, nil, mockValidator, NewSecretController(tlsValidator, config.Config{}))
 
 	return &commonTestUtils, &secretControllerTestUtils, kubeclient, radixclient, prometheusclient, secretproviderclient
 }

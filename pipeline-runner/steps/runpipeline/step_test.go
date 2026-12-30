@@ -82,10 +82,14 @@ runtime:
     base:
       securityContext:
         runAsNonRoot: true
+        seccompProfile:
+          type: RuntimeDefault
       automountServiceAccountToken: false`,
 			expectedPodTemplate: `
 securityContext:
   runAsNonRoot: true
+  seccompProfile:
+    type: RuntimeDefault
 automountServiceAccountToken: false`,
 		},
 		"overlay is merged onto base": {

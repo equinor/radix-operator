@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	"github.com/equinor/radix-operator/pkg/apis/utils"
@@ -18,8 +19,19 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 
 	t.Run("build with deployment", func(t *testing.T) {
 		t.Parallel()
+		cfg := config.RuntimeConfig{
+			DefaultArchitecture: "amd64",
+			Architectures: map[string]config.ArchitectureSpec{
+				"amd64": {},
+				"arm64": {},
+				"s390":  {},
+			},
+			NodeTypes: map[string]config.NodeTypeConfig{
+				"custom-node-type": {Architecture: "s390"},
+			},
+		}
 
-		b := NewDeploymentBuilder().WithRadixDeployment(
+		b := NewDeploymentBuilder(cfg).WithRadixDeployment(
 			&radixv1.RadixDeployment{
 				Name:       deploymentName,
 				Labels:     map[string]string{kube.RadixJobNameLabel: jobName},
@@ -29,12 +41,12 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 					Components: []radixv1.RadixDeployComponent{
 						{Name: "comp1", Image: "comp_image1"},
 						{Name: "comp2", Image: "comp_image2", Runtime: &radixv1.Runtime{Architecture: "arm64"}},
-						{Name: "comp3", Image: "comp_image3"},
+						{Name: "comp3", Image: "comp_image3", Runtime: &radixv1.Runtime{NodeType: new("custom-node-type")}},
 					},
 					Jobs: []radixv1.RadixDeployJobComponent{
 						{Name: "job1", Image: "job_image1"},
 						{Name: "job2", Image: "job_image2", Runtime: &radixv1.Runtime{Architecture: "arm64"}},
-						{Name: "job3", Image: "job_image3"},
+						{Name: "job3", Image: "job_image3", Runtime: &radixv1.Runtime{NodeType: new("custom-node-type")}},
 					},
 				},
 				Status: radixv1.RadixDeployStatus{
@@ -57,12 +69,12 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 			ActiveTo:     &activeTo,
 			CreatedByJob: jobName,
 			Components: []*ComponentSummary{
-				{Name: "comp1", Image: "comp_image1", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: ""}},
+				{Name: "comp1", Image: "comp_image1", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: "amd64"}},
 				{Name: "comp2", Image: "comp_image2", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: "arm64"}},
-				{Name: "comp3", Image: "comp_image3", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: ""}},
-				{Name: "job1", Image: "job_image1", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: ""}},
+				{Name: "comp3", Image: "comp_image3", Type: string(radixv1.RadixComponentTypeComponent), Runtime: &Runtime{Architecture: "s390", NodeType: "custom-node-type"}},
+				{Name: "job1", Image: "job_image1", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: "amd64"}},
 				{Name: "job2", Image: "job_image2", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: "arm64"}},
-				{Name: "job3", Image: "job_image3", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: ""}},
+				{Name: "job3", Image: "job_image3", Type: string(radixv1.RadixComponentTypeJob), Runtime: &Runtime{Architecture: "s390", NodeType: "custom-node-type"}},
 			},
 		}
 		assert.Equal(t, expected, actual)
@@ -72,7 +84,7 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 		t.Parallel()
 
 		failureMessage := "reconciliation failed"
-		b := NewDeploymentBuilder().WithRadixDeployment(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithRadixDeployment(
 			&radixv1.RadixDeployment{
 				Name:       deploymentName,
 				Labels:     map[string]string{kube.RadixJobNameLabel: jobName},
@@ -99,7 +111,7 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 	t.Run("build with deployment reconciling status", func(t *testing.T) {
 		t.Parallel()
 
-		b := NewDeploymentBuilder().WithRadixDeployment(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithRadixDeployment(
 			&radixv1.RadixDeployment{
 				Name:       deploymentName,
 				Labels:     map[string]string{kube.RadixJobNameLabel: jobName},
@@ -126,7 +138,7 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 	t.Run("build with deployment ready status when observed generation is newer", func(t *testing.T) {
 		t.Parallel()
 
-		b := NewDeploymentBuilder().WithRadixDeployment(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithRadixDeployment(
 			&radixv1.RadixDeployment{
 				Name:       deploymentName,
 				Labels:     map[string]string{kube.RadixJobNameLabel: jobName},
@@ -152,7 +164,7 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 	t.Run("build with deployment no status when condition is not active", func(t *testing.T) {
 		t.Parallel()
 
-		b := NewDeploymentBuilder().WithRadixDeployment(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithRadixDeployment(
 			&radixv1.RadixDeployment{
 				Name:       deploymentName,
 				Labels:     map[string]string{kube.RadixJobNameLabel: jobName},
@@ -178,7 +190,7 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 
 	t.Run("build with pipeline job info", func(t *testing.T) {
 		t.Parallel()
-		b := NewDeploymentBuilder().WithPipelineJob(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithPipelineJob(
 			&radixv1.RadixJob{
 				Name: jobName,
 				Spec: radixv1.RadixJobSpec{
@@ -204,7 +216,7 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 
 	t.Run("build with gitRef, gitRefType and promotedFromEnvironment from annotations", func(t *testing.T) {
 		t.Parallel()
-		b := NewDeploymentBuilder().WithRadixDeployment(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithRadixDeployment(
 			&radixv1.RadixDeployment{
 				Name: deploymentName,
 				Annotations: map[string]string{
@@ -223,7 +235,7 @@ func Test_DeploymentBuilder_BuildDeploymentSummary(t *testing.T) {
 
 	t.Run("deploy specific components", func(t *testing.T) {
 		t.Parallel()
-		b := NewDeploymentBuilder().WithPipelineJob(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithPipelineJob(
 			&radixv1.RadixJob{
 				Name: jobName,
 				Spec: radixv1.RadixJobSpec{
@@ -279,7 +291,7 @@ func Test_DeploymentBuilder_BuildDeployment(t *testing.T) {
 	t.Run("build with deployment", func(t *testing.T) {
 		t.Parallel()
 
-		b := NewDeploymentBuilder().WithRadixDeployment(
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).WithRadixDeployment(
 			&radixv1.RadixDeployment{
 				Name:       deploymentName,
 				Namespace:  deploymentNamespace,
@@ -316,7 +328,7 @@ func Test_DeploymentBuilder_BuildDeployment(t *testing.T) {
 	t.Run("deploy with specific components", func(t *testing.T) {
 		t.Parallel()
 
-		b := NewDeploymentBuilder().
+		b := NewDeploymentBuilder(config.RuntimeConfig{}).
 			WithRadixRegistration(rr).
 			WithPipelineJob(
 				&radixv1.RadixJob{

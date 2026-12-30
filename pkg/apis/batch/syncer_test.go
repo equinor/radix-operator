@@ -1726,7 +1726,8 @@ func (s *syncerTestSuite) Test_JobWithPayload() {
 		Name: secretName,
 		Labels: radixlabels.Merge(radixlabels.ForJobScheduleJobType(),
 			radixlabels.ForApplicationName(appName),
-			radixlabels.ForComponentName(componentName), radixlabels.ForBatchName(batchName)),
+			radixlabels.ForComponentName(componentName),
+			radixlabels.ForRadixSecretType(kube.RadixSecretJobPayload)),
 		Data: map[string][]byte{secretKey: []byte("any-payload")},
 	})
 	batch := s.createBatch(namespace, &radixv1.RadixBatch{

@@ -77,6 +77,28 @@ webhooks:
     service:
       name: radix-webhook
       namespace: {{ .Release.Namespace }}
+      path: /radix/v1/radixenvironment/validation
+      port: 443
+  failurePolicy: Fail
+  matchPolicy: Equivalent
+  name: radixenvironment.validate.radix.equinor.com
+  rules:
+  - apiGroups:
+    - radix.equinor.com
+    apiVersions:
+    - v1
+    operations:
+    - CREATE
+    - UPDATE
+    resources:
+    - radixenvironments
+  sideEffects: None
+- admissionReviewVersions:
+  - v1
+  clientConfig:
+    service:
+      name: radix-webhook
+      namespace: {{ .Release.Namespace }}
       path: /radix/v1/radixregistration/validation
       port: 443
   failurePolicy: Fail

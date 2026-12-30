@@ -73,7 +73,7 @@ func (dc *privateImageHubController) GetPrivateImageHubs(accounts accounts.Accou
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	privateImageHubHandler := Init(accounts)
+	privateImageHubHandler := NewPrivateImageHubHandler(accounts)
 	imageHubSecrets, err := privateImageHubHandler.GetPrivateImageHubs(r.Context(), appName)
 
 	if err != nil {
@@ -138,7 +138,7 @@ func (dc *privateImageHubController) ChangePrivateImageHubSecret(accounts accoun
 		return
 	}
 
-	privateImageHubHandler := Init(accounts)
+	privateImageHubHandler := NewPrivateImageHubHandler(accounts)
 	err := privateImageHubHandler.UpdatePrivateImageHubValue(r.Context(), appName, serverName, secretParameters.SecretValue)
 
 	if err != nil {

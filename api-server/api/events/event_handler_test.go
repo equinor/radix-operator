@@ -73,7 +73,7 @@ func Test_EventHandler_Init(t *testing.T) {
 	accounts := accounts.Accounts{
 		UserAccount:    accounts.Account{Client: kubeClient, RadixClient: radixClient},
 		ServiceAccount: accounts.Account{Client: kubeClient, RadixClient: radixClient}}
-	eh := Init(accounts).(*eventHandler)
+	eh := NewEventHandler(accounts).(*eventHandler)
 	assert.NotNil(t, eh)
 	assert.Equal(t, kubeClient, eh.accounts.UserAccount.Client)
 }
@@ -88,7 +88,7 @@ func Test_EventHandler_NoEventsWhenThereIsNoRadixApplication(t *testing.T) {
 
 	createKubernetesEvent(t, kubeClient, envNamespace, ev1, k8sEventTypeNormal, podServer1, k8sKindPod, uid1)
 
-	eventHandler := Init(accounts)
+	eventHandler := NewEventHandler(accounts)
 	events, err := eventHandler.GetEnvironmentEvents(context.Background(), appName, envName)
 	assert.NotNil(t, err)
 	assert.Len(t, events, 0)
@@ -107,7 +107,7 @@ func Test_EventHandler_NoEventsWhenThereIsNoRadixEnvironment(t *testing.T) {
 	require.NoError(t, err)
 	createKubernetesEvent(t, kubeClient, envNamespace, ev1, k8sEventTypeNormal, podServer1, k8sKindPod, uid1)
 
-	eventHandler := Init(accounts)
+	eventHandler := NewEventHandler(accounts)
 	events, err := eventHandler.GetEnvironmentEvents(context.Background(), appName, envName)
 	assert.NotNil(t, err)
 	assert.Len(t, events, 0)
@@ -127,7 +127,7 @@ func Test_EventHandler_GetEvents_PodState(t *testing.T) {
 		_, err := createKubernetesPod(kubeClient, podServer1, appName, envName, true, true, 0, uid1)
 		createKubernetesEvent(t, kubeClient, envNamespace, ev1, k8sEventTypeNormal, podServer1, k8sKindPod, uid1)
 		require.NoError(t, err)
-		eventHandler := Init(accounts)
+		eventHandler := NewEventHandler(accounts)
 		events, _ := eventHandler.GetEnvironmentEvents(context.Background(), appName, envName)
 		assert.Len(t, events, 1)
 		assert.Nil(t, events[0].InvolvedObjectState)
@@ -143,7 +143,7 @@ func Test_EventHandler_GetEvents_PodState(t *testing.T) {
 		_, err := createKubernetesPod(kubeClient, podServer1, appName, envName, true, false, 0, uid1)
 		createKubernetesEvent(t, kubeClient, envNamespace, ev1, k8sEventTypeWarning, podServer1, k8sKindPod, uid1)
 		require.NoError(t, err)
-		eventHandler := Init(accounts)
+		eventHandler := NewEventHandler(accounts)
 		events, _ := eventHandler.GetEnvironmentEvents(context.Background(), appName, envName)
 		assert.Len(t, events, 1)
 		assert.NotNil(t, events[0].InvolvedObjectState)
@@ -158,7 +158,7 @@ func Test_EventHandler_GetEvents_PodState(t *testing.T) {
 
 		createRadixApp(t, kubeClient, radixClient, appName, envName)
 		createKubernetesEvent(t, kubeClient, envNamespace, ev1, k8sEventTypeNormal, podServer1, k8sKindPod, uid1)
-		eventHandler := Init(accounts)
+		eventHandler := NewEventHandler(accounts)
 		events, _ := eventHandler.GetEnvironmentEvents(context.Background(), appName, envName)
 		assert.Len(t, events, 1)
 		assert.Nil(t, events[0].InvolvedObjectState)
@@ -409,7 +409,7 @@ func setupTestEnvForHandler(t *testing.T, ts scenario) (EventHandler, *radixfake
 		}
 	}
 
-	eventHandler := Init(accounts)
+	eventHandler := NewEventHandler(accounts)
 	return eventHandler, radixClient
 }
 

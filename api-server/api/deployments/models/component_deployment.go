@@ -6,6 +6,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	radixv1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 
 	"github.com/equinor/radix-operator/pkg/apis/kube"
@@ -611,17 +612,16 @@ func GetReplicaSummary(pod corev1.Pod, lastEventWarning string) ReplicaSummary {
 	return replicaSummary
 }
 
-// NewRuntime creates an API runtime model by the Radix runtime
-func NewRuntime(radixRuntime *radixv1.Runtime) *Runtime {
-	// TODO: Find a way to resolve architecture from RuntimeConfig
-	runtimeModel := &Runtime{}
-	if radixRuntime == nil {
-		return runtimeModel
+// ResolveRuntime creates an API runtime model by the Radix runtime
+func ResolveRuntime(radixRuntime *radixv1.Runtime, cfg config.RuntimeConfig) *Runtime {
+	runtimeModel := &Runtime{
+		Architecture: cfg.ResolveArchitecture(radixRuntime),
 	}
-	runtimeModel.Architecture = radixRuntime.Architecture
-	if nodeType := radixRuntime.GetNodeType(); nodeType != nil && len(*nodeType) > 0 {
-		runtimeModel.NodeType = *nodeType
+
+	if radixRuntime != nil && radixRuntime.NodeType != nil {
+		runtimeModel.NodeType = *radixRuntime.NodeType
 	}
+
 	return runtimeModel
 }
 

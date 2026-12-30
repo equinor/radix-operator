@@ -17,6 +17,7 @@ import (
 	authnmock "github.com/equinor/radix-operator/api-server/api/utils/token/mock"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	radixhttp "github.com/equinor/radix-operator/api-server/internal/http"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/equinor/radix-operator/pkg/apis/kube"
 	v1 "github.com/equinor/radix-operator/pkg/apis/radix/v1"
 	commontest "github.com/equinor/radix-operator/pkg/apis/test"
@@ -54,6 +55,20 @@ const (
 	nodeType1        = "some-node-type1"
 )
 
+var testConfig config.Config = config.Config{
+	Runtime: config.RuntimeConfig{
+		DefaultArchitecture: "amd64",
+		Architectures: map[string]config.ArchitectureSpec{
+			"amd64": {},
+			"arm64": {},
+			"s390":  {},
+		},
+		NodeTypes: map[string]config.NodeTypeConfig{
+			nodeType1: {Architecture: "s390"},
+		},
+	},
+}
+
 func setupTest(t *testing.T, envHandlerOpts []EnvironmentHandlerOptions) (*commontest.Utils, *controllertest.TestUtils, *controllertest.TestUtils, *kubefake.Clientset, radixclient.Interface, kedav2.Interface, client.Client, secretsstorevclient.Interface, *certclientfake.Clientset) {
 	// Setup
 	kubeclient := kubefake.NewClientset()
@@ -71,9 +86,9 @@ func setupTest(t *testing.T, envHandlerOpts []EnvironmentHandlerOptions) (*commo
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
 	// secretControllerTestUtils is used for issuing HTTP request and processing responses
-	secretControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, secrets.NewSecretController(nil))
+	secretControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, secrets.NewSecretController(nil, testConfig))
 	// controllerTestUtils is used for issuing HTTP request and processing responses
-	environmentControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, NewEnvironmentController(NewEnvironmentHandlerFactory(envHandlerOpts...)))
+	environmentControllerTestUtils := controllertest.NewTestUtils(kubeclient, radixClient, kedaClient, secretproviderclient, certClient, nil, mockValidator, NewEnvironmentController(NewEnvironmentHandlerFactory(envHandlerOpts...), testConfig))
 
 	return &commonTestUtils, &environmentControllerTestUtils, &secretControllerTestUtils, kubeclient, radixClient, kedaClient, dynamicClient, secretproviderclient, certClient
 }
@@ -612,6 +627,65 @@ func TestCreateEnvironment(t *testing.T) {
 	assert.Equal(t, http.StatusOK, response.Code)
 }
 
+func TestCreateEnvironment_ExistingEnvironment(t *testing.T) {
+	// "any-app" + "dev1" and "any" + "app-dev1" both resolve to RadixEnvironment "any-app-dev1"
+	const prefixAppName, prefixEnvName = "any", "app-dev1"
+	testCases := map[string]struct {
+		existingAppName string
+		existingEnvName string
+		expectedCode    int
+	}{
+		"owned by the same application is idempotent": {existingAppName: anyAppName, existingEnvName: anyEnvironment, expectedCode: http.StatusOK},
+		"owned by another application is rejected":    {existingAppName: prefixAppName, existingEnvName: prefixEnvName, expectedCode: http.StatusBadRequest},
+	}
+
+	for name, tc := range testCases {
+		t.Run(name, func(t *testing.T) {
+			commonTestUtils, environmentControllerTestUtils, _, kubeClient, radixClient, _, _, _, _ := setupTest(t, nil)
+			allowEnvironmentAdministration(t, kubeClient)
+			_, err := commonTestUtils.ApplyApplication(operatorutils.ARadixApplication().WithAppName(anyAppName))
+			require.NoError(t, err)
+			existing, err := radixClient.RadixV1().RadixEnvironments().Create(context.Background(),
+				operatorutils.NewEnvironmentBuilder().WithAppName(tc.existingAppName).WithEnvironmentName(tc.existingEnvName).BuildRE(), metav1.CreateOptions{})
+			require.NoError(t, err)
+			require.Equal(t, operatorutils.GetEnvironmentNamespace(anyAppName, anyEnvironment), existing.Name)
+			// The RadixEnvironment admission webhook runs before the AlreadyExists check and rejects a create for a name
+			// reserved by another application, so an existing environment must be detected without calling Create
+			radixClient.(*radixfake.Clientset).PrependReactor("create", "radixenvironments", func(testing2.Action) (bool, runtime.Object, error) {
+				return true, nil, kubeerrors.NewForbidden(v1.Resource("radixenvironments"), existing.Name, fmt.Errorf("admission webhook denied the request"))
+			})
+
+			response := <-environmentControllerTestUtils.ExecuteRequest("POST", fmt.Sprintf("/api/v1/applications/%s/environments/%s", anyAppName, anyEnvironment))
+			assert.Equal(t, tc.expectedCode, response.Code, response.Body.String())
+
+			actual, err := radixClient.RadixV1().RadixEnvironments().Get(context.Background(), existing.Name, metav1.GetOptions{})
+			require.NoError(t, err)
+			assert.Equal(t, tc.existingAppName, actual.Spec.AppName, "existing RadixEnvironment must not be modified")
+			assert.Equal(t, tc.existingEnvName, actual.Spec.EnvName, "existing RadixEnvironment must not be modified")
+		})
+	}
+}
+
+func TestCreateEnvironment_ConcurrentCreation(t *testing.T) {
+	commonTestUtils, environmentControllerTestUtils, _, kubeClient, radixClient, _, _, _, _ := setupTest(t, nil)
+	allowEnvironmentAdministration(t, kubeClient)
+	_, err := commonTestUtils.ApplyApplication(operatorutils.ARadixApplication().WithAppName(anyAppName))
+	require.NoError(t, err)
+	reName := operatorutils.GetEnvironmentNamespace(anyAppName, anyEnvironment)
+	// Simulate another request creating the same RadixEnvironment between the lookup and the create
+	radixClient.(*radixfake.Clientset).PrependReactor("create", "radixenvironments", func(testing2.Action) (bool, runtime.Object, error) {
+		re := operatorutils.NewEnvironmentBuilder().WithAppName(anyAppName).WithEnvironmentName(anyEnvironment).BuildRE()
+		require.NoError(t, radixClient.(*radixfake.Clientset).Tracker().Add(re))
+		return true, nil, kubeerrors.NewAlreadyExists(v1.Resource("radixenvironments"), reName)
+	})
+
+	response := <-environmentControllerTestUtils.ExecuteRequest("POST", fmt.Sprintf("/api/v1/applications/%s/environments/%s", anyAppName, anyEnvironment))
+
+	assert.Equal(t, http.StatusOK, response.Code, response.Body.String())
+	_, err = radixClient.RadixV1().RadixEnvironments().Get(context.Background(), reName, metav1.GetOptions{})
+	assert.NoError(t, err)
+}
+
 func TestCreateEnvironment_ValidatesEnvironmentName(t *testing.T) {
 	testCases := map[string]struct {
 		envName      string
@@ -672,10 +746,13 @@ func TestCreateEnvironment_Authorization(t *testing.T) {
 				response := <-controllerTestUtils.ExecuteRequest("POST", fmt.Sprintf("/api/v1/applications/%s/environments/%s", anyAppName, anyEnvironment))
 				assert.Equal(t, tc.expectedCode, response.Code, response.Body.String())
 				assert.Len(t, userClient.Actions(), 1, "authorization must be checked exactly once using the caller's client")
-				if tc.status.Allowed {
-					assert.Equal(t, 1, createCount)
-				} else {
+				switch {
+				case !tc.status.Allowed:
 					assert.Zero(t, createCount, "denied requests must not attempt a privileged create")
+				case exists:
+					assert.Zero(t, createCount, "existing environments must be returned without a create")
+				default:
+					assert.Equal(t, 1, createCount)
 				}
 				envName := operatorutils.GetEnvironmentNamespace(anyAppName, anyEnvironment)
 				_, err := radixClient.RadixV1().RadixEnvironments().Get(context.Background(), envName, metav1.GetOptions{})
@@ -1154,10 +1231,10 @@ func setupEnvironmentAuthorizationTest(t *testing.T, environmentExists bool) (*c
 
 	mockValidator := authnmock.NewMockValidatorInterface(gomock.NewController(t))
 	mockValidator.EXPECT().ValidateToken(gomock.Any(), gomock.Any()).AnyTimes().Return(controllertest.NewTestPrincipal(true), nil)
-	controller := NewEnvironmentController(func(a accounts.Accounts) EnvironmentHandler {
+	controller := NewEnvironmentController(func(a accounts.Accounts, cfg config.Config) EnvironmentHandler {
 		a.UserAccount.Client = userClient
-		return Init(WithAccounts(a))
-	})
+		return NewEnvironmentHandler(a, cfg)
+	}, testConfig)
 	controllerTestUtils := controllertest.NewTestUtils(serviceClient, radixClient.(*radixfake.Clientset),
 		kedaClient.(*kedafake.Clientset), secretClient.(*secretproviderfake.Clientset), certClient, nil, mockValidator, controller)
 

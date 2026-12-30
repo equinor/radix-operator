@@ -98,7 +98,7 @@ func (s *syncer) validatePayloadSecretReference(ctx context.Context, batchJob *r
 	if err := s.dynamicClient.Get(ctx, client.ObjectKey{Namespace: s.radixBatch.GetNamespace(), Name: batchJob.PayloadSecretRef.Name}, payloadSecret); err != nil {
 		return err
 	}
-	if !radixlabels.GetRadixBatchDescendantsSelector(jobComponent.GetName()).Matches(labels.Set(payloadSecret.GetLabels())) {
+	if !radixlabels.BatchPayloadSecretSelector(jobComponent.GetName()).Matches(labels.Set(payloadSecret.GetLabels())) {
 		return fmt.Errorf("secret %s, referenced in the job %s of the batch %s is not valid payload secret", batchJob.PayloadSecretRef.Name, batchJob.Name, s.radixBatch.GetName())
 	}
 	if len(payloadSecret.Data) == 0 {

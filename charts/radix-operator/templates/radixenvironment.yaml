@@ -44,6 +44,9 @@ spec:
             properties:
               appName:
                 type: string
+                x-kubernetes-validations:
+                - message: Value is immutable
+                  rule: self == oldSelf
               egress:
                 description: Egress defines egress rules
                 properties:
@@ -103,6 +106,8 @@ spec:
                 x-kubernetes-validations:
                 - message: envName must not be empty or 'app'
                   rule: self != '' && self != 'app'
+                - message: Value is immutable
+                  rule: self == oldSelf
             required:
             - appName
             - envName

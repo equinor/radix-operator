@@ -20,7 +20,6 @@ import (
 	"github.com/equinor/radix-common/utils/slice"
 	"github.com/equinor/radix-operator/pipeline-runner/model"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/labels"
-	"github.com/equinor/radix-operator/pipeline-runner/steps/internal/validation"
 	"github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline"
 	prepareInternal "github.com/equinor/radix-operator/pipeline-runner/steps/preparepipeline/internal"
 	"github.com/equinor/radix-operator/pkg/apis/config"
@@ -750,7 +749,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 							{
 								Name: "step1",
 								SecurityContext: &corev1.SecurityContext{
-									Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"None"}},
+									Capabilities:             &corev1.Capabilities{Drop: []corev1.Capability{"None"}, Add: []corev1.Capability{"NET_ADMIN"}},
 									Privileged:               new(true),
 									SELinuxOptions:           &corev1.SELinuxOptions{},
 									WindowsOptions:           &corev1.WindowsSecurityContextOptions{},
@@ -759,7 +758,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 									RunAsNonRoot:             new(false),
 									AllowPrivilegeEscalation: new(true),
 									ProcMount:                new(corev1.ProcMountType("Default")),
-									SeccompProfile:           &corev1.SeccompProfile{},
+									SeccompProfile:           &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeUnconfined},
 								},
 							},
 						},
@@ -786,6 +785,8 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 				assert.Nil(t, taskStep.SecurityContext.SELinuxOptions)
 				assert.NotNil(t, taskStep.SecurityContext.Capabilities)
 				assert.Equal(t, []corev1.Capability{"ALL"}, taskStep.SecurityContext.Capabilities.Drop)
+				assert.Empty(t, taskStep.SecurityContext.Capabilities.Add)
+				assert.Equal(t, &corev1.SeccompProfile{Type: corev1.SeccompProfileTypeRuntimeDefault}, taskStep.SecurityContext.SeccompProfile)
 			},
 		},
 		"set SecurityContexts in task sidecar": {
@@ -1070,7 +1071,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 				},
 			},
 			wantErr: func(t *testing.T, err error) {
-				assert.ErrorIs(t, err, validation.ErrSkipStepNotFound)
+				assert.ErrorIs(t, err, preparepipeline.ErrSkipStepNotFound)
 			},
 			assertScenario: func(t *testing.T, step model.Step, pipelineName string) {},
 		},
@@ -1090,7 +1091,7 @@ func (s *stepTestSuite) Test_PipelineContext_CreatePipeline() {
 				}},
 			},
 			wantErr: func(t *testing.T, err error) {
-				assert.ErrorIs(t, err, validation.ErrInvalidTaskLabelValue)
+				assert.ErrorIs(t, err, preparepipeline.ErrInvalidTaskLabelValue)
 			},
 			assertScenario: func(t *testing.T, step model.Step, pipelineName string) {},
 		},

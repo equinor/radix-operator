@@ -13,6 +13,7 @@ import (
 	"github.com/equinor/radix-operator/api-server/api/utils/logs"
 	"github.com/equinor/radix-operator/api-server/internal/accounts"
 	"github.com/equinor/radix-operator/api-server/internal/controller"
+	"github.com/equinor/radix-operator/pkg/apis/config"
 	"github.com/gorilla/mux"
 )
 
@@ -21,12 +22,14 @@ const rootPath = "/applications/{appName}"
 type environmentController struct {
 	*controller.DefaultController
 	environmentHandlerFactory EnvironmentHandlerFactory
+	cfg                       config.Config
 }
 
 // NewEnvironmentController Constructor
-func NewEnvironmentController(environmentHandlerFactory EnvironmentHandlerFactory) controller.Controller {
+func NewEnvironmentController(environmentHandlerFactory EnvironmentHandlerFactory, cfg config.Config) controller.Controller {
 	return &environmentController{
 		environmentHandlerFactory: environmentHandlerFactory,
+		cfg:                       cfg,
 	}
 }
 
@@ -308,7 +311,7 @@ func (c *environmentController) GetApplicationEnvironmentDeployments(accounts ac
 		}
 	}
 
-	deploymentHandler := deployments.Init(accounts)
+	deploymentHandler := deployments.NewDeployHandler(accounts, c.cfg)
 
 	appEnvironmentDeployments, err := deploymentHandler.GetDeploymentsForApplicationEnvironment(r.Context(), appName, envName, useLatest)
 	if err != nil {
@@ -356,7 +359,7 @@ func (c *environmentController) CreateEnvironment(accounts accounts.Accounts, w 
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	_, err := environmentHandler.CreateEnvironment(r.Context(), appName, envName)
 
 	if err != nil {
@@ -406,7 +409,7 @@ func (c *environmentController) GetEnvironment(accounts accounts.Accounts, w htt
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	appEnvironment, err := environmentHandler.GetEnvironment(r.Context(), appName, envName)
 
 	if err != nil {
@@ -458,7 +461,7 @@ func (c *environmentController) DeleteEnvironment(accounts accounts.Accounts, w 
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.DeleteEnvironment(r.Context(), appName, envName)
 
 	if err != nil {
@@ -503,7 +506,7 @@ func (c *environmentController) GetEnvironmentSummary(accounts accounts.Accounts
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	appEnvironments, err := environmentHandler.GetEnvironmentSummary(r.Context(), appName)
 
 	if err != nil {
@@ -555,7 +558,7 @@ func (c *environmentController) GetEnvironmentEvents(accounts accounts.Accounts,
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	events, err := environmentHandler.eventHandler.GetEnvironmentEvents(r.Context(), appName, envName)
 
 	if err != nil {
@@ -614,7 +617,7 @@ func (c *environmentController) GetComponentEvents(accounts accounts.Accounts, w
 	envName := mux.Vars(r)["envName"]
 	componentName := mux.Vars(r)["componentName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	events, err := environmentHandler.eventHandler.GetComponentEvents(r.Context(), appName, envName, componentName)
 
 	if err != nil {
@@ -678,7 +681,7 @@ func (c *environmentController) GetPodEvents(accounts accounts.Accounts, w http.
 	componentName := mux.Vars(r)["componentName"]
 	podName := mux.Vars(r)["podName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	events, err := environmentHandler.eventHandler.GetPodEvents(r.Context(), appName, envName, componentName, podName)
 
 	if err != nil {
@@ -731,7 +734,7 @@ func (c *environmentController) StopComponent(accounts accounts.Accounts, w http
 	envName := mux.Vars(r)["envName"]
 	componentName := mux.Vars(r)["componentName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.StopComponent(r.Context(), appName, envName, componentName, false)
 
 	if err != nil {
@@ -784,7 +787,7 @@ func (c *environmentController) ResetScaledComponent(accounts accounts.Accounts,
 	envName := mux.Vars(r)["envName"]
 	componentName := mux.Vars(r)["componentName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.ResetScaledComponent(r.Context(), appName, envName, componentName, false)
 
 	if err != nil {
@@ -838,7 +841,7 @@ func (c *environmentController) StartComponent(accounts accounts.Accounts, w htt
 	envName := mux.Vars(r)["envName"]
 	componentName := mux.Vars(r)["componentName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.ResetScaledComponent(r.Context(), appName, envName, componentName, false)
 
 	if err != nil {
@@ -895,7 +898,7 @@ func (c *environmentController) RestartComponent(accounts accounts.Accounts, w h
 	envName := mux.Vars(r)["envName"]
 	componentName := mux.Vars(r)["componentName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.RestartComponent(r.Context(), appName, envName, componentName, false)
 
 	if err != nil {
@@ -942,7 +945,7 @@ func (c *environmentController) StopEnvironment(accounts accounts.Accounts, w ht
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.StopEnvironment(r.Context(), appName, envName)
 
 	if err != nil {
@@ -989,7 +992,7 @@ func (c *environmentController) ResetManuallyStoppedComponentsInEnvironment(acco
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.ResetManuallyStoppedComponentsInEnvironment(r.Context(), appName, envName)
 
 	if err != nil {
@@ -1037,7 +1040,7 @@ func (c *environmentController) StartEnvironment(accounts accounts.Accounts, w h
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.ResetManuallyStoppedComponentsInEnvironment(r.Context(), appName, envName)
 
 	if err != nil {
@@ -1090,7 +1093,7 @@ func (c *environmentController) RestartEnvironment(accounts accounts.Accounts, w
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.RestartEnvironment(r.Context(), appName, envName)
 
 	if err != nil {
@@ -1131,7 +1134,7 @@ func (c *environmentController) StopApplication(accounts accounts.Accounts, w ht
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.StopApplication(r.Context(), appName)
 
 	if err != nil {
@@ -1172,7 +1175,7 @@ func (c *environmentController) ResetManuallyScaledComponentsInApplication(accou
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.StartApplication(r.Context(), appName)
 
 	if err != nil {
@@ -1214,7 +1217,7 @@ func (c *environmentController) StartApplication(accounts accounts.Accounts, w h
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.StartApplication(r.Context(), appName)
 
 	if err != nil {
@@ -1259,7 +1262,7 @@ func (c *environmentController) RestartApplication(accounts accounts.Accounts, w
 	//     description: "Not found"
 	appName := mux.Vars(r)["appName"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.RestartApplication(r.Context(), appName)
 
 	if err != nil {
@@ -1324,7 +1327,7 @@ func (c *environmentController) RestartOAuthAuxiliaryResource(accounts accounts.
 	componentName := mux.Vars(r)["componentName"]
 	auxType := mux.Vars(r)["type"]
 
-	environmentHandler := c.environmentHandlerFactory(accounts)
+	environmentHandler := c.environmentHandlerFactory(accounts, c.cfg)
 	err := environmentHandler.RestartComponentAuxiliaryResource(r.Context(), appName, envName, componentName, auxType)
 
 	if err != nil {
@@ -1418,7 +1421,7 @@ func (c *environmentController) GetPodLog(accounts accounts.Accounts, w http.Res
 		return
 	}
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	logs, err := eh.GetLogs(r.Context(), appName, envName, podName, &since, logLines, previousLog, asFollow)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -1521,7 +1524,7 @@ func (c *environmentController) GetScheduledJobLog(accounts accounts.Accounts, w
 		return
 	}
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	logs, err := eh.GetScheduledJobLogs(r.Context(), appName, envName, scheduledJobName, replicaName, &since, logLines, asFollow)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -1583,7 +1586,7 @@ func (c *environmentController) GetJobComponentDeployments(accounts accounts.Acc
 	envName := mux.Vars(r)["envName"]
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	jobComponentDeployments, err := eh.deployHandler.GetJobComponentDeployments(r.Context(), appName, envName, jobComponentName)
 
 	if err != nil {
@@ -1638,7 +1641,7 @@ func (c *environmentController) GetJobs(accounts accounts.Accounts, w http.Respo
 	envName := mux.Vars(r)["envName"]
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	jobSummaries, err := eh.GetJobs(r.Context(), appName, envName, jobComponentName)
 
 	if err != nil {
@@ -1697,7 +1700,7 @@ func (c *environmentController) GetJob(accounts accounts.Accounts, w http.Respon
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	jobName := mux.Vars(r)["jobName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	jobSummary, err := eh.GetJob(r.Context(), appName, envName, jobComponentName, jobName)
 
 	if err != nil {
@@ -1761,7 +1764,7 @@ func (c *environmentController) StopJob(accounts accounts.Accounts, w http.Respo
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	jobName := mux.Vars(r)["jobName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.StopJob(r.Context(), appName, envName, jobComponentName, jobName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -1818,7 +1821,7 @@ func (c *environmentController) StopAllJobs(accounts accounts.Accounts, w http.R
 	envName := mux.Vars(r)["envName"]
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.StopAllJobs(r.Context(), appName, envName, jobComponentName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -1881,7 +1884,7 @@ func (c *environmentController) RestartJob(accounts accounts.Accounts, w http.Re
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	jobName := mux.Vars(r)["jobName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.RestartJob(r.Context(), appName, envName, jobComponentName, jobName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -1944,7 +1947,7 @@ func (c *environmentController) DeleteJob(accounts accounts.Accounts, w http.Res
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	jobName := mux.Vars(r)["jobName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.DeleteJob(r.Context(), appName, envName, jobComponentName, jobName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -1998,7 +2001,7 @@ func (c *environmentController) GetBatches(accounts accounts.Accounts, w http.Re
 	envName := mux.Vars(r)["envName"]
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	batchSummaries, err := eh.GetBatches(r.Context(), appName, envName, jobComponentName)
 
 	if err != nil {
@@ -2057,7 +2060,7 @@ func (c *environmentController) GetBatch(accounts accounts.Accounts, w http.Resp
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	batchName := mux.Vars(r)["batchName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	batchSummary, err := eh.GetBatch(r.Context(), appName, envName, jobComponentName, batchName)
 
 	if err != nil {
@@ -2121,7 +2124,7 @@ func (c *environmentController) StopBatch(accounts accounts.Accounts, w http.Res
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	batchName := mux.Vars(r)["batchName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.StopBatch(r.Context(), appName, envName, jobComponentName, batchName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2178,7 +2181,7 @@ func (c *environmentController) StopAllBatches(accounts accounts.Accounts, w htt
 	envName := mux.Vars(r)["envName"]
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.StopAllBatches(r.Context(), appName, envName, jobComponentName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2235,7 +2238,7 @@ func (c *environmentController) StopAllBatchesAndJobsForJobComponent(accounts ac
 	envName := mux.Vars(r)["envName"]
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.StopAllBatchesAndJobsForJobComponent(r.Context(), appName, envName, jobComponentName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2286,7 +2289,7 @@ func (c *environmentController) StopAllBatchesAndJobsForEnvironment(accounts acc
 	appName := mux.Vars(r)["appName"]
 	envName := mux.Vars(r)["envName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.StopAllBatchesAndJobsForEnvironment(r.Context(), appName, envName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2349,7 +2352,7 @@ func (c *environmentController) RestartBatch(accounts accounts.Accounts, w http.
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	batchName := mux.Vars(r)["batchName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.RestartBatch(r.Context(), appName, envName, jobComponentName, batchName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2425,7 +2428,7 @@ func (c *environmentController) CopyBatch(accounts accounts.Accounts, w http.Res
 		return
 	}
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	batchSummary, err := eh.CopyBatch(r.Context(), appName, envName, jobComponentName, batchName, scheduledBatchRequest)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2501,7 +2504,7 @@ func (c *environmentController) CopyJob(accounts accounts.Accounts, w http.Respo
 		return
 	}
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	jobSummary, err := eh.CopyJob(r.Context(), appName, envName, jobComponentName, jobName, scheduledJobRequest)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2564,7 +2567,7 @@ func (c *environmentController) DeleteBatch(accounts accounts.Accounts, w http.R
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	batchName := mux.Vars(r)["batchName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err := eh.DeleteBatch(r.Context(), appName, envName, jobComponentName, batchName)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2670,7 +2673,7 @@ func (c *environmentController) GetOAuthAuxiliaryResourcePodLog(accounts account
 		return
 	}
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	logs, err := eh.GetAuxiliaryResourcePodLog(r.Context(), appName, envName, componentName, auxType, podName, &since, logLines, previousLog, asFollow)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
@@ -2736,7 +2739,7 @@ func (c *environmentController) GetJobPayload(accounts accounts.Accounts, w http
 	jobComponentName := mux.Vars(r)["jobComponentName"]
 	jobName := mux.Vars(r)["jobName"]
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	payload, err := eh.GetJobPayload(r.Context(), appName, envName, jobComponentName, jobName)
 
 	if err != nil {
@@ -2804,7 +2807,7 @@ func (c *environmentController) ScaleComponent(accounts accounts.Accounts, w htt
 		return
 	}
 
-	eh := c.environmentHandlerFactory(accounts)
+	eh := c.environmentHandlerFactory(accounts, c.cfg)
 	err = eh.ScaleComponent(r.Context(), appName, envName, componentName, replicas)
 	if err != nil {
 		c.ErrorResponse(w, r, err)
