@@ -127,7 +127,7 @@ func (s *jobTestSuite) Test_Controller_Calls_Handler() {
 func (s *jobTestSuite) Test_Controller_RequeuesQueuedJobs_OnRadixJobDelete() {
 	namespace, appName := "any-ns", "any-app-name"
 	newJob := func(name string, condition v1.RadixJobCondition) *v1.RadixJob {
-		return &v1.RadixJob{ObjectMeta: metav1.ObjectMeta{Namespace: namespace, Name: name}, Spec: v1.RadixJobSpec{AppName: appName}, Status: v1.RadixJobStatus{Condition: condition}}
+		return &v1.RadixJob{Namespace: namespace, Name: name, Spec: v1.RadixJobSpec{AppName: appName}, Status: v1.RadixJobStatus{Condition: condition}}
 	}
 	runningJob, queuedJob, succeededJob := newJob("running-job", v1.JobRunning), newJob("queued-job", v1.JobQueued), newJob("succeeded-job", v1.JobSucceeded)
 

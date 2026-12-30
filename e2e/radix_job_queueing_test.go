@@ -190,11 +190,9 @@ func TestRadixJobDeletionPromotesQueuedJob(t *testing.T) {
 
 	const blockerJobName = "stuck-first"
 	blockerKubeJob := &batchv1.Job{
-		ObjectMeta: metav1.ObjectMeta{
-			Name:      blockerJobName,
-			Namespace: appNamespace,
-			Labels:    map[string]string{kube.RadixJobNameLabel: blockerJobName},
-		},
+		Name:      blockerJobName,
+		Namespace: appNamespace,
+		Labels:    map[string]string{kube.RadixJobNameLabel: blockerJobName},
 		Spec: batchv1.JobSpec{
 			Template: corev1.PodTemplateSpec{
 				Spec: corev1.PodSpec{
@@ -218,7 +216,7 @@ func TestRadixJobDeletionPromotesQueuedJob(t *testing.T) {
 
 	createBuildDeployJob := func(name string) *v1.RadixJob {
 		rj := &v1.RadixJob{
-			ObjectMeta: metav1.ObjectMeta{Name: name, Namespace: appNamespace},
+			Name: name, Namespace: appNamespace,
 			Spec: v1.RadixJobSpec{
 				AppName:      appName,
 				PipeLineType: v1.BuildDeploy,
