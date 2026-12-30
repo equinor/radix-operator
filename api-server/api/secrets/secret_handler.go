@@ -56,7 +56,6 @@ type SecretHandler struct {
 }
 
 // NewSecretHandler Constructor.
-// Use the WithAccounts configuration function to configure a 'ready to use' SecretHandler.
 // SecretHandlerOptions are processed in the sequence they are passed to this function.
 func NewSecretHandler(accounts accounts.Accounts, cfg config.Config, opts ...SecretHandlerOptions) *SecretHandler {
 	eh := &SecretHandler{
